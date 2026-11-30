@@ -455,9 +455,8 @@ History scan (2026-11-30, `git log --all`): no tokens (GitHub, AWS, PyPI, Slack 
 unencrypted private keys in old commits: `cfssl/test_certs/*` (3, 2024-02-24), `go/test_certs/*` (4,
 2024-02-17..19; root "CN=Bueller", valid until 2029-02-16), `ignore/ca/ca.key` and two leaf keys
 (2024-02-11; CA "CN=fof_root_ca", expired 2024-12-23), `privkey.pem` (2023-12-24, certificate unknown).
-They are dangerous only where one of those CAs is trusted or `privkey.pem` is used: the user decides
-whether to purge them before the repo goes public (a history rewrite of pushed commits needs this
-repo's CLAUDE.md to allow it).
+Decided 2026-11-30: all of them were test keys, used only by tests in the old code and never for
+anything else; they stay in history and may be disclosed when the repo goes public. No purge.
 
 Also for the user: enable private vulnerability reporting (Settings > Security), which
 `docs/security.md` points to; allow tags `v*` to deploy to the `github-pages` environment (by default
@@ -477,5 +476,3 @@ unreachable, clock skew, partial write of the new certificate, restart mid-renew
 
 ## Open decisions
 - CA key protection beyond a passphrase (OS keyring, PKCS#11/HSM) - later, if wanted.
-- Purging the phase 1 dev keys from history before the repo goes public: decided after the history scan
-  (release step "Before going public").
