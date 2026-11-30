@@ -3,8 +3,9 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **nginx + compose generation** and an end-to-end test through nginx in a container. Must also reload
-   nginx when a new CRL is published (nginx reads `ssl_crl` only at configuration load).
+1. **nginx, compose and systemd generation** (planned 2026-11-30, ready to build) - `icanhazmtls nginx`
+   writes server blocks, compose.yaml (with a CRL-reload watcher) and systemd units; end-to-end test through a
+   real nginx container.
 
 ### Then
 2. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
@@ -127,6 +128,53 @@ Design:
   refused; corrupt inventory set aside (renamed), not fatal; crash mid-write leaves the old file intact;
   expired/revoked certs fail verification; client cert rejected as server and vice versa; name-constraint
   violation rejected.
+
+## nginx, compose and systemd generation (planned 2026-11-30)
+Decisions (user, 2026-11-30):
+- **Generate all three:** nginx server blocks, `compose.yaml`, systemd units.
+- **CA service behind nginx in its own server block** (own hostname or port, client certificate optional);
+  the app's block keeps `ssl_verify_client on` with no exceptions.
+- **CA service image:** generated Dockerfile installs a locally built wheel (`uv build`) until icanhazmtls is
+  on PyPI, then `icanhazmtls[server]==X`.
+- **Hide the root key** from the CA service container: an empty file is mounted over `root/ca.key`.
+
+Facts checked (2026-11-30):
+- nginx 1.30.x is stable (April 2026), 1.31.x mainline. Image pinned: `nginx:1.30-alpine` = nginx 1.30.8,
+  `sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3` (built 2026-11-23). Python image:
+  `python:3.14-slim` = 3.14.10, `sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604`.
+- nginx loads `ssl_crl` into memory at configuration load; only a full reload re-reads it, without dropping
+  connections (nginx mailing list, Maxim Dounin 2014; Server Fault). Each SSL context loads its own copy.
+- The official image runs `/docker-entrypoint.d/*.sh` in order before nginx starts (seen in the image).
+- With `ssl_crl`, nginx needs a CRL for every CA in the chain (nginx mailing list); an expired CRL is
+  expected to fail closed: verify in the end-to-end test.
+
+Design:
+- Library `icanhazmtls/deploy.py` (stdlib `string.Template`, no new dependency): pure functions returning
+  file contents; CLI `icanhazmtls nginx --out DIR` writes them (refuses to overwrite without `--force`).
+- App server block: `listen` (default 443), `server_name`, TLS 1.3, `ssl_certificate`/`_key` (the server
+  certificate's fullchain/key), `ssl_client_certificate` (root), `ssl_verify_client on`, `ssl_verify_depth
+  2`, `ssl_crl` (bundle), `client_max_body_size`, `proxy_pass` to the app upstream with
+  `X-SSL-Client-Verify $ssl_client_verify` and `X-SSL-Client-Cert $ssl_client_escaped_cert` (always set, so a
+  client cannot inject them), plus Host / X-Forwarded-For / X-Forwarded-Proto.
+- CA service server block (optional): own `server_name`/port, `ssl_verify_client optional`, proxies the
+  public endpoints to `icanhazmtls serve`, identity headers as above, body limit matching the service. The
+  admin listener is never proxied.
+- compose.yaml: nginx (pinned digest, ports bound to 127.0.0.1 unless `--publish-all`), read-only mounts of
+  only its certificate, key, trust anchor and CRL bundle; CRL watcher script in `/docker-entrypoint.d/`
+  (background loop: checksum every 30 s, `nginx -t && nginx -s reload` on change, logs failures, never stops
+  nginx); CA service container built from a generated Dockerfile (local wheel), CA folder mounted with an
+  empty file over `root/ca.key`, CA passphrase from a compose secret file, healthcheck on `/health`.
+- systemd: `icanhazmtls-crl-reload.path` (PathModified on the bundle) + `.service` (`nginx -t` then
+  `systemctl reload nginx`), and `icanhazmtls-ca.service` for `serve` (passphrase via
+  `LoadCredential=`/file, restart on failure).
+- Failure list for what runs unattended: watcher sees a half-written bundle (writes are atomic renames, and
+  `nginx -t` gates the reload); `nginx -t` fails (keep the running config, log, retry next change); bundle
+  deleted (log, keep running); CA service down (nginx returns 502 for CA endpoints, the app is unaffected);
+  CRL expires because the service is down (nginx fails closed: documented, `/health` alerts).
+- End-to-end test (marker `docker`, skipped when Docker is unavailable): real nginx container on 127.0.0.1
+  random ports with the generated config; good client reaches `/whoami` with its identity; revoked, other-CA
+  and no-certificate clients refused; revocation applied after the watcher reloads; expired CRL refused.
+  Becomes a repo skill once it runs.
 
 ## Development tools (approved 2026-11-30)
 - Added: pyright 1.1.414 (`pyright[nodejs]`, strict), pytest-cov 7.1.0, prek 0.5.12 (git hooks:
