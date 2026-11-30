@@ -2,9 +2,9 @@
 
 from importlib.metadata import version
 
-from icanhazmtls.ca import CertificateAuthority, IssuedCertificate, Profile, RevocationReason
+from ezmtls.ca import CertificateAuthority, IssuedCertificate, Profile, RevocationReason
 
-__version__ = version("icanhazmtls")
+__version__ = version("ezmtls")
 
 __all__ = [
     "CertificateAuthority",

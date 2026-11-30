@@ -8,9 +8,9 @@ from cryptography.x509 import verification
 from cryptography.x509.oid import NameOID
 from helpers import load_cert, verify_client, verify_server
 
-from icanhazmtls import CertificateAuthority, Profile
-from icanhazmtls.errors import (
-    IcanhazError,
+from ezmtls import CertificateAuthority, Profile
+from ezmtls.errors import (
+    EzmtlsError,
     InvalidNameError,
     NameInUseError,
     PassphraseRequiredError,
@@ -38,7 +38,7 @@ def test_ip_addresses_become_ip_sans(ca: CertificateAuthority):
 def test_a_client_certificate_carries_its_identity_uri(ca: CertificateAuthority):
     client = ca.issue_client("alice")
     subjects = verify_client(ca, client)
-    assert x509.UniformResourceIdentifier("urn:icanhazmtls:client:alice") in subjects
+    assert x509.UniformResourceIdentifier("urn:ezmtls:client:alice") in subjects
 
 
 def test_a_server_certificate_is_rejected_as_a_client(ca: CertificateAuthority):
@@ -86,7 +86,7 @@ def test_unsafe_certificate_names_are_refused_before_touching_disk(
 
 
 def test_a_server_certificate_needs_at_least_one_name(ca: CertificateAuthority):
-    with pytest.raises(IcanhazError, match="at least one"):
+    with pytest.raises(EzmtlsError, match="at least one"):
         ca.issue_server("web", [])
 
 
@@ -122,19 +122,19 @@ def test_signing_a_csr_leaves_the_private_key_with_the_requester(ca: Certificate
     assert load_cert(issued.cert_path).public_key() == key.public_key()
     assert not issued.key_path.exists()
     verify_server(ca, issued, "svc.internal")
-    with pytest.raises(IcanhazError, match="CSR"):
+    with pytest.raises(EzmtlsError, match="CSR"):
         ca.export("svc")
 
 
 def test_a_client_csr_without_sans_still_gets_the_identity_uri(ca: CertificateAuthority):
     _, csr = _csr([])
     issued = ca.sign_csr("device-7", csr, "client")
-    assert "urn:icanhazmtls:client:device-7" in issued.sans
+    assert "urn:ezmtls:client:device-7" in issued.sans
 
 
 def test_a_tampered_csr_is_refused(ca: CertificateAuthority):
     _, csr = _csr(["svc.internal"])
-    with pytest.raises(IcanhazError):
+    with pytest.raises(EzmtlsError):
         ca.sign_csr("svc", csr.replace(b"MI", b"MA", 1), Profile.SERVER)
 
 
@@ -169,7 +169,7 @@ def test_renewing_with_revoke_old_revokes_the_previous_certificate(ca: Certifica
 def test_a_csr_issued_certificate_is_renewed_by_signing_a_new_csr(ca: CertificateAuthority):
     _, csr = _csr(["svc.internal"])
     first = ca.sign_csr("svc", csr, Profile.SERVER)
-    with pytest.raises(IcanhazError, match="CSR"):
+    with pytest.raises(EzmtlsError, match="CSR"):
         ca.renew("svc")
     with pytest.raises(NameInUseError):
         ca.sign_csr("svc", csr, Profile.SERVER)
@@ -192,13 +192,13 @@ def test_revoking_needs_the_ca_passphrase(ca: CertificateAuthority):
 
 @pytest.mark.parametrize("bad", ["", "two words", "a/b", "éxample.com", "10.0.0.0/8"])
 def test_values_that_are_neither_dns_names_nor_ips_are_refused(ca: CertificateAuthority, bad: str):
-    with pytest.raises(IcanhazError, match="not a valid DNS name or IP"):
+    with pytest.raises(EzmtlsError, match="not a valid DNS name or IP"):
         ca.issue_server("web", [bad])
     assert ca.list() == []
 
 
 def test_a_lifetime_under_one_day_is_refused(ca: CertificateAuthority):
-    with pytest.raises(IcanhazError, match="at least 1 day"):
+    with pytest.raises(EzmtlsError, match="at least 1 day"):
         ca.issue_client("alice", days=0)
 
 
@@ -220,7 +220,7 @@ def test_a_serial_belonging_to_another_name_is_refused(ca: CertificateAuthority)
 
 def test_an_unknown_revocation_reason_is_refused(ca: CertificateAuthority):
     ca.issue_client("alice")
-    with pytest.raises(IcanhazError, match="revocation reason"):
+    with pytest.raises(EzmtlsError, match="revocation reason"):
         ca.revoke("alice", reason="bored")  # type: ignore[arg-type]
     assert not ca.get("alice").revoked
 
@@ -228,7 +228,7 @@ def test_an_unknown_revocation_reason_is_refused(ca: CertificateAuthority):
 def test_replacing_a_csr_certificate_must_keep_its_profile(ca: CertificateAuthority):
     _, csr = _csr(["svc.internal"])
     ca.sign_csr("svc", csr, Profile.SERVER)
-    with pytest.raises(IcanhazError, match="server certificate, not client"):
+    with pytest.raises(EzmtlsError, match="server certificate, not client"):
         ca.sign_csr("svc", csr, Profile.CLIENT, replace=True)
 
 
@@ -238,20 +238,20 @@ def test_a_csr_with_a_forged_signature_is_refused(ca: CertificateAuthority):
     der = bytearray(csr.public_bytes(serialization.Encoding.DER))
     der[-3] ^= 0x01  # corrupt the signature, keep the structure parseable
     forged = x509.load_der_x509_csr(bytes(der)).public_bytes(serialization.Encoding.PEM)
-    with pytest.raises(IcanhazError, match="signature is invalid"):
+    with pytest.raises(EzmtlsError, match="signature is invalid"):
         ca.sign_csr("svc", forged, Profile.SERVER)
 
 
 def test_exporting_with_a_passphrase_for_an_unencrypted_key_says_so(ca: CertificateAuthority):
     ca.issue_client("alice")
-    with pytest.raises(IcanhazError, match="not encrypted"):
+    with pytest.raises(EzmtlsError, match="not encrypted"):
         ca.export("alice", key_passphrase="unneeded")
 
 
 def test_exporting_an_encrypted_key_with_the_wrong_passphrase_fails_clearly(
     ca: CertificateAuthority,
 ):
-    from icanhazmtls.errors import BadPassphraseError
+    from ezmtls.errors import BadPassphraseError
 
     ca.issue_client("alice", key_passphrase="right")
     with pytest.raises(BadPassphraseError):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from icanhazmtls._files import atomic_write
+from ezmtls._files import atomic_write
 
 
 def test_atomic_write_replaces_the_file_contents(tmp_path: Path):

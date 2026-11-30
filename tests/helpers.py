@@ -7,7 +7,7 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.x509 import verification
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate, tls
+from ezmtls import CertificateAuthority, IssuedCertificate, tls
 
 ROOT_PASS = "root passphrase for tests"
 CA_PASS = "ca passphrase for tests"

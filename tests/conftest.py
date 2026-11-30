@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from helpers import CA_PASS, ROOT_PASS
 
-from icanhazmtls import CertificateAuthority
+from ezmtls import CertificateAuthority
 
 
 @pytest.fixture

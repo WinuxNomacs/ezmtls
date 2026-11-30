@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any, Self
 
-from icanhazmtls import tls
+from ezmtls import tls
 
 
 class _Server(ThreadingHTTPServer):

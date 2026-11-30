@@ -1,6 +1,6 @@
-# icanhazmtls
+# ezmtls
 
-Mutual TLS for your Python application, without the PKI homework.
+Said "easy mTLS". Mutual TLS for your Python application, without the PKI homework.
 
 > **Status: pre-alpha, under construction.** The CA, the client helpers, the CA service and the nginx /
 > compose / systemd generation (below) work; the first release is next (see
@@ -13,9 +13,9 @@ tend to be a difficult subject for many admins and engineers alike. This project
 encrypted, mutually authenticated connection as simple to pick up and wield as a dinner fork. And people will
 flock to it. I mean just look at the prevalence of dinner forks!
 
-## Why icanhazmtls
+## Why ezmtls
 Setting up mTLS in a Python project usually means stitching together openssl commands, a hand-run CA, PEM files
-copied around, and `ssl` settings that fail with unhelpful errors. icanhazmtls does the whole loop in one Python
+copied around, and `ssl` settings that fail with unhelpful errors. ezmtls does the whole loop in one Python
 package:
 
 - **Nothing to install outside Python.** No openssl or cfssl binaries, no GnuPG, no Docker, no system
@@ -26,7 +26,7 @@ package:
   `peer_identity(...)` cover the server side.
 - **The whole lifecycle, not just the first certificate.** Create the CA, issue certificates, hand them to
   clients (a single export file, or enrollment with a one-time token so keys never leave the device), renew,
-  revoke, and check the result with `/whoami` or `icanhazmtls connect`.
+  revoke, and check the result with `/whoami` or `ezmtls connect`.
 - **Secure by default.** TLS 1.3, strict certificate roles (a server certificate cannot act as a client),
   encrypted CA keys, and trust in your CA only. That last one takes active care: left alone, requests adds over
   a hundred public CAs to the trust store.
@@ -41,23 +41,23 @@ Other Python packages named for mTLS solve different problems (as of 2026-11-30,
 
 | Package | What it is for | What it needs |
 |---|---|---|
-| icanhazmtls | mTLS between your own programs: a CA, Python client/server helpers and a CA service | Python only |
+| ezmtls | mTLS between your own programs: a CA, Python client/server helpers and a CA service | Python only |
 | [mtls](https://pypi.org/project/mtls/) + [mtls-server](https://pypi.org/project/mtls-server/) | Short-lived certificates for *people* (browser second factor), approved through a PGP web of trust | GnuPG, OS/Firefox certificate stores, Docker for the server |
 | [mtls-pluggable](https://pypi.org/project/mtls-pluggable/) | "PKI, crypto, and handshake utilities" | Not documented |
 
 If you need short-lived browser certificates for people, mtls and mtls-server are built for that. For an
 organisation-wide PKI with ACME and many kinds of clients, [step-ca](https://smallstep.com/docs/step-ca/) is
-the established choice. icanhazmtls is for the developer who wants mTLS in a Python project without running
+the established choice. ezmtls is for the developer who wants mTLS in a Python project without running
 separate infrastructure.
 
 ## What it does
-From Python code or the `icanhazmtls` command line:
+From Python code or the `ezmtls` command line:
 
 - **Run a small CA:** a root CA and an intermediate CA, both keys encrypted with their own passphrase.
 - **Issue certificates:** server certificates (with Subject Alternative Names) and client certificates; list,
   renew, revoke, and publish a certificate revocation list (CRL).
 - **Connect as a client:** a ready `ssl.SSLContext` for httpx, aiohttp, requests or plain asyncio TCP
-  streams, and `icanhazmtls connect` to test an endpoint.
+  streams, and `ezmtls connect` to test an endpoint.
 - **Check clients in Python servers:** a server `ssl.SSLContext` that requires client certificates and
   checks revocation, and `peer_identity` to see who connected.
 
@@ -65,7 +65,7 @@ From Python code or the `icanhazmtls` command line:
   with one-time tokens, renewal for clients holding a current certificate, a `/whoami` endpoint that
   shows the identity reaching your application, and a loopback-only admin API.
 
-- **Configure the server side:** `icanhazmtls nginx` generates nginx server blocks that require client
+- **Configure the server side:** `ezmtls nginx` generates nginx server blocks that require client
   certificates and pass the verified identity to your application, a `compose.yaml` running nginx and the CA
   service, and systemd units for hosts without Docker. nginx picks up new CRLs by itself.
 
@@ -76,22 +76,22 @@ final say left to you, such as how long a certificate lives.
 
 ### Command line
 ```
-export ICANHAZMTLS_HOME=~/my-ca                 # the CA folder (or pass --home)
-icanhazmtls init "My Project"                   # prompts for a root and a CA passphrase
-icanhazmtls issue server web --san localhost --san 127.0.0.1
-icanhazmtls issue client alice
-icanhazmtls list
-icanhazmtls revoke alice --reason key_compromise
-icanhazmtls export alice --format pkcs12 --encrypt --out alice.p12
+export EZMTLS_HOME=~/my-ca                 # the CA folder (or pass --home)
+ezmtls init "My Project"                   # prompts for a root and a CA passphrase
+ezmtls issue server web --san localhost --san 127.0.0.1
+ezmtls issue client alice
+ezmtls list
+ezmtls revoke alice --reason key_compromise
+ezmtls export alice --format pkcs12 --encrypt --out alice.p12
 ```
 
-Passphrases are prompted for (hidden), or read from `ICANHAZMTLS_ROOT_PASSPHRASE`,
-`ICANHAZMTLS_CA_PASSPHRASE`, `ICANHAZMTLS_KEY_PASSPHRASE` and `ICANHAZMTLS_EXPORT_PASSPHRASE` for scripts.
-Run `icanhazmtls <command> --help` for every option.
+Passphrases are prompted for (hidden), or read from `EZMTLS_ROOT_PASSPHRASE`,
+`EZMTLS_CA_PASSPHRASE`, `EZMTLS_KEY_PASSPHRASE` and `EZMTLS_EXPORT_PASSPHRASE` for scripts.
+Run `ezmtls <command> --help` for every option.
 
 ### Python
 ```python
-from icanhazmtls import CertificateAuthority
+from ezmtls import CertificateAuthority
 
 ca = CertificateAuthority.init(
     "my-ca", "My Project", root_passphrase=root_pass, ca_passphrase=ca_pass
@@ -120,15 +120,15 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
 
 ### Things to know
 - **Certificate roles are strict:** a server certificate cannot be used as a client and vice versa.
-- **Client identity:** every client certificate carries `urn:icanhazmtls:client:<name>` as a Subject
+- **Client identity:** every client certificate carries `urn:ezmtls:client:<name>` as a Subject
   Alternative Name, so your server has a stable identity to read.
 - **Lifetimes:** defaults are short (servers 90 days, clients 30 days); `--days` sets any lifetime you want.
   `renew` issues a new key with the same names; the old certificate stays valid until it expires unless you
   pass `--revoke-old`.
 - **Publish CRLs on a schedule.** Servers that check revocation (nginx with `ssl_crl`) reject every client once
-  a CRL is past its expiry. `icanhazmtls crl` refreshes the intermediate CRL (valid 30 days by default); run it
+  a CRL is past its expiry. `ezmtls crl` refreshes the intermediate CRL (valid 30 days by default); run it
   from cron or a scheduled task well inside that window. Refresh the root CRL (valid a year) with
-  `icanhazmtls crl --with-root`.
+  `ezmtls crl --with-root`.
 - **Name constraints:** `init --permit-dns example.com --permit-ip 10.0.0.0/8` limits which names the CA can
   ever issue for.
 - **CRL URL:** `init --crl-url http://ca.internal` makes every certificate name where its CRL is published
@@ -143,21 +143,21 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
 A client needs two files from the CA: its own certificate bundle and the CA certificate it trusts.
 
 ```
-icanhazmtls export alice --out alice.pem      # key + certificate + intermediate, one file
+ezmtls export alice --out alice.pem      # key + certificate + intermediate, one file
 cp ~/my-ca/root/ca.crt ca.crt                  # the trust anchor
 ```
 
 ### Check an endpoint from the command line
 ```
-icanhazmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
-icanhazmtls connect db.internal:5432 --cert alice.pem --ca ca.crt      # any TLS service
+ezmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
+ezmtls connect db.internal:5432 --cert alice.pem --ca ca.crt      # any TLS service
 ```
 It prints the server's certificate, the TLS version and cipher, and the HTTP response; if anything fails
 (the server's certificate, or the server refusing yours) it says which and exits with status 1.
 
 ### In Python
 ```python
-from icanhazmtls.tls import client_context
+from ezmtls.tls import client_context
 
 ctx = client_context("alice.pem", ca="ca.crt")  # or ("fullchain.pem", "key.pem", ca=...), or a .p12
 ```
@@ -167,7 +167,7 @@ ctx = client_context("alice.pem", ca="ca.crt")  # or ("fullchain.pem", "key.pem"
 | httpx | `httpx.Client(verify=ctx)` |
 | aiohttp | `session.get(url, ssl=ctx)` |
 | asyncio | `asyncio.open_connection(host, port, ssl=ctx)` |
-| requests | `session.mount("https://", MTLSAdapter(ctx))` with `from icanhazmtls.requests_adapter import MTLSAdapter` |
+| requests | `session.mount("https://", MTLSAdapter(ctx))` with `from ezmtls.requests_adapter import MTLSAdapter` |
 
 The context trusts only your CA (not the public CAs), checks the server's name, and requires TLS 1.3 (pass
 `minimum_version=` to change it). Encrypted keys take `key_passphrase=`.
@@ -178,7 +178,7 @@ once.
 
 ### Checking clients in a Python server
 ```python
-from icanhazmtls.tls import peer_identity, server_context
+from ezmtls.tls import peer_identity, server_context
 
 ctx = server_context("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
 # ... after the TLS handshake on a connection made with ctx:
@@ -191,23 +191,23 @@ Behind nginx, `peer_identity_from_headers(request.headers, peer_address)` reads 
 
 ## Quick start: the CA service
 
-The service needs the optional extra: `pip install "icanhazmtls[server]"`.
+The service needs the optional extra: `pip install "ezmtls[server]"`.
 
 ```
-export ICANHAZMTLS_HOME=~/my-ca
-export ICANHAZMTLS_CA_PASSPHRASE=...           # or --ca-passphrase-file; the root key is never needed
-icanhazmtls serve                               # plain HTTP on 127.0.0.1:8080, behind nginx
+export EZMTLS_HOME=~/my-ca
+export EZMTLS_CA_PASSPHRASE=...           # or --ca-passphrase-file; the root key is never needed
+ezmtls serve                               # plain HTTP on 127.0.0.1:8080, behind nginx
 ```
 
 In production it runs behind nginx, which handles TLS and checks client certificates, and forwards the
 verified client to the service (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). The service only believes those
-headers from trusted proxy addresses (`--trusted-proxy`, loopback by default). `icanhazmtls nginx` (below)
+headers from trusted proxy addresses (`--trusted-proxy`, loopback by default). `ezmtls nginx` (below)
 generates that setup.
 
 For development the service can do mTLS itself:
 ```
-icanhazmtls issue server ca-service --san 127.0.0.1 --san localhost
-icanhazmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
+ezmtls issue server ca-service --san 127.0.0.1 --san localhost
+ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
 ```
 
 ### Endpoints
@@ -223,7 +223,7 @@ icanhazmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
 ### Enrolling a new device
 ```
 # On the CA host: a single-use token, valid 24 hours; the certificate's names are fixed here.
-icanhazmtls token create device-7 --profile client
+ezmtls token create device-7 --profile client
 # On the device: make a key and CSR (it never leaves the device), then send the CSR with the token.
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout device.key \
     -subj /CN=device-7 -out device.csr
@@ -239,13 +239,13 @@ certificates that do not say where their CRL is: add `--ssl-no-revoke`, or creat
 ### The admin API
 Issue, revoke, list, renew, create tokens and publish CRLs over HTTPS, from processes on the CA host only:
 ```
-icanhazmtls issue server admin-api --san 127.0.0.1
-icanhazmtls issue admin ops
-icanhazmtls serve --admin-listen 127.0.0.1:8444 --admin-cert admin-api
+ezmtls issue server admin-api --san 127.0.0.1
+ezmtls issue admin ops
+ezmtls serve --admin-listen 127.0.0.1:8444 --admin-cert admin-api
 ```
 The admin listener refuses to bind anything but loopback, re-checks the peer address on every request,
 never goes through nginx, and requires a certificate issued with `issue admin`
-(`urn:icanhazmtls:admin:<name>`). On a shared host any local user can reach the port, so the admin
+(`urn:ezmtls:admin:<name>`). On a shared host any local user can reach the port, so the admin
 certificate's key is what keeps them out: keep it private.
 
 | Endpoint | What |
@@ -271,15 +271,15 @@ certificate's key is what keeps them out: keep it private.
   when a new CRL is published (below).
 
 ### Testing non-HTTP clients
-`icanhazmtls echo --cert <server cert name> --listen 127.0.0.1:9443` is a raw TCP mTLS server: it sends the
+`ezmtls echo --cert <server cert name> --listen 127.0.0.1:9443` is a raw TCP mTLS server: it sends the
 verified client identity as one JSON line, then echoes each line back.
 
 ## Quick start: nginx in front of your app
 
 ```
-icanhazmtls issue server web --san api.internal
-icanhazmtls issue server ca-service --san ca.internal          # optional: the CA service behind nginx
-icanhazmtls nginx --out deploy \
+ezmtls issue server web --san api.internal
+ezmtls issue server ca-service --san ca.internal          # optional: the CA service behind nginx
+ezmtls nginx --out deploy \
     --app-cert web --app-name api.internal --app-upstream http://127.0.0.1:8000 \
     --ca-service-cert ca-service --ca-name ca.internal
 ```
@@ -290,7 +290,7 @@ It writes:
 |---|---|---|
 | `deploy/nginx-host/` | nginx installed on the host | Server blocks reading the CA folder directly; include from `nginx.conf`. |
 | `deploy/compose/` | Docker | `compose.yaml` with nginx and the CA service, the nginx config, the CRL watcher, the CA service `Dockerfile`. |
-| `deploy/systemd/` | hosts without Docker | `icanhazmtls-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
+| `deploy/systemd/` | hosts without Docker | `ezmtls-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
 
 What the generated nginx does:
 - **Your app** (`--app-port`, 443): TLS 1.3, a valid client certificate from your CA is required (others get
@@ -308,7 +308,7 @@ What the generated nginx does:
 ```
 cd deploy/compose
 # The CA passphrase, readable only by you (compose hands it to the service as a secret):
-printf '%s' "$ICANHAZMTLS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secrets/ca_passphrase
+printf '%s' "$EZMTLS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secrets/ca_passphrase
 docker compose up -d --build
 ```
 - Ports are published on 127.0.0.1 only unless you pass `--publish-all`. An app running on the host is
@@ -316,7 +316,7 @@ docker compose up -d --build
 - nginx gets read-only access to the CA's `public/` folder and its own certificate folders only. The CA
   service gets the CA folder, with the root key hidden behind an empty file; it trusts identity headers only
   from the nginx container's fixed address.
-- Until icanhazmtls is on PyPI, build a wheel (`uv build`) and pass it with `--wheel`; the generated
+- Until ezmtls is on PyPI, build a wheel (`uv build`) and pass it with `--wheel`; the generated
   `Dockerfile` installs it.
 - On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the
   host while the service runs worked in testing, but SQLite over shared folders is less proven than on
@@ -347,8 +347,11 @@ uv run pytest
 uv run ruff check .
 uv run pyright
 uv run prek install      # git hook: ruff + pyright before each commit
-uv run icanhazmtls --help
+uv run ezmtls --help
 ```
+
+## Licence
+MIT: see [LICENSE](LICENSE).
 
 ## References
 - https://blog.cloudflare.com/how-to-build-your-own-public-key-infrastructure/

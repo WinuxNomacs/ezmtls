@@ -2,7 +2,7 @@
 
 Everything here uses the standard library `ssl` module, so the contexts work with httpx
 (`verify=ctx`), aiohttp (`ssl=ctx`), asyncio streams (`ssl=ctx`) and anything else that accepts an
-`ssl.SSLContext`. For requests, see `icanhazmtls.requests_adapter`.
+`ssl.SSLContext`. For requests, see `ezmtls.requests_adapter`.
 """
 
 import contextlib
@@ -23,8 +23,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509 import verification
 
-from icanhazmtls import _x509
-from icanhazmtls.errors import BadPassphraseError, IcanhazError, PassphraseRequiredError
+from ezmtls import _x509
+from ezmtls.errors import BadPassphraseError, EzmtlsError, PassphraseRequiredError
 
 __all__ = [
     "CLIENT_CERT_HEADER",
@@ -55,11 +55,11 @@ _CLIENT_URN = _x509.CLIENT_URN_PREFIX
 _ADMIN_URN = _x509.ADMIN_URN_PREFIX
 
 
-class PeerNotVerifiedError(IcanhazError):
+class PeerNotVerifiedError(EzmtlsError):
     """The peer did not present a verified client certificate."""
 
 
-class UntrustedProxyError(IcanhazError):
+class UntrustedProxyError(EzmtlsError):
     """Identity headers came from an address that is not a trusted proxy (could be forged)."""
 
 
@@ -77,7 +77,7 @@ def client_context(
     """An SSL context that presents a client certificate and trusts only `ca`.
 
     `cert` may be:
-    - the single file written by `icanhazmtls export` (private key, certificate and intermediate),
+    - the single file written by `ezmtls export` (private key, certificate and intermediate),
     - a certificate chain (`fullchain.pem`) with its private key in `key`,
     - a PKCS#12 file (`.p12` / `.pfx`), unlocked with `key_passphrase`.
 
@@ -175,7 +175,7 @@ def _load_identity(
     cert_path = Path(cert)
     if cert_path.suffix.lower() in _PKCS12_SUFFIXES:
         if key is not None:
-            raise IcanhazError("a PKCS#12 file holds its own key: do not pass `key`")
+            raise EzmtlsError("a PKCS#12 file holds its own key: do not pass `key`")
         _load_pkcs12(ctx, cert_path, passphrase)
         return
     key_path = Path(key) if key is not None else cert_path
@@ -185,7 +185,7 @@ def _load_identity(
     try:
         ctx.load_cert_chain(cert_path, key_path, password=password)
     except ssl.SSLError as exc:
-        raise IcanhazError(f"{cert_path} and {key_path} do not form a usable pair: {exc}") from exc
+        raise EzmtlsError(f"{cert_path} and {key_path} do not form a usable pair: {exc}") from exc
 
 
 def _key_block(path: Path) -> bytes:
@@ -199,7 +199,7 @@ def _key_block(path: Path) -> bytes:
                 return data[start : end + len(end_marker)] + b"\n"
     if b"PRIVATE KEY-----" in data:
         return data  # another PEM key type: let cryptography parse it
-    raise IcanhazError(f"no private key found in {path}: pass the key file with `key`")
+    raise EzmtlsError(f"no private key found in {path}: pass the key file with `key`")
 
 
 def _load_pkcs12(ctx: ssl.SSLContext, path: Path, passphrase: Passphrase | None) -> None:
@@ -211,7 +211,7 @@ def _load_pkcs12(ctx: ssl.SSLContext, path: Path, passphrase: Passphrase | None)
             raise PassphraseRequiredError(f"{path} could not be opened: {exc}") from exc
         raise BadPassphraseError(f"wrong passphrase for {path}, or not a PKCS#12 file") from exc
     if key is None or cert is None:
-        raise IcanhazError(f"{path} does not contain both a private key and a certificate")
+        raise EzmtlsError(f"{path} does not contain both a private key and a certificate")
     # ssl only loads files. The key is written re-encrypted under a random one-time password to a
     # private temporary file, so it is never on disk in the clear, and the file is removed at once.
     one_time = secrets.token_urlsafe(32).encode()
@@ -222,7 +222,7 @@ def _load_pkcs12(ctx: ssl.SSLContext, path: Path, passphrase: Passphrase | None)
     )
     pem += cert.public_bytes(serialization.Encoding.PEM)
     pem += b"".join(c.public_bytes(serialization.Encoding.PEM) for c in extra)
-    fd, tmp = tempfile.mkstemp(prefix="icanhazmtls-", suffix=".pem")
+    fd, tmp = tempfile.mkstemp(prefix="ezmtls-", suffix=".pem")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(pem)
@@ -240,9 +240,9 @@ class PeerIdentity:
     """Who is on the other end, from their verified certificate."""
 
     name: str | None
-    """The icanhazmtls client (or admin) name from the certificate's URI SAN, if it has one."""
+    """The ezmtls client (or admin) name from the certificate's URI SAN, if it has one."""
     role: str | None
-    """"client" or "admin" for icanhazmtls certificates, else None."""
+    """"client" or "admin" for ezmtls certificates, else None."""
     subject: str
     serial: int
     sans: tuple[str, ...]

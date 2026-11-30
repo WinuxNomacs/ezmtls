@@ -33,11 +33,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from icanhazmtls.ca import IssuedCertificate, Profile, RevocationReason
-from icanhazmtls.errors import (
+from ezmtls.ca import IssuedCertificate, Profile, RevocationReason
+from ezmtls.errors import (
     BadPassphraseError,
     CAExistsError,
-    IcanhazError,
+    EzmtlsError,
     InvalidNameError,
     NameInUseError,
     NameNotPermittedError,
@@ -46,8 +46,8 @@ from icanhazmtls.errors import (
     TokenRejectedError,
     UnknownCertificateError,
 )
-from icanhazmtls.service.core import CAService
-from icanhazmtls.tls import (
+from ezmtls.service.core import CAService
+from ezmtls.tls import (
     PeerIdentity,
     PeerNotVerifiedError,
     UntrustedProxyError,
@@ -57,7 +57,7 @@ from icanhazmtls.tls import (
 log = logging.getLogger(__name__)
 
 #: Key under which the runner's protocol puts the verified client certificate (DER) in scope state.
-PEER_CERT_STATE = "icanhazmtls.peer_cert_der"
+PEER_CERT_STATE = "ezmtls.peer_cert_der"
 
 PEM = "application/x-pem-file"
 
@@ -99,11 +99,11 @@ _STATUS: list[tuple[type[Exception], int]] = [
     (BadPassphraseError, 500),
     (InvalidNameError, 400),
     (NameNotPermittedError, 400),
-    (IcanhazError, 400),
+    (EzmtlsError, 400),
 ]
 
 
-async def _icanhaz_error(request: Request, exc: Exception) -> Response:
+async def _ezmtls_error(request: Request, exc: Exception) -> Response:
     status = next(code for kind, code in _STATUS if isinstance(exc, kind))
     if status >= 500:
         log.error("%s %s failed: %s", request.method, request.url.path, exc)
@@ -116,7 +116,7 @@ async def _http_error(request: Request, exc: Exception) -> Response:
     return JSONResponse({"error": http.detail}, http.status_code, headers=http.headers)
 
 
-_HANDLERS: dict[Any, Any] = {IcanhazError: _icanhaz_error, HTTPException: _http_error}
+_HANDLERS: dict[Any, Any] = {EzmtlsError: _ezmtls_error, HTTPException: _http_error}
 
 
 class CatchAllMiddleware:

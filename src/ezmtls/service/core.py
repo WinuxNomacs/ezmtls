@@ -16,9 +16,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
-from icanhazmtls import _x509
-from icanhazmtls.ca import CertificateAuthority
-from icanhazmtls.errors import IcanhazError
+from ezmtls import _x509
+from ezmtls.ca import CertificateAuthority
+from ezmtls.errors import EzmtlsError
 
 log = logging.getLogger(__name__)
 
@@ -58,9 +58,7 @@ class CAService:
     crl: CRLHealth = field(default_factory=CRLHealth)
     _listeners: list[Callable[[], None]] = field(default_factory=lambda: [])
     _executor: ThreadPoolExecutor = field(
-        default_factory=lambda: ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="icanhazmtls-ca"
-        )
+        default_factory=lambda: ThreadPoolExecutor(max_workers=1, thread_name_prefix="ezmtls-ca")
     )
     _ca: CertificateAuthority | None = None
     _crl_mtime: int = 0
@@ -78,7 +76,7 @@ class CAService:
         self._crl_mtime = self._ca.ca_crl_path.stat().st_mtime_ns
         try:
             await self.refresh_crl_if_due()
-        except (OSError, IcanhazError) as exc:
+        except (OSError, EzmtlsError) as exc:
             # Start anyway while the current CRL is valid; /health shows the problem.
             log.error("publishing the CRL at start failed (%s); will retry", exc)
 
@@ -91,7 +89,7 @@ class CAService:
     @property
     def ca(self) -> CertificateAuthority:
         if self._ca is None:
-            raise IcanhazError("the CA service is not running")
+            raise EzmtlsError("the CA service is not running")
         return self._ca
 
     def on_crl_change(self, callback: Callable[[], None]) -> None:
@@ -161,7 +159,7 @@ class CAService:
                 if mtime != self._crl_mtime:
                     self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]
                     self._crl_published()
-            except (OSError, IcanhazError) as exc:
+            except (OSError, EzmtlsError) as exc:
                 log.error("publishing the CRL failed (%s); will retry", exc)
 
     def health(self) -> tuple[int, dict[str, Any]]:

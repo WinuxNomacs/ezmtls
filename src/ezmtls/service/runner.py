@@ -27,16 +27,16 @@ import uvicorn
 from starlette.applications import Starlette
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from icanhazmtls.errors import IcanhazError
-from icanhazmtls.service.app import (
+from ezmtls.errors import EzmtlsError
+from ezmtls.service.app import (
     PEER_CERT_STATE,
     create_admin_app,
     create_public_app,
     identity_from_proxy,
     identity_from_tls,
 )
-from icanhazmtls.service.core import CAService, ServiceConfig
-from icanhazmtls.tls import ReloadableServerContext
+from ezmtls.service.core import CAService, ServiceConfig
+from ezmtls.tls import ReloadableServerContext
 
 log = logging.getLogger(__name__)
 
@@ -77,11 +77,11 @@ def bind(host: str, port: int) -> socket.socket:
     try:
         family = socket.AF_INET6 if ipaddress.ip_address(host).version == 6 else socket.AF_INET
     except ValueError as exc:
-        raise IcanhazError(f"listen address must be an IP address, not {host!r}") from exc
+        raise EzmtlsError(f"listen address must be an IP address, not {host!r}") from exc
     try:
         return socket.create_server((host, port), family=family, backlog=128)
     except OSError as exc:
-        raise IcanhazError(f"cannot listen on {host}:{port}: {exc.strerror or exc}") from exc
+        raise EzmtlsError(f"cannot listen on {host}:{port}: {exc.strerror or exc}") from exc
 
 
 def _uvicorn_config(listener: Listener, graceful_timeout: float) -> uvicorn.Config:
@@ -131,9 +131,9 @@ class ServiceRunner:
         if self.admin is not None:
             host = self.admin[0]
             if not ipaddress.ip_address(host).is_loopback:
-                raise IcanhazError(f"the admin API only listens on loopback, not {host}")
+                raise EzmtlsError(f"the admin API only listens on loopback, not {host}")
             if self.admin_cert is None:
-                raise IcanhazError("the admin listener needs a server certificate (admin_cert)")
+                raise EzmtlsError("the admin listener needs a server certificate (admin_cert)")
         sockets = {"public": bind(*self.public)}
         if self.admin is not None:
             sockets["admin"] = bind(*self.admin)

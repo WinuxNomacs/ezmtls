@@ -1,4 +1,4 @@
-"""`icanhazmtls connect` against a loopback server (127.0.0.1 only)."""
+"""`ezmtls connect` against a loopback server (127.0.0.1 only)."""
 
 import socket
 from pathlib import Path
@@ -6,9 +6,9 @@ from pathlib import Path
 from click.testing import CliRunner, Result
 from servers import IdentityServer
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate, tls
-from icanhazmtls.cli import main
-from icanhazmtls.probe import ProbeError, parse_target
+from ezmtls import CertificateAuthority, IssuedCertificate, tls
+from ezmtls.cli import main
+from ezmtls.probe import ProbeError, parse_target
 
 
 def _serve(ca: CertificateAuthority) -> IdentityServer:
@@ -26,7 +26,7 @@ def _connect(
 ) -> Result:
     args = ["connect", target, "--cert", str(client.fullchain_path), "--key", str(client.key_path)]
     args += ["--ca", str(ca.root_cert_path), *extra]
-    return CliRunner().invoke(main, args, env={"ICANHAZMTLS_KEY_PASSPHRASE": ""})
+    return CliRunner().invoke(main, args, env={"EZMTLS_KEY_PASSPHRASE": ""})
 
 
 def test_connect_shows_the_tls_session_and_the_http_response(ca: CertificateAuthority):
@@ -91,9 +91,7 @@ def test_connect_prompts_for_an_encrypted_key(ca: CertificateAuthority, tmp_path
     with _serve(ca) as server:
         args = ["connect", server.url, "--cert", str(alice.fullchain_path)]
         args += ["--key", str(alice.key_path), "--ca", str(ca.root_cert_path)]
-        result = CliRunner().invoke(
-            main, args, env={"ICANHAZMTLS_KEY_PASSPHRASE": ""}, input="leaf\n"
-        )
+        result = CliRunner().invoke(main, args, env={"EZMTLS_KEY_PASSPHRASE": ""}, input="leaf\n")
     assert result.exit_code == 0, result.output
 
 

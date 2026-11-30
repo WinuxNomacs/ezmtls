@@ -5,12 +5,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from helpers import CA_PASS, ROOT_PASS
 
-from icanhazmtls import CertificateAuthority
-from icanhazmtls.errors import (
+from ezmtls import CertificateAuthority
+from ezmtls.errors import (
     BadPassphraseError,
     CAExistsError,
     CANotFoundError,
-    IcanhazError,
+    EzmtlsError,
     NameNotPermittedError,
     PassphraseRequiredError,
 )
@@ -118,7 +118,7 @@ def test_name_constraints_limit_what_the_ca_can_issue(tmp_path: Path):
 
 
 def test_an_invalid_permitted_ip_range_is_refused(tmp_path: Path):
-    with pytest.raises(IcanhazError, match="permitted IP range"):
+    with pytest.raises(EzmtlsError, match="permitted IP range"):
         CertificateAuthority.init(
             tmp_path / "ca",
             "T",
@@ -169,7 +169,7 @@ def test_without_a_crl_url_certificates_carry_no_distribution_point(ca: Certific
 
 @pytest.mark.parametrize("url", ["ftp://ca.internal", "ca.internal", "http://ca.internal/?x=1"])
 def test_an_unusable_crl_url_is_refused(tmp_path: Path, url: str):
-    with pytest.raises(IcanhazError, match="CRL URL"):
+    with pytest.raises(EzmtlsError, match="CRL URL"):
         CertificateAuthority.init(
             tmp_path / "ca", "T", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS, crl_url=url
         )

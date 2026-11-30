@@ -16,8 +16,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from service_harness import RunningService, make_runner
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate, tls
-from icanhazmtls.service.echo import EchoServer
+from ezmtls import CertificateAuthority, IssuedCertificate, tls
+from ezmtls.service.echo import EchoServer
 
 
 def _ctx(ca: CertificateAuthority, who: IssuedCertificate | None) -> ssl.SSLContext:

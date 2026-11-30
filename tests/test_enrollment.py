@@ -11,9 +11,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from helpers import CA_PASS, ROOT_PASS, load_cert, verify_client, verify_server
 
-from icanhazmtls import CertificateAuthority, Profile, tls
-from icanhazmtls.errors import (
-    IcanhazError,
+from ezmtls import CertificateAuthority, Profile, tls
+from ezmtls.errors import (
+    EzmtlsError,
     NameInUseError,
     NameNotPermittedError,
     RenewalRefusedError,
@@ -41,9 +41,7 @@ def test_a_token_enrolls_a_client_once(ca: CertificateAuthority):
     issued = ca.enroll(token, _csr())
     assert issued.name == "device-1" and issued.profile is Profile.CLIENT
     assert not issued.key_path.exists()  # the device keeps its key
-    assert x509.UniformResourceIdentifier("urn:icanhazmtls:client:device-1") in verify_client(
-        ca, issued
-    )
+    assert x509.UniformResourceIdentifier("urn:ezmtls:client:device-1") in verify_client(ca, issued)
     with pytest.raises(TokenRejectedError):
         ca.enroll(token, _csr())
 
@@ -56,7 +54,7 @@ def test_a_server_token_fixes_the_names_whatever_the_csr_asks_for(ca: Certificat
 
 
 def test_a_server_token_needs_names(ca: CertificateAuthority):
-    with pytest.raises(IcanhazError, match="at least one"):
+    with pytest.raises(EzmtlsError, match="at least one"):
         ca.create_token("api", "server")
 
 
@@ -106,7 +104,7 @@ def test_tokens_respect_name_constraints(tmp_path: Path):
 
 def test_a_bad_csr_does_not_use_up_the_token(ca: CertificateAuthority):
     token = ca.create_token("device-1", "client")
-    with pytest.raises(IcanhazError):
+    with pytest.raises(EzmtlsError):
         ca.enroll(token, b"not a csr")
     assert ca.enroll(token, _csr()).name == "device-1"
 
@@ -195,7 +193,7 @@ def test_admin_certificates_carry_the_admin_identity(ca: CertificateAuthority):
     admin = ca.issue_admin("ops")
     identity = tls.PeerIdentity.from_certificate(load_cert(admin.cert_path))
     assert (identity.name, identity.role) == ("ops", "admin")
-    assert "urn:icanhazmtls:client:ops" not in admin.sans
+    assert "urn:ezmtls:client:ops" not in admin.sans
 
 
 def test_admin_certificates_cannot_renew_through_the_service(ca: CertificateAuthority):
@@ -209,4 +207,4 @@ def test_the_cli_renewal_of_an_admin_certificate_keeps_it_an_admin(ca: Certifica
     renewed = ca.renew("ops")
     identity = tls.PeerIdentity.from_certificate(load_cert(renewed.cert_path))
     assert identity.role == "admin"
-    assert renewed.sans == ("urn:icanhazmtls:admin:ops",)
+    assert renewed.sans == ("urn:ezmtls:admin:ops",)

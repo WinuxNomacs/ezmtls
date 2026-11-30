@@ -6,9 +6,9 @@ import pytest
 from click.testing import CliRunner
 from helpers import CA_PASS
 
-from icanhazmtls import CertificateAuthority
-from icanhazmtls.cli import main
-from icanhazmtls.deploy import (
+from ezmtls import CertificateAuthority
+from ezmtls.cli import main
+from ezmtls.deploy import (
     Deployment,
     Site,
     compose_files,
@@ -16,7 +16,7 @@ from icanhazmtls.deploy import (
     systemd_files,
     write_deployment,
 )
-from icanhazmtls.errors import IcanhazError
+from ezmtls.errors import EzmtlsError
 
 
 @pytest.fixture
@@ -74,7 +74,7 @@ def test_the_app_block_requires_client_certificates_checked_against_the_crls():
     ],
 )
 def test_values_that_could_inject_configuration_are_refused(overrides: dict[str, object]):
-    with pytest.raises(IcanhazError):
+    with pytest.raises(EzmtlsError):
         nginx_site(_site(**overrides))
 
 
@@ -93,10 +93,7 @@ def test_compose_hides_the_root_key_from_the_ca_service(
 ):
     files = compose_files(ca, deployment)
     compose = files["compose.yaml"]
-    assert (
-        'source: "./ca-service/empty"\n        target: "/var/lib/icanhazmtls/root/ca.key"'
-        in compose
-    )
+    assert 'source: "./ca-service/empty"\n        target: "/var/lib/ezmtls/root/ca.key"' in compose
     assert files["ca-service/empty"] == ""
 
 
@@ -131,7 +128,7 @@ def test_the_watcher_reloads_only_after_nginx_accepts_the_new_files(
     script = compose_files(ca, deployment)["nginx/crl-watch.sh"]
     assert "if nginx -t -q" in script
     assert "nginx -s reload" in script
-    assert "/etc/icanhazmtls/public/crl-bundle.pem" in script
+    assert "/etc/ezmtls/public/crl-bundle.pem" in script
     assert script.rstrip().endswith("watch &")  # backgrounded: nginx still starts
 
 
@@ -140,20 +137,20 @@ def test_systemd_units_reload_nginx_when_the_crl_changes(
 ):
     units = systemd_files(ca, deployment)
     home = str(ca.home.resolve()).replace("\\", "/")
-    assert f"PathChanged={home}/public/crl-bundle.pem" in units["icanhazmtls-nginx-reload.path"]
-    reload = units["icanhazmtls-nginx-reload.service"]
+    assert f"PathChanged={home}/public/crl-bundle.pem" in units["ezmtls-nginx-reload.path"]
+    reload = units["ezmtls-nginx-reload.service"]
     assert reload.index("nginx -t") < reload.index("systemctl reload")
-    service = units["icanhazmtls-ca.service"]
+    service = units["ezmtls-ca.service"]
     assert "LoadCredential=ca_passphrase:" in service and "Restart=on-failure" in service
-    deployment.executable = "icanhazmtls"
-    with pytest.raises(IcanhazError, match="absolute path"):
+    deployment.executable = "ezmtls"
+    with pytest.raises(EzmtlsError, match="absolute path"):
         systemd_files(ca, deployment)
 
 
 def test_a_client_certificate_cannot_be_used_for_nginx(ca: CertificateAuthority, tmp_path: Path):
     ca.issue_client("alice")
     d = Deployment(app_cert="alice", app_server_name="api.internal", app_upstream="http://a:1")
-    with pytest.raises(IcanhazError, match="not a server one"):
+    with pytest.raises(EzmtlsError, match="not a server one"):
         write_deployment(ca, d, tmp_path / "out")
 
 
@@ -163,7 +160,7 @@ def test_existing_files_are_not_overwritten_without_force(
     out = tmp_path / "out"
     written = write_deployment(ca, deployment, out)
     assert (out / "compose" / "compose.yaml") in written
-    with pytest.raises(IcanhazError, match="exists"):
+    with pytest.raises(EzmtlsError, match="exists"):
         write_deployment(ca, deployment, out)
     write_deployment(ca, deployment, out, force=True)
 
@@ -176,11 +173,11 @@ def test_the_cli_writes_the_deployment_and_says_what_to_do_next(
         "--home", str(ca.home), "nginx", "--out", str(out),
         "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
         "--ca-service-cert", "ca-service", "--ca-name", "ca.internal",
-        "--executable", "/usr/local/bin/icanhazmtls",
+        "--executable", "/usr/local/bin/ezmtls",
     ]  # fmt: skip
-    result = CliRunner().invoke(main, args, env={"ICANHAZMTLS_CA_PASSPHRASE": CA_PASS})
+    result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
     assert result.exit_code == 0, result.output
-    assert (out / "compose" / "nginx" / "conf.d" / "icanhazmtls.conf").is_file()
-    assert (out / "systemd" / "icanhazmtls-ca.service").is_file()
-    assert (out / "nginx-host" / "icanhazmtls.conf").is_file()
+    assert (out / "compose" / "nginx" / "conf.d" / "ezmtls.conf").is_file()
+    assert (out / "systemd" / "ezmtls-ca.service").is_file()
+    assert (out / "nginx-host" / "ezmtls.conf").is_file()
     assert "secrets" in result.output and "docker compose up" in result.output

@@ -10,8 +10,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from helpers import CA_PASS, client_context, handshake, load_cert, server_context
 
-from icanhazmtls import CertificateAuthority, _x509, tls
-from icanhazmtls.errors import BadPassphraseError, IcanhazError, PassphraseRequiredError
+from ezmtls import CertificateAuthority, _x509, tls
+from ezmtls.errors import BadPassphraseError, EzmtlsError, PassphraseRequiredError
 
 # ----- client_context inputs ---------------------------------------------------------------------
 
@@ -84,13 +84,13 @@ def test_a_pkcs12_file_with_a_separate_key_is_refused(ca: CertificateAuthority, 
     client = ca.issue_client("alice")
     p12 = tmp_path / "alice.p12"
     p12.write_bytes(ca.export("alice", "pkcs12"))
-    with pytest.raises(IcanhazError, match="holds its own key"):
+    with pytest.raises(EzmtlsError, match="holds its own key"):
         tls.client_context(p12, client.key_path, ca=ca.root_cert_path)
 
 
 def test_a_certificate_without_its_key_is_refused_clearly(ca: CertificateAuthority):
     client = ca.issue_client("alice")
-    with pytest.raises(IcanhazError, match="no private key"):
+    with pytest.raises(EzmtlsError, match="no private key"):
         tls.client_context(client.fullchain_path, ca=ca.root_cert_path)
 
 
@@ -107,7 +107,7 @@ def test_an_encrypted_key_without_or_with_a_wrong_passphrase_is_refused(ca: Cert
 def test_a_key_that_does_not_match_the_certificate_is_refused(ca: CertificateAuthority):
     alice = ca.issue_client("alice")
     bob = ca.issue_client("bob")
-    with pytest.raises(IcanhazError, match="usable pair"):
+    with pytest.raises(EzmtlsError, match="usable pair"):
         tls.client_context(alice.fullchain_path, bob.key_path, ca=ca.root_cert_path)
 
 
@@ -176,7 +176,7 @@ def test_peer_identity_reports_the_verified_client(ca: CertificateAuthority):
     identity = result.server_identity
     assert identity is not None
     assert (identity.name, identity.role, identity.serial) == ("alice", "client", alice.serial)
-    assert identity.sans == ("urn:icanhazmtls:client:alice", "alice.internal")
+    assert identity.sans == ("urn:ezmtls:client:alice", "alice.internal")
     assert identity.subject == "CN=alice"
 
 
