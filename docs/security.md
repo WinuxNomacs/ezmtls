@@ -16,6 +16,9 @@ What ezmtls protects, what it relies on you to protect, and the defaults it choo
 - **Your CA only.** Contexts from `client_context` and `server_context` trust your root certificate and
   nothing else. A client of an ezmtls server cannot use a public certificate, and an ezmtls client will not
   accept a public server certificate.
+- **No session resumption on servers.** `server_context` turns TLS session tickets off: a resumed
+  session would skip the certificate and CRL checks, letting a client revoked after its first
+  handshake back in.
 - **Strict roles.** Server certificates carry only the serverAuth purpose, client certificates only
   clientAuth: a stolen server key cannot log in as a client.
 - **Identity headers are only believed from trusted proxies.** Behind nginx, the application reads the

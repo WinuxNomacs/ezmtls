@@ -104,9 +104,14 @@ def server_context(
     With `crl` (the CA's `crl-bundle.pem`), revocation is checked for every certificate in the
     client's chain, as nginx does with `ssl_crl`. An expired CRL makes every handshake fail, so keep
     it fresh.
+
+    Session tickets are off: a resumed session skips certificate and CRL checks, so a client
+    revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
     """
     ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=os.fspath(ca))
     ctx.minimum_version = minimum_version
+    ctx.num_tickets = 0  # TLS 1.3
+    ctx.options |= ssl.OP_NO_TICKET  # TLS 1.2, when the minimum version is lowered
     ctx.verify_mode = ssl.CERT_REQUIRED if require_client_cert else ssl.CERT_OPTIONAL
     if crl is not None:
         ctx.load_verify_locations(cafile=os.fspath(crl))
