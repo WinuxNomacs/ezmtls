@@ -1,6 +1,6 @@
 [project]
 name = "ezmtls"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Set up mutual TLS for your Python app: a small CA, server and client certificates, client SSL contexts, nginx config and a test server."
 readme = "README.md"
 license = "MIT"
@@ -10,15 +10,27 @@ authors = [
 ]
 requires-python = ">=3.12"
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Topic :: Security :: Cryptography",
+    "Topic :: Internet :: WWW/HTTP",
+    "Typing :: Typed",
 ]
+keywords = ["mtls", "tls", "x509", "certificate-authority", "pki", "nginx", "client-certificates"]
 dependencies = [
     "click>=8.5.1",
     "cryptography>=50.0.2",
 ]
+
+[project.urls]
+Homepage = "https://winuxnomacs.github.io/ezmtls/"
+Documentation = "https://winuxnomacs.github.io/ezmtls/"
+Source = "https://github.com/WinuxNomacs/ezmtls"
+Changelog = "https://github.com/WinuxNomacs/ezmtls/blob/main/CHANGELOG.md"
+Issues = "https://github.com/WinuxNomacs/ezmtls/issues"
 
 [project.scripts]
 ezmtls = "ezmtls.cli:main"

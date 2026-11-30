@@ -6,6 +6,8 @@ compatibility).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-30
+
 The first release.
 
 ### Added
@@ -22,4 +24,5 @@ The first release.
   CA service, and systemd units, all reloading nginx when the CRL changes.
 - A documentation site, with CLI and API reference pages generated from the code.
 
-[Unreleased]: https://github.com/WinuxNomacs/ezmtls/commits/main
+[Unreleased]: https://github.com/WinuxNomacs/ezmtls/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/WinuxNomacs/ezmtls/releases/tag/v0.1.0
