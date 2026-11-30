@@ -63,8 +63,9 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
 - **Renewal:** `renew` issues a new key with the same names; the old certificate stays valid until it
   expires unless you pass `--revoke-old`.
 - **Keys the requester keeps:** `sign-csr` issues a certificate for a certificate signing request, so the
-  private key never reaches the CA. The [CA service](service.md#enrolling-a-new-device) does the same over
-  HTTP with one-time tokens.
+  private key never reaches the CA. Only DNS names and IP addresses are taken from the CSR; a CSR asking
+  for anything else (an email, a URI, an ezmtls identity) is refused. The
+  [CA service](service.md#enrolling-a-new-device) does the same over HTTP with one-time tokens.
 - **Name constraints:** `init --permit-dns example.com --permit-ip 10.0.0.0/8` limits which names the CA
   can ever issue for.
 

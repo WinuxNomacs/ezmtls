@@ -186,6 +186,31 @@ def test_an_admin_revocation_applies_to_new_connections_at_once(
             http.get("/whoami")
 
 
+def test_the_admin_api_refuses_a_csr_that_asks_for_an_admin_identity(admin_http: httpx.Client):
+    key = ec.generate_private_key(ec.SECP256R1())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "mallory")]))
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [
+                    x509.UniformResourceIdentifier("urn:ezmtls:admin:evil"),
+                    x509.UniformResourceIdentifier("urn:ezmtls:client:mallory"),
+                ]
+            ),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+        .decode()
+    )
+    response = admin_http.post(
+        "/admin/certificates", json={"name": "mallory", "profile": "client", "csr": csr}
+    )
+    assert response.status_code == 400
+    assert "only DNS names and IP addresses" in response.json()["error"]
+
+
 def test_the_admin_api_issues_certificates_with_their_key(admin_http: httpx.Client):
     response = admin_http.post(
         "/admin/certificates", json={"name": "web2", "profile": "server", "sans": ["web2.internal"]}
