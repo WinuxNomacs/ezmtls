@@ -475,4 +475,8 @@ A client helper that renews through the CA service's `/renew` on a schedule. Una
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
+- Going public and tagging v0.1.0 are deferred (2026-11-30): more work comes first. The user may cut git
+  history when going public (a fresh root commit); decided then. If it happens, do it before the v0.1.0
+  tag, since PyPI attestations name the tagged commit. A TestPyPI rehearsal can run earlier, from the
+  private repo.
 - CA key protection beyond a passphrase (OS keyring, PKCS#11/HSM) - later, if wanted.
