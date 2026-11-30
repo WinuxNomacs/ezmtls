@@ -181,6 +181,61 @@ def test_renewal_without_a_client_certificate_is_401(http: httpx.Client):
     assert http.post("/renew", content=_csr()[1]).status_code == 401
 
 
+def _self_signed_with_serial(serial: int) -> str:
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "forger")])
+    now = dt.datetime.now(dt.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(serial)
+        .not_valid_before(now - dt.timedelta(minutes=1))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM).decode()
+
+
+@pytest.mark.parametrize("path", ["/renew", "/whoami"])
+def test_a_forwarded_certificate_not_issued_by_this_ca_is_refused(
+    ca: CertificateAuthority,
+    http: httpx.Client,
+    tmp_path_factory: pytest.TempPathFactory,
+    path: str,
+):
+    victim = ca.issue_client("victim", days=5)
+    other = CA.init(
+        tmp_path_factory.mktemp("other") / "ca",
+        "Other",
+        root_passphrase="other-root-1",
+        ca_passphrase="other-ca-2",
+    )
+    try:
+        stranger = other.issue_client("victim", days=5)
+        for forged in (_self_signed_with_serial(victim.serial), stranger.cert_path.read_text()):
+            headers = {"X-SSL-Client-Verify": "SUCCESS", "X-SSL-Client-Cert": quote(forged)}
+            response = http.post(path, content=_csr()[1], headers=headers)
+            assert response.status_code == 401, response.text
+            assert "not issued by this CA" in response.json()["error"]
+    finally:
+        other.close()
+    assert ca.get("victim").serial == victim.serial  # nothing was renewed
+
+
+def test_renewal_is_refused_for_a_certificate_that_only_shares_the_serial(
+    ca: CertificateAuthority,
+):
+    import hashlib
+
+    victim = ca.issue_client("victim", days=5)
+    forged = x509.load_pem_x509_certificate(_self_signed_with_serial(victim.serial).encode())
+    fingerprint = hashlib.sha256(forged.public_bytes(serialization.Encoding.DER)).hexdigest()
+    with pytest.raises(EzmtlsError, match="not the current certificate"):
+        ca.renew_with_csr(victim.serial, _csr()[1], fingerprint_sha256=fingerprint, window_days=10)
+
+
 # ----- limits and errors -------------------------------------------------------------------------
 
 

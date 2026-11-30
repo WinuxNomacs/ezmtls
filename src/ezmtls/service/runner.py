@@ -196,7 +196,10 @@ class ServiceRunner:
             app = create_public_app(service, identity_from_tls)
             result["public"] = Listener(*self.public, app=app, tls=tls)
         else:
-            app = create_public_app(service, identity_from_proxy(self.config.trusted_proxies))
+            chain = ca.home / "intermediate" / "chain.pem"
+            app = create_public_app(
+                service, identity_from_proxy(self.config.trusted_proxies, chain)
+            )
             result["public"] = Listener(*self.public, app=app)
         if self.admin is not None and self.admin_cert is not None:
             cert = await service.call(ca.get, self.admin_cert)
