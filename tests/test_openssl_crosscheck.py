@@ -53,3 +53,21 @@ def test_openssl_refuses_each_certificate_for_the_other_role(ca: CertificateAuth
     client = ca.issue_client("alice")
     assert ": OK" not in _verify(ca, server, "sslclient")
     assert ": OK" not in _verify(ca, client, "sslserver")
+
+
+def test_openssl_accepts_distribution_points_with_our_crls(tmp_path: Path):
+    """CRLs without an issuing-distribution-point extension cover certificates that name a URL."""
+    from helpers import CA_PASS, ROOT_PASS
+
+    with CertificateAuthority.init(
+        tmp_path / "ca",
+        "T",
+        root_passphrase=ROOT_PASS,
+        ca_passphrase=CA_PASS,
+        crl_url="http://ca.internal",
+    ) as ca:
+        good = ca.issue_client("alice")
+        bad = ca.issue_client("bob")
+        ca.revoke("bob")
+        assert ": OK" in _verify(ca, good, "sslclient")
+        assert "certificate revoked" in _verify(ca, bad, "sslclient")

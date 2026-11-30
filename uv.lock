@@ -750,6 +750,7 @@ server = [
 dev = [
     { name = "aiohttp" },
     { name = "httpx" },
+    { name = "icanhazmtls", extra = ["server"] },
     { name = "prek" },
     { name = "pyright", extra = ["nodejs"] },
     { name = "pytest" },
@@ -772,6 +773,7 @@ provides-extras = ["server"]
 dev = [
     { name = "aiohttp", specifier = "==3.14.5" },
     { name = "httpx", specifier = "==0.29.0" },
+    { name = "icanhazmtls", extras = ["server"] },
     { name = "prek", specifier = "==0.5.12" },
     { name = "pyright", extras = ["nodejs"], specifier = "==1.1.414" },
     { name = "pytest", specifier = "==9.2.0" },

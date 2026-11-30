@@ -1,0 +1,236 @@
+"""Run the CA service: one process, one CA owner, a public listener and an optional admin listener.
+
+Failure handling (see upcoming-changes.md, "CA service"):
+- Ports are bound before anything starts, so "address in use" is a clear error, not a crash.
+- The CRL refresh task is supervised: if it dies unexpectedly the whole service stops (exit code
+  1) instead of quietly serving a CRL that will expire.
+- SIGINT/SIGTERM (Ctrl+C / Ctrl+Break on Windows) stop both listeners gracefully; open requests
+  get `graceful_timeout` seconds, then are cancelled; a second Ctrl+C forces the stop.
+- Slow clients: header size is capped (h11), idle keep-alive connections close after 5 seconds,
+  request bodies have a size limit and a deadline (in the app).
+"""
+
+import asyncio
+import contextlib
+import ipaddress
+import logging
+import signal
+import socket
+import ssl
+import threading
+from collections.abc import Callable, Generator
+from dataclasses import dataclass, field
+from types import FrameType
+from typing import Any
+
+import uvicorn
+from starlette.applications import Starlette
+from uvicorn.protocols.http.h11_impl import H11Protocol
+
+from icanhazmtls.errors import IcanhazError
+from icanhazmtls.service.app import (
+    PEER_CERT_STATE,
+    create_admin_app,
+    create_public_app,
+    identity_from_proxy,
+    identity_from_tls,
+)
+from icanhazmtls.service.core import CAService, ServiceConfig
+from icanhazmtls.tls import ReloadableServerContext
+
+log = logging.getLogger(__name__)
+
+MAX_HEADER_BYTES = 16 * 1024
+
+
+class _PeerAwareH11(H11Protocol):
+    """uvicorn's HTTP/1.1 protocol, adding the verified client certificate to every request.
+
+    uvicorn does not expose the TLS peer certificate to applications, so the DER certificate is
+    copied into the per-connection `state` that uvicorn hands to each request's scope.
+    """
+
+    def connection_made(self, transport: asyncio.Transport) -> None:  # type: ignore[override]
+        super().connection_made(transport)
+        ssl_object = transport.get_extra_info("ssl_object")
+        der = ssl_object.getpeercert(binary_form=True) if ssl_object is not None else None
+        self.app_state = {**self.app_state, PEER_CERT_STATE: der}
+
+
+class _Server(uvicorn.Server):
+    """A uvicorn server that leaves signal handling to the runner (two servers share signals)."""
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Generator[None]:
+        yield
+
+
+@dataclass
+class Listener:
+    host: str
+    port: int
+    app: Starlette
+    tls: ReloadableServerContext | None = None
+
+
+def bind(host: str, port: int) -> socket.socket:
+    try:
+        family = socket.AF_INET6 if ipaddress.ip_address(host).version == 6 else socket.AF_INET
+    except ValueError as exc:
+        raise IcanhazError(f"listen address must be an IP address, not {host!r}") from exc
+    try:
+        return socket.create_server((host, port), family=family, backlog=128)
+    except OSError as exc:
+        raise IcanhazError(f"cannot listen on {host}:{port}: {exc.strerror or exc}") from exc
+
+
+def _uvicorn_config(listener: Listener, graceful_timeout: float) -> uvicorn.Config:
+    tls = listener.tls
+    factory: Callable[[uvicorn.Config, Callable[[], ssl.SSLContext]], ssl.SSLContext] | None = (
+        (lambda _config, _default: tls.context) if tls is not None else None
+    )
+    return uvicorn.Config(
+        listener.app,
+        lifespan="off",
+        http=_PeerAwareH11,
+        ssl_context_factory=factory,
+        # The client address must be the real TCP peer: trusted-proxy checks depend on it.
+        proxy_headers=False,
+        server_header=False,
+        timeout_keep_alive=5,
+        timeout_graceful_shutdown=int(graceful_timeout),
+        h11_max_incomplete_event_size=MAX_HEADER_BYTES,
+        log_config=None,
+    )
+
+
+@dataclass
+class ServiceRunner:
+    """Owns the event-loop side of the service. `run()` returns the process exit code."""
+
+    config: ServiceConfig
+    public: tuple[str, int]
+    public_tls_cert: str | None = None
+    """Name of a server certificate in the CA: the public listener serves mTLS itself (dev)."""
+    admin: tuple[str, int] | None = None
+    admin_cert: str | None = None
+    graceful_timeout: float = 10.0
+    ready: threading.Event = field(default_factory=threading.Event)
+    ports: dict[str, int] = field(default_factory=lambda: {})
+    _servers: list[_Server] = field(default_factory=lambda: [])
+    _stop_requested: bool = False
+
+    def request_stop(self, force: bool = False) -> None:
+        self._stop_requested = True
+        for server in self._servers:
+            server.should_exit = True
+            if force:
+                server.force_exit = True
+
+    async def run(self) -> int:
+        if self.admin is not None:
+            host = self.admin[0]
+            if not ipaddress.ip_address(host).is_loopback:
+                raise IcanhazError(f"the admin API only listens on loopback, not {host}")
+            if self.admin_cert is None:
+                raise IcanhazError("the admin listener needs a server certificate (admin_cert)")
+        sockets = {"public": bind(*self.public)}
+        if self.admin is not None:
+            sockets["admin"] = bind(*self.admin)
+        self.ports = {k: s.getsockname()[1] for k, s in sockets.items()}
+
+        service = CAService(self.config)
+        await service.start()
+        try:
+            listeners = await self._listeners(service)
+            for listener in listeners.values():
+                if listener.tls is not None:
+                    service.on_crl_change(listener.tls.reload)
+                self._servers.append(_Server(_uvicorn_config(listener, self.graceful_timeout)))
+            crl_task = asyncio.create_task(service.crl_loop(), name="crl-refresh")
+            failure: list[BaseException] = []
+
+            def supervise(task: asyncio.Task[None]) -> None:
+                if task.cancelled():
+                    return
+                error = task.exception()
+                if error is not None:
+                    log.critical(
+                        "CRL refresh stopped unexpectedly; stopping the service", exc_info=error
+                    )
+                    failure.append(error)
+                    self.request_stop()
+
+            crl_task.add_done_callback(supervise)
+            with self._signals():
+                serving = [
+                    asyncio.create_task(server.serve(sockets=[sockets[name]]))
+                    for name, server in zip(listeners, self._servers, strict=True)
+                ]
+                started = asyncio.create_task(self._announce_when_started())
+                await asyncio.gather(*serving)
+                started.cancel()
+            if not crl_task.done():
+                crl_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await crl_task
+            return 1 if failure else 0
+        finally:
+            await service.stop()
+            for s in sockets.values():
+                s.close()
+
+    async def _listeners(self, service: CAService) -> dict[str, Listener]:
+        # CA lookups run on the CA thread: its SQLite connection belongs there.
+        ca = service.ca
+        result: dict[str, Listener] = {}
+        if self.public_tls_cert is not None:
+            cert = await service.call(ca.get, self.public_tls_cert)
+            tls = ReloadableServerContext(
+                cert.fullchain_path,
+                cert.key_path,
+                ca=ca.root_cert_path,
+                crl=ca.crl_bundle_path,
+                require_client_cert=False,  # CA certs and CRLs are fetched without one
+            )
+            app = create_public_app(service, identity_from_tls)
+            result["public"] = Listener(*self.public, app=app, tls=tls)
+        else:
+            app = create_public_app(service, identity_from_proxy(self.config.trusted_proxies))
+            result["public"] = Listener(*self.public, app=app)
+        if self.admin is not None and self.admin_cert is not None:
+            cert = await service.call(ca.get, self.admin_cert)
+            tls = ReloadableServerContext(
+                cert.fullchain_path, cert.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path
+            )
+            result["admin"] = Listener(*self.admin, app=create_admin_app(service), tls=tls)
+        return result
+
+    async def _announce_when_started(self) -> None:
+        while not all(s.started for s in self._servers):
+            if self._stop_requested:
+                return
+            await asyncio.sleep(0.02)
+        for name, port in self.ports.items():
+            log.info("%s listener ready on port %d", name, port)
+        self.ready.set()
+
+    @contextlib.contextmanager
+    def _signals(self) -> Generator[None]:
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+        handled = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGBREAK"):
+            handled.append(signal.SIGBREAK)  # Windows: Ctrl+Break and console close
+
+        def handler(sig: int, frame: FrameType | None) -> None:
+            log.info("stopping (signal %d)", sig)
+            self.request_stop(force=self._stop_requested and sig == signal.SIGINT)
+
+        previous: dict[int, Any] = {sig: signal.signal(sig, handler) for sig in handled}
+        try:
+            yield
+        finally:
+            for sig, old in previous.items():
+                signal.signal(sig, old)

@@ -216,6 +216,8 @@ def build_intermediate(
     constraints: NameConstraints,
     days: int,
     at: dt.datetime,
+    *,
+    crl_url: str | None = None,
 ) -> x509.Certificate:
     builder = (
         _builder(_name(common_name, organization), root_cert.subject, key.public_key(), days, at)
@@ -223,6 +225,8 @@ def build_intermediate(
         .add_extension(_ca_key_usage(), critical=True)
         .add_extension(_aki(root_cert), critical=False)
     )
+    if crl_url:
+        builder = builder.add_extension(_crl_distribution(crl_url), critical=False)
     if constraints:
         permitted: list[x509.GeneralName] = [x509.DNSName(d.lower()) for d in constraints.dns]
         permitted += [x509.IPAddress(n) for n in constraints.ips]
@@ -312,6 +316,8 @@ def build_leaf(
     ca_key: CertificateIssuerPrivateKeyTypes,
     days: int,
     at: dt.datetime,
+    *,
+    crl_url: str | None = None,
 ) -> x509.Certificate:
     if profile is Profile.SERVER and not sans:
         raise IcanhazError("a server certificate needs at least one DNS name or IP address")
@@ -330,7 +336,29 @@ def build_leaf(
     )
     if sans:
         builder = builder.add_extension(x509.SubjectAlternativeName(list(sans)), critical=False)
+    if crl_url:
+        builder = builder.add_extension(_crl_distribution(crl_url), critical=False)
     return builder.sign(ca_key, hashes.SHA256())
+
+
+def _crl_distribution(url: str) -> x509.CRLDistributionPoints:
+    point = x509.DistributionPoint(
+        full_name=[x509.UniformResourceIdentifier(url)],
+        relative_name=None,
+        reasons=None,
+        crl_issuer=None,
+    )
+    return x509.CRLDistributionPoints([point])
+
+
+def check_crl_base_url(url: str) -> str:
+    """A base URL for CRL Distribution Points: http(s), host required, no query."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url.strip())
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.query or parts.fragment:
+        raise IcanhazError(f"the CRL URL must be http(s)://host[/path], not {url!r}")
+    return url.strip().rstrip("/")
 
 
 def sans_of(cert: x509.Certificate) -> list[x509.GeneralName]:

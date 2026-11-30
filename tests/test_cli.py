@@ -206,3 +206,40 @@ def test_the_cli_warns_when_it_had_to_rebuild_the_inventory(home: Path):
     assert result.exit_code == 0
     assert "rebuilt it from the files on disk" in result.output
     assert "alice" in result.output
+
+
+def test_token_create_prints_a_token_that_enrolls_once(home: Path):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    run(home, "init", "Acme")
+    result = run(home, "token", "create", "device-1", "--profile", "client", "--valid-hours", "2")
+    assert result.exit_code == 0, result.output
+    token = result.output.splitlines()[0]
+    assert token.startswith("ihm_")
+    key = ec.generate_private_key(ec.SECP256R1())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "d")]))
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+    )
+    with CertificateAuthority.open(home, ca_passphrase=CA_PASS) as ca:
+        assert ca.enroll(token, csr).name == "device-1"
+
+
+def test_issue_admin_creates_an_admin_certificate(home: Path):
+    run(home, "init", "Acme")
+    result = run(home, "issue", "admin", "ops")
+    assert result.exit_code == 0, result.output
+    assert "urn:icanhazmtls:admin:ops" in result.output
+
+
+def test_serve_checks_its_options_before_starting(home: Path):
+    run(home, "init", "Acme")
+    result = run(home, "serve", "--admin-listen", "127.0.0.1:8443")
+    assert result.exit_code == 2
+    assert "go together" in result.output
+    result = run(home, "serve", "--listen", "localhost")
+    assert result.exit_code == 2
+    assert "HOST:PORT" in result.output

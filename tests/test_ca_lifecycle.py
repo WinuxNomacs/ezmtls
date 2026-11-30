@@ -136,3 +136,41 @@ def _split_pem(data: bytes) -> list[bytes]:
 def _crl_number(path: Path) -> int:
     crl = x509.load_pem_x509_crl(path.read_bytes())
     return crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
+
+
+def test_a_crl_url_makes_certificates_name_where_their_crl_is(tmp_path: Path):
+    with CertificateAuthority.init(
+        tmp_path / "ca",
+        "T",
+        root_passphrase=ROOT_PASS,
+        ca_passphrase=CA_PASS,
+        crl_url="http://ca.internal/pki/",
+    ) as ca:
+        leaf = x509.load_pem_x509_certificate(ca.issue_client("alice").cert_path.read_bytes())
+        for cert, expected in [
+            (leaf, "http://ca.internal/pki/crl.pem"),
+            (ca.ca_cert, "http://ca.internal/pki/root-crl.pem"),
+        ]:
+            points = cert.extensions.get_extension_for_class(x509.CRLDistributionPoints).value
+            urls: list[str] = []
+            for point in points:
+                names: list[x509.GeneralName] = list(point.full_name or [])
+                urls += [n.value for n in names if isinstance(n, x509.UniformResourceIdentifier)]
+            assert urls == [expected]
+    with CertificateAuthority.open(tmp_path / "ca") as reopened:
+        assert reopened.crl_base_url == "http://ca.internal/pki"
+
+
+def test_without_a_crl_url_certificates_carry_no_distribution_point(ca: CertificateAuthority):
+    leaf = x509.load_pem_x509_certificate(ca.issue_client("alice").cert_path.read_bytes())
+    with pytest.raises(x509.ExtensionNotFound):
+        leaf.extensions.get_extension_for_class(x509.CRLDistributionPoints)
+
+
+@pytest.mark.parametrize("url", ["ftp://ca.internal", "ca.internal", "http://ca.internal/?x=1"])
+def test_an_unusable_crl_url_is_refused(tmp_path: Path, url: str):
+    with pytest.raises(IcanhazError, match="CRL URL"):
+        CertificateAuthority.init(
+            tmp_path / "ca", "T", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS, crl_url=url
+        )
+    assert not (tmp_path / "ca").exists()

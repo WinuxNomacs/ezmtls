@@ -17,6 +17,7 @@ Layout of a CA home::
 import datetime as dt
 import hashlib
 import ipaddress
+import json
 import logging
 import re
 import secrets
@@ -24,7 +25,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Literal, Self
+from typing import Any, Literal, Self, cast
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
@@ -153,6 +154,7 @@ class CertificateAuthority:
         self.root_cert = x509.load_pem_x509_certificate(self.root_cert_path.read_bytes())
         self.ca_cert = x509.load_pem_x509_certificate(self.ca_cert_path.read_bytes())
         self._ca_key: CertificateIssuerPrivateKeyTypes | None = None
+        self.crl_base_url = _load_settings(home).get("crl_base_url")
         if ca_passphrase is not None:
             self._ca_key = self._load_ca_key()
 
@@ -218,8 +220,14 @@ class CertificateAuthority:
         ca_days: int = DEFAULT_CA_DAYS,
         crl_days: int = DEFAULT_CRL_DAYS,
         root_crl_days: int = DEFAULT_ROOT_CRL_DAYS,
+        crl_url: str | None = None,
     ) -> Self:
-        """Create a new CA in `home`, which must not exist or be an empty folder."""
+        """Create a new CA in `home`, which must not exist or be an empty folder.
+
+        With `crl_url` (a base URL such as http://ca.internal, normally the CA service), every
+        certificate names where its CRL is published: leaves `<crl_url>/crl.pem`, the intermediate
+        `<crl_url>/root-crl.pem`. It is fixed for the life of the CA.
+        """
         home = Path(home)
         if home.exists() and (not home.is_dir() or any(home.iterdir())):
             raise CAExistsError(f"{home} already exists and is not an empty folder")
@@ -235,6 +243,7 @@ class CertificateAuthority:
             )
         except ValueError as exc:
             raise IcanhazError(f"invalid permitted IP range: {exc}") from exc
+        base_url = _x509.check_crl_base_url(crl_url) if crl_url else None
 
         at = _x509.now()
         root_key = _x509.generate_key()
@@ -249,10 +258,13 @@ class CertificateAuthority:
             constraints,
             ca_days,
             at,
+            crl_url=f"{base_url}/root-crl.pem" if base_url else None,
         )
 
         home.mkdir(parents=True, exist_ok=True)
         atomic_write(home / ".gitignore", b"# Private CA material: never commit.\n*\n")
+        settings = {"crl_base_url": base_url}
+        atomic_write(home / "settings.json", json.dumps(settings, indent=2).encode() + b"\n")
         atomic_write(
             home / "root" / "ca.key", _x509.key_to_pem(root_key, root_passphrase), private=True
         )
@@ -321,6 +333,10 @@ class CertificateAuthority:
     def _load_ca_key(self) -> CertificateIssuerPrivateKeyTypes:
         return _x509.issuer_key(self.ca_key_path.read_bytes(), self._ca_passphrase, "CA key")
 
+    def _build_leaf(self, *args: Any) -> x509.Certificate:
+        url = f"{self.crl_base_url}/crl.pem" if self.crl_base_url else None
+        return _x509.build_leaf(*args, crl_url=url)
+
     def _signing_key(self) -> CertificateIssuerPrivateKeyTypes:
         if self._ca_key is None:
             raise PassphraseRequiredError("the CA passphrase is required for this operation")
@@ -386,7 +402,7 @@ class CertificateAuthority:
             general.insert(0, _x509.client_identity(name))
         if days is None:
             days = DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS
-        cert = _x509.build_leaf(
+        cert = self._build_leaf(
             csr.public_key(),
             name,
             profile,
@@ -497,7 +513,7 @@ class CertificateAuthority:
         if profile is Profile.CLIENT:
             general.insert(0, _x509.client_identity(record.name))
         self._require_new(record.name)
-        cert = _x509.build_leaf(
+        cert = self._build_leaf(
             csr.public_key(),
             record.name,
             profile,
@@ -548,7 +564,7 @@ class CertificateAuthority:
             raise RenewalRefusedError("the renewal request must use a new key")
         profile = Profile(old.profile)
         general = [_x509.general_name(s) for s in old.sans]
-        cert = _x509.build_leaf(
+        cert = self._build_leaf(
             csr.public_key(),
             old.name,
             profile,
@@ -577,7 +593,7 @@ class CertificateAuthority:
     ) -> IssuedCertificate:
         ca_key = self._signing_key()
         key = _x509.generate_key()
-        cert = _x509.build_leaf(
+        cert = self._build_leaf(
             key.public_key(), name, profile, sans, self.ca_cert, ca_key, days, _x509.now()
         )
         return self._store(
@@ -823,6 +839,19 @@ class CertificateAuthority:
                     revoked_at=revoked_at,
                     reason=reason,
                 )
+
+
+def _load_settings(home: Path) -> dict[str, Any]:
+    path = home / "settings.json"
+    if not path.is_file():
+        return {}  # CAs created before settings existed
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise IcanhazError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise IcanhazError(f"{path} must hold a JSON object")
+    return cast(dict[str, Any], data)
 
 
 def _token_hash(token: str) -> str:
