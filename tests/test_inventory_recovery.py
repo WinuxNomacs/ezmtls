@@ -3,7 +3,7 @@ from pathlib import Path
 from cryptography import x509
 from helpers import CA_PASS
 
-from icanhazmtls import CertificateAuthority
+from ezmtls import CertificateAuthority
 
 
 def _corrupt(path: Path) -> None:
@@ -75,7 +75,7 @@ def test_an_inventory_from_a_newer_version_is_refused_and_left_untouched(ca: Cer
 
     import pytest
 
-    from icanhazmtls.errors import IcanhazError
+    from ezmtls.errors import EzmtlsError
 
     ca.issue_client("alice")
     ca.close()
@@ -83,7 +83,7 @@ def test_an_inventory_from_a_newer_version_is_refused_and_left_untouched(ca: Cer
         conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema'")
     conn.close()
     before = ca.inventory_path.read_bytes()
-    with pytest.raises(IcanhazError, match="upgrade icanhazmtls"):
+    with pytest.raises(EzmtlsError, match="upgrade ezmtls"):
         CertificateAuthority.open(ca.home)
     assert ca.inventory_path.read_bytes() == before
     assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))

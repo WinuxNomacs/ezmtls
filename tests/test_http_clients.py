@@ -12,8 +12,8 @@ import pytest
 import requests
 from servers import IdentityServer
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate, tls
-from icanhazmtls.requests_adapter import MTLSAdapter
+from ezmtls import CertificateAuthority, IssuedCertificate, tls
+from ezmtls.requests_adapter import MTLSAdapter
 
 
 def _server_ctx(ca: CertificateAuthority) -> ssl.SSLContext:

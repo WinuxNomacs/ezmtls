@@ -1,4 +1,4 @@
-# CLAUDE.md (icanhazmtls)
+# CLAUDE.md (ezmtls)
 
 Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server/client certificates, client
 `ssl.SSLContext` helpers, nginx config generation and a test receiving server. Plans and phases live in
@@ -12,10 +12,10 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   types (strict).
 - `uv run prek install` once per clone: git pre-commit hook runs ruff and pyright (`.pre-commit-config.yaml`,
   local hooks using the locked tool versions). `uv run prek run --all-files` runs them by hand.
-- CLI entry point: `icanhazmtls` -> `src/icanhazmtls/cli.py:main`.
+- CLI entry point: `ezmtls` -> `src/ezmtls/cli.py:main`.
 
 ## Structure
-- `src/icanhazmtls/` - the package. The CLI is a thin layer over the library API; logic goes in the library.
+- `src/ezmtls/` - the package. The CLI is a thin layer over the library API; logic goes in the library.
   `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `service/` (CA service: Starlette +
   uvicorn, optional extra `server`; the dev group installs it).
 - `tests/` - pytest. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
@@ -25,7 +25,7 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 - `uv run pytest -m docker` (skill `.claude/skills/check-nginx-e2e/`) - the generated compose project with
   real nginx and the CA service containers. Excluded from the default run (slow, needs Docker); run it after
   changing `deploy.py`, the `nginx` command, the CA service or anything nginx-facing, before merging.
-- `.claude/skills/check-ca-service/` - runs the real `icanhazmtls serve` process against a throwaway CA and
+- `.claude/skills/check-ca-service/` - runs the real `ezmtls serve` process against a throwaway CA and
   stops it by PID. Run it after changing the service, runner or `serve` command.
 
 ## Rules specific to this repo

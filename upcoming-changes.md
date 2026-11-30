@@ -3,41 +3,43 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Rename to ezmtls, add the MIT licence** (details: "Rename to ezmtls" below).
-
-### Then
-2. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+1. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
 
 ### Later
-3. **Client-side automatic renewal** (the server half is in the CA service).
-4. **EST compatibility** for the service, if wanted (see "CA service" below).
-5. **Go client library** - its own repository, not this one.
+2. **Client-side automatic renewal** (the server half is in the CA service).
+3. **EST compatibility** for the service, if wanted (see "CA service" below).
+4. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
-  Python stubs, Pipfile and IDE files; added the uv project (`pyproject.toml`, `src/icanhazmtls/`, `tests/`),
+  Python stubs, Pipfile and IDE files; added the uv project (`pyproject.toml`, `src/ezmtls/`, `tests/`),
   `CLAUDE.md` and this file. Tests: `tests/test_cli.py`.
-- **CA core (phase 2, 2026-11-30)** - `src/icanhazmtls/ca.py` (`CertificateAuthority`), `_x509.py` (builders),
+- **CA core (phase 2, 2026-11-30)** - `src/ezmtls/ca.py` (`CertificateAuthority`), `_x509.py` (builders),
   `_inventory.py` (SQLite), `_files.py` (atomic writes), `errors.py`, `cli.py` (init, issue, sign-csr, list,
   renew, revoke, crl, export). Tests: `tests/test_ca_lifecycle.py`, `test_issue.py`, `test_tls_handshake.py`
   (in-memory TLS 1.3 handshakes with chain-wide CRL checks), `test_inventory_recovery.py`,
   `test_openssl_crosscheck.py`, `test_files.py`, `test_cli.py`. README has the CA quick start.
-- **Client helpers (phase 3, 2026-11-30)** - `src/icanhazmtls/tls.py` (`client_context`, `server_context`,
+- **Client helpers (phase 3, 2026-11-30)** - `src/ezmtls/tls.py` (`client_context`, `server_context`,
   `peer_identity`, `peer_identity_from_headers`, `PeerIdentity`), `requests_adapter.py` (`MTLSAdapter`),
-  `probe.py` + `cli.py` (`icanhazmtls connect`). Tests: `tests/test_client_helpers.py` (in-memory),
+  `probe.py` + `cli.py` (`ezmtls connect`). Tests: `tests/test_client_helpers.py` (in-memory),
   `test_http_clients.py` (httpx, aiohttp, requests, asyncio against a loopback server in `tests/servers.py`),
   `test_cli_connect.py`. README has the client quick start.
-- **CA service (phase 4, 2026-11-30)** - `src/icanhazmtls/service/` (`core.py` CA owner and CRL refresh,
+- **CA service (phase 4, 2026-11-30)** - `src/ezmtls/service/` (`core.py` CA owner and CRL refresh,
   `app.py` Starlette endpoints, `runner.py` uvicorn listeners and signals, `echo.py`), CA additions in
   `ca.py` (tokens, `enroll`, `renew_with_csr`, `issue_admin`, `crl_url`), `tls.ReloadableServerContext`,
   CLI `serve`, `echo`, `token create`, `issue admin`, `init --crl-url`. Tests: `tests/test_enrollment.py`,
   `test_service.py` (proxy mode), `test_service_tls.py` (direct mTLS, admin API, echo), with
   `tests/service_harness.py`. Real-process check: `.claude/skills/check-ca-service/`. README has the
   service quick start.
-- **nginx, compose and systemd generation (phase 5, 2026-11-30)** - `src/icanhazmtls/deploy.py`, CLI
-  `icanhazmtls nginx`, the CA's `public/` folder. Tests: `tests/test_deploy.py` (content, injection, safety),
+- **nginx, compose and systemd generation (phase 5, 2026-11-30)** - `src/ezmtls/deploy.py`, CLI
+  `ezmtls nginx`, the CA's `public/` folder. Tests: `tests/test_deploy.py` (content, injection, safety),
   `tests/test_nginx_docker.py` (`-m docker`: real nginx + CA service containers). Skill:
   `.claude/skills/check-nginx-e2e/`. README has the nginx quick start.
+- **Rename to ezmtls, MIT licence (phase 6, 2026-11-30)** - package `src/ezmtls/`, CLI `ezmtls`,
+  `EzmtlsError`, `EZMTLS_*` variables, `urn:ezmtls:` identities, generated paths and unit names; `LICENSE` and
+  PEP 639 metadata (wheel shows `License-Expression: MIT`). Checked with the full suite on 3.14 and 3.12, the
+  docker tests and the check-ca-service skill. The GitHub repo rename follows the merge; the local folder
+  rename is the user's (see "Rename to ezmtls" below).
 
 ## Goal
 A PyPI-worthy Python package so any developer can (1) run a small CA and issue server/client certs, (2) get a
@@ -84,7 +86,7 @@ library and from the CLI.
 
 ## CA core (built 2026-11-30)
 Learned while building (changes to the plan below):
-- **Client certificates carry a URI SAN** `urn:icanhazmtls:client:<name>`: pyca/cryptography's client verifier
+- **Client certificates carry a URI SAN** `urn:ezmtls:client:<name>`: pyca/cryptography's client verifier
   rejects client certificates without a SAN (checked), and it gives servers a stable identity. URIs are not
   limited by DNS/IP name constraints (checked with openssl and cryptography).
 - **A missing inventory is rebuilt from disk too**, not only a corrupt one: recreating it empty would un-revoke
@@ -97,11 +99,11 @@ Learned while building (changes to the plan below):
 
 
 Decisions (user, 2026-11-30):
-- **CA home:** explicit path only (`home=` in the API, `--home` or `ICANHAZMTLS_HOME` in the CLI); no hidden
+- **CA home:** explicit path only (`home=` in the API, `--home` or `EZMTLS_HOME` in the CLI); no hidden
   default. `init` writes a `.gitignore` of `*` inside it so it can never be committed by accident.
 - **Inventory:** SQLite (stdlib `sqlite3`), transactional; ready for concurrent writers (renewal endpoint later).
 - **CA keys:** root and intermediate keys both encrypted, separate passphrases. Library takes passphrases as
-  arguments; the CLI reads `ICANHAZMTLS_ROOT_PASSPHRASE` / `ICANHAZMTLS_CA_PASSPHRASE`, else prompts (hidden).
+  arguments; the CLI reads `EZMTLS_ROOT_PASSPHRASE` / `EZMTLS_CA_PASSPHRASE`, else prompts (hidden).
   The root key is only needed for `init`, signing the root CRL, and revoking or replacing the intermediate,
   so it can be kept offline.
 - **Tests:** coverage may be measured, but every test checks a real behaviour or failure with a meaningful
@@ -154,8 +156,8 @@ Decisions (user, 2026-11-30):
 - **Generate all three:** nginx server blocks, `compose.yaml`, systemd units.
 - **CA service behind nginx in its own server block** (own hostname or port, client certificate optional);
   the app's block keeps `ssl_verify_client on` with no exceptions.
-- **CA service image:** generated Dockerfile installs a locally built wheel (`uv build`) until icanhazmtls is
-  on PyPI, then `icanhazmtls[server]==X`.
+- **CA service image:** generated Dockerfile installs a locally built wheel (`uv build`) until ezmtls is
+  on PyPI, then `ezmtls[server]==X`.
 - **Hide the root key** from the CA service container: an empty file is mounted over `root/ca.key`.
 
 Facts checked (2026-11-30):
@@ -169,23 +171,23 @@ Facts checked (2026-11-30):
   expected to fail closed: verify in the end-to-end test.
 
 Design:
-- Library `icanhazmtls/deploy.py` (stdlib `string.Template`, no new dependency): pure functions returning
-  file contents; CLI `icanhazmtls nginx --out DIR` writes them (refuses to overwrite without `--force`).
+- Library `ezmtls/deploy.py` (stdlib `string.Template`, no new dependency): pure functions returning
+  file contents; CLI `ezmtls nginx --out DIR` writes them (refuses to overwrite without `--force`).
 - App server block: `listen` (default 443), `server_name`, TLS 1.3, `ssl_certificate`/`_key` (the server
   certificate's fullchain/key), `ssl_client_certificate` (root), `ssl_verify_client on`, `ssl_verify_depth
   2`, `ssl_crl` (bundle), `client_max_body_size`, `proxy_pass` to the app upstream with
   `X-SSL-Client-Verify $ssl_client_verify` and `X-SSL-Client-Cert $ssl_client_escaped_cert` (always set, so a
   client cannot inject them), plus Host / X-Forwarded-For / X-Forwarded-Proto.
 - CA service server block (optional): own `server_name`/port, `ssl_verify_client optional`, proxies the
-  public endpoints to `icanhazmtls serve`, identity headers as above, body limit matching the service. The
+  public endpoints to `ezmtls serve`, identity headers as above, body limit matching the service. The
   admin listener is never proxied.
 - compose.yaml: nginx (pinned digest, ports bound to 127.0.0.1 unless `--publish-all`), read-only mounts of
   only its certificate, key, trust anchor and CRL bundle; CRL watcher script in `/docker-entrypoint.d/`
   (background loop: checksum every 30 s, `nginx -t && nginx -s reload` on change, logs failures, never stops
   nginx); CA service container built from a generated Dockerfile (local wheel), CA folder mounted with an
   empty file over `root/ca.key`, CA passphrase from a compose secret file, healthcheck on `/health`.
-- systemd: `icanhazmtls-crl-reload.path` (PathModified on the bundle) + `.service` (`nginx -t` then
-  `systemctl reload nginx`), and `icanhazmtls-ca.service` for `serve` (passphrase via
+- systemd: `ezmtls-crl-reload.path` (PathModified on the bundle) + `.service` (`nginx -t` then
+  `systemctl reload nginx`), and `ezmtls-ca.service` for `serve` (passphrase via
   `LoadCredential=`/file, restart on failure).
 - Failure list for what runs unattended: watcher sees a half-written bundle (writes are atomic renames, and
   `nginx -t` gates the reload); `nginx -t` fails (keep the running config, log, retry next change); bundle
@@ -217,10 +219,10 @@ Learned while building:
 
 
 Decisions (user, 2026-11-30): requests adapter, tested httpx/aiohttp examples, PKCS#12 input and an
-`icanhazmtls connect` command are all in. Tests may open listeners on 127.0.0.1 random ports only, closed at
+`ezmtls connect` command are all in. Tests may open listeners on 127.0.0.1 random ports only, closed at
 the end of each test; manual checks stop their server by its own PID.
 
-Design (module `icanhazmtls.tls`, stdlib `ssl` only at runtime):
+Design (module `ezmtls.tls`, stdlib `ssl` only at runtime):
 - `client_context(cert, key=None, *, ca, key_passphrase=None) -> ssl.SSLContext`: `cert` is the combined file
   from `export` (key + chain) or a certificate with a separate `key`; a `.p12`/`.pfx` is accepted too. TLS 1.3
   minimum, hostname checking on. Works directly with httpx (`verify=`), aiohttp (`ssl=`) and asyncio.
@@ -234,7 +236,7 @@ Design (module `icanhazmtls.tls`, stdlib `ssl` only at runtime):
   fixed here and generated into the nginx config in the nginx phase.
 - `MTLSAdapter(ssl_context)` for requests (`session.mount("https://", ...)`); requests is imported lazily, so
   it is not a dependency.
-- CLI `icanhazmtls connect URL|HOST:PORT --cert --key --ca`: does the handshake, prints the server certificate
+- CLI `ezmtls connect URL|HOST:PORT --cert --key --ca`: does the handshake, prints the server certificate
   seen, TLS version, cipher, and for HTTPS the response status and the start of the body. Non-zero exit code
   on handshake or verification failure, with the reason.
 - Tests: in-memory handshakes reuse the public helpers (test helpers rewritten on top of them); loopback
@@ -271,13 +273,13 @@ Learned while building:
   `/renew`, but the service speaks plain PEM, not EST. EST compatibility is listed under Later.
 - Pending enrollment tokens are not on disk outside the inventory, so a rebuilt inventory loses them
   (fails closed: create new tokens).
-- `uv sync` installs the `server` extra through the dev group (`icanhazmtls[server]`), so a fresh clone
+- `uv sync` installs the `server` extra through the dev group (`ezmtls[server]`), so a fresh clone
   can run every test (checked in a fresh worktree).
 
 Planned design (kept for reference):
 Decisions (user, 2026-11-30):
-- **Stack:** Starlette + uvicorn, as the optional extra `icanhazmtls[server]`.
-- **Enrollment of new clients:** both one-time tokens (`icanhazmtls token create alice --profile client`;
+- **Stack:** Starlette + uvicorn, as the optional extra `ezmtls[server]`.
+- **Enrollment of new clients:** both one-time tokens (`ezmtls token create alice --profile client`;
   the client posts its CSR with the token once; tokens expire and are single-use) and admin issuance with the
   CLI.
 - **Admin operations:** the CLI on the CA host, plus an admin API reachable only on loopback and requiring an
@@ -291,7 +293,7 @@ Design:
   receiving endpoint).
 - Admin listener: a second uvicorn server in the same process, bound to 127.0.0.1 and ::1 only (refuses other
   addresses at start), its own mTLS (`server_context` with CRL), admin identity
-  `urn:icanhazmtls:admin:<name>` (issued by the CLI only), peer address re-checked on every request. Routes:
+  `urn:ezmtls:admin:<name>` (issued by the CLI only), peer address re-checked on every request. Routes:
   issue, revoke, list, token create. Caveat: on a shared host any local user can reach the port; the admin
   certificate is the gate.
 - One owner of CA state: a single service object; CA calls (sync, CPU-bound) run in a worker thread, one
@@ -300,7 +302,7 @@ Design:
 - Automatic CRL refresh: a supervised background task republishes well inside the CRL lifetime; a failure
   shows in `/health` (and ends the process if it cannot recover), never a silently dead task.
 - Production behind nginx; direct mTLS mode for development (uvicorn `ssl_context_factory`, CRL checked).
-- Raw TCP echo tool (`icanhazmtls echo`) for non-HTTP apps: sends the identity as a JSON line, then echoes
+- Raw TCP echo tool (`ezmtls echo`) for non-HTTP apps: sends the identity as a JSON line, then echoes
   lines.
 - Failures to design for and test: slow or stalled clients (timeouts), oversized requests, malformed CSR or
   token, replayed or expired token, renewal outside the window or by a revoked certificate, concurrent renewals
@@ -309,7 +311,7 @@ Design:
 - Learn from EST (RFC 7030 `simpleenroll`/`simplereenroll`; from training knowledge, verify the spec) and
   ACME before fixing the endpoint shapes.
 
-## Rename to ezmtls (planned 2026-11-30)
+## Rename to ezmtls (built 2026-11-30)
 The project, package, module, CLI and repository become `ezmtls` (said "easy mTLS"). Nothing is released, so
 there are no compatibility shims or aliases: every old name goes.
 

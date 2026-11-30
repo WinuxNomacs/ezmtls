@@ -19,9 +19,9 @@ from cryptography.hazmat.primitives.asymmetric.types import (
 )
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from icanhazmtls.errors import (
+from ezmtls.errors import (
     BadPassphraseError,
-    IcanhazError,
+    EzmtlsError,
     NameNotPermittedError,
     PassphraseRequiredError,
 )
@@ -90,10 +90,10 @@ def load_key(pem: bytes, passphrase: str | bytes | None, what: str) -> PrivateKe
             raise PassphraseRequiredError(
                 f"the {what} is encrypted: a passphrase is required"
             ) from exc
-        raise IcanhazError(f"the {what} is not encrypted but a passphrase was given") from exc
+        raise EzmtlsError(f"the {what} is not encrypted but a passphrase was given") from exc
     except ValueError as exc:
         if password is None:
-            raise IcanhazError(f"the {what} could not be read: {exc}") from exc
+            raise EzmtlsError(f"the {what} could not be read: {exc}") from exc
         raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
 
 
@@ -102,7 +102,7 @@ def issuer_key(
 ) -> CertificateIssuerPrivateKeyTypes:
     key = load_key(pem, passphrase, what)
     if not isinstance(key, ec.EllipticCurvePrivateKey):
-        raise IcanhazError(f"the {what} is not an ECDSA key")
+        raise EzmtlsError(f"the {what} is not an ECDSA key")
     return key
 
 
@@ -114,11 +114,11 @@ def parse_san(value: str) -> x509.GeneralName:
     except ValueError:
         pass
     if not text or any(c.isspace() for c in text) or "/" in text:
-        raise IcanhazError(f"not a valid DNS name or IP address: {value!r}")
+        raise EzmtlsError(f"not a valid DNS name or IP address: {value!r}")
     try:
         return x509.DNSName(text.lower())
     except ValueError as exc:
-        raise IcanhazError(f"not a valid DNS name or IP address: {value!r} ({exc})") from exc
+        raise EzmtlsError(f"not a valid DNS name or IP address: {value!r} ({exc})") from exc
 
 
 def san_to_str(name: x509.GeneralName) -> str:
@@ -145,7 +145,7 @@ def _builder(
     at: dt.datetime,
 ) -> x509.CertificateBuilder:
     if days < 1:
-        raise IcanhazError("a certificate must be valid for at least 1 day")
+        raise EzmtlsError("a certificate must be valid for at least 1 day")
     return (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -253,8 +253,8 @@ def name_constraints_of(ca_cert: x509.Certificate) -> NameConstraints:
     return NameConstraints(dns=dns, ips=tuple(ips))
 
 
-CLIENT_URN_PREFIX = "urn:icanhazmtls:client:"
-ADMIN_URN_PREFIX = "urn:icanhazmtls:admin:"
+CLIENT_URN_PREFIX = "urn:ezmtls:client:"
+ADMIN_URN_PREFIX = "urn:ezmtls:admin:"
 
 
 def admin_identity(name: str) -> x509.UniformResourceIdentifier:
@@ -320,7 +320,7 @@ def build_leaf(
     crl_url: str | None = None,
 ) -> x509.Certificate:
     if profile is Profile.SERVER and not sans:
-        raise IcanhazError("a server certificate needs at least one DNS name or IP address")
+        raise EzmtlsError("a server certificate needs at least one DNS name or IP address")
     check_constraints(sans, name_constraints_of(ca_cert))
     usage = (
         ExtendedKeyUsageOID.SERVER_AUTH
@@ -357,7 +357,7 @@ def check_crl_base_url(url: str) -> str:
 
     parts = urlsplit(url.strip())
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.query or parts.fragment:
-        raise IcanhazError(f"the CRL URL must be http(s)://host[/path], not {url!r}")
+        raise EzmtlsError(f"the CRL URL must be http(s)://host[/path], not {url!r}")
     return url.strip().rstrip("/")
 
 
@@ -372,9 +372,9 @@ def load_csr(pem: bytes) -> x509.CertificateSigningRequest:
     try:
         csr = x509.load_pem_x509_csr(pem)
     except ValueError as exc:
-        raise IcanhazError(f"not a PEM certificate signing request: {exc}") from exc
+        raise EzmtlsError(f"not a PEM certificate signing request: {exc}") from exc
     if not csr.is_signature_valid:
-        raise IcanhazError("the certificate signing request's signature is invalid")
+        raise EzmtlsError("the certificate signing request's signature is invalid")
     return csr
 
 
@@ -401,7 +401,7 @@ def build_crl(
     at: dt.datetime,
 ) -> x509.CertificateRevocationList:
     if days < 1:
-        raise IcanhazError("a CRL must be valid for at least 1 day")
+        raise EzmtlsError("a CRL must be valid for at least 1 day")
     builder = (
         x509.CertificateRevocationListBuilder()
         .issuer_name(ca_cert.subject)
@@ -425,7 +425,7 @@ def build_crl(
 def next_update(crl: x509.CertificateRevocationList) -> dt.datetime:
     value = crl.next_update_utc
     if value is None:
-        raise IcanhazError("the CRL has no next-update time")
+        raise EzmtlsError("the CRL has no next-update time")
     return value
 
 

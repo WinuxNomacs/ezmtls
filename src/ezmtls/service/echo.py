@@ -14,8 +14,8 @@ from pathlib import Path
 
 from cryptography import x509
 
-from icanhazmtls.ca import CertificateAuthority
-from icanhazmtls.tls import PeerIdentity, ReloadableServerContext
+from ezmtls.ca import CertificateAuthority
+from ezmtls.tls import PeerIdentity, ReloadableServerContext
 
 log = logging.getLogger(__name__)
 

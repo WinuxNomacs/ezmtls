@@ -1,8 +1,10 @@
 [project]
-name = "icanhazmtls"
+name = "ezmtls"
 version = "0.1.0.dev0"
 description = "Set up mutual TLS for your Python app: a small CA, server and client certificates, client SSL contexts, nginx config and a test server."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Winux Nomacs", email = "WinuxNomacs@users.noreply.github.com" }
 ]
@@ -19,7 +21,7 @@ dependencies = [
 ]
 
 [project.scripts]
-icanhazmtls = "icanhazmtls.cli:main"
+ezmtls = "ezmtls.cli:main"
 
 [project.optional-dependencies]
 server = [
@@ -29,7 +31,7 @@ server = [
 
 [dependency-groups]
 dev = [
-    "icanhazmtls[server]",
+    "ezmtls[server]",
     "aiohttp==3.14.5",
     "httpx==0.29.0",
     "prek==0.5.12",
@@ -58,7 +60,7 @@ select = ["E", "F", "W", "I", "UP", "B", "S"]
 # Dev check scripts: asserts report failed steps; they run the CLI and use scratch passphrases.
 ".claude/skills/**" = ["S101", "S105", "S603", "S607"]
 # Templates of generated files: wrapping their lines would change the output.
-"src/icanhazmtls/deploy.py" = ["E501"]
+"src/ezmtls/deploy.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -76,7 +78,7 @@ venvPath = "."
 venv = ".venv"
 
 [tool.coverage.run]
-source = ["icanhazmtls"]
+source = ["ezmtls"]
 branch = true
 
 [tool.coverage.report]

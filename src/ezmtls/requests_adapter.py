@@ -1,10 +1,10 @@
 """mTLS for the requests library, which cannot take an `ssl.SSLContext` directly.
 
-Importing this module imports requests; icanhazmtls itself does not depend on it::
+Importing this module imports requests; ezmtls itself does not depend on it::
 
     import requests
-    from icanhazmtls.requests_adapter import MTLSAdapter
-    from icanhazmtls.tls import client_context
+    from ezmtls.requests_adapter import MTLSAdapter
+    from ezmtls.tls import client_context
 
     session = requests.Session()
     session.mount("https://", MTLSAdapter(client_context("alice.pem", ca="ca.crt")))

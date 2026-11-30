@@ -23,8 +23,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from helpers import CA_PASS, ROOT_PASS
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate, _x509, tls
-from icanhazmtls.deploy import Deployment, write_deployment
+from ezmtls import CertificateAuthority, IssuedCertificate, _x509, tls
+from ezmtls.deploy import Deployment, write_deployment
 
 pytestmark = pytest.mark.docker
 
@@ -86,7 +86,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
         capture_output=True,
         check=True,
     )
-    wheel = next(wheels.glob("icanhazmtls-*.whl"))
+    wheel = next(wheels.glob("ezmtls-*.whl"))
     deployment = Deployment(
         app_cert="web",
         app_server_name="127.0.0.1",
@@ -105,7 +105,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     shutil.copyfile(wheel, folder / "ca-service" / wheel.name)
     (folder / "secrets").mkdir()
     (folder / "secrets" / "ca_passphrase").write_text(CA_PASS)
-    project = f"icanhazmtls-e2e-{os.getpid()}"
+    project = f"ezmtls-e2e-{os.getpid()}"
     stack = Stack(ca, folder, project, "", "")
     try:
         up = stack.compose("up", "-d", "--build", "--wait", "--wait-timeout", "240", check=False)
@@ -171,7 +171,7 @@ def test_a_revocation_reaches_nginx_through_the_watcher(stack: Stack):
     stack.ca.revoke("bob", reason="key_compromise")
     assert _wait_for(lambda: _get(stack, bob).status_code == 400)
     logs = stack.compose("logs", "nginx", check=False).stdout
-    assert "icanhazmtls: reloaded nginx" in logs
+    assert "ezmtls: reloaded nginx" in logs
 
 
 def test_an_expired_crl_makes_nginx_refuse_every_client_until_refreshed(stack: Stack):
@@ -222,6 +222,6 @@ def test_forged_identity_headers_are_overwritten_by_nginx(stack: Stack):
 def test_the_ca_service_container_cannot_read_the_root_key(stack: Stack):
     result = stack.compose(
         "exec", "-T", "ca-service", "python", "-c",
-        "import pathlib; print(len(pathlib.Path('/var/lib/icanhazmtls/root/ca.key').read_bytes()))",
+        "import pathlib; print(len(pathlib.Path('/var/lib/ezmtls/root/ca.key').read_bytes()))",
     )  # fmt: skip
     assert result.stdout.strip() == "0"

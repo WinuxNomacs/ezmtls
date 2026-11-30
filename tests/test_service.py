@@ -15,10 +15,10 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from service_harness import RunningService, make_runner
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate
-from icanhazmtls.ca import CertificateAuthority as CA
-from icanhazmtls.errors import IcanhazError
-from icanhazmtls.service.core import CAService
+from ezmtls import CertificateAuthority, IssuedCertificate
+from ezmtls.ca import CertificateAuthority as CA
+from ezmtls.errors import EzmtlsError
+from ezmtls.service.core import CAService
 
 
 def _csr(key: ec.EllipticCurvePrivateKey | None = None) -> tuple[ec.EllipticCurvePrivateKey, bytes]:
@@ -229,7 +229,7 @@ def test_a_port_in_use_is_a_clear_error(ca: CertificateAuthority):
     with socket.create_server(("127.0.0.1", 0)) as taken:
         runner = make_runner(ca)
         runner.public = ("127.0.0.1", taken.getsockname()[1])
-        with pytest.raises(IcanhazError, match="cannot listen"):
+        with pytest.raises(EzmtlsError, match="cannot listen"):
             asyncio.run(runner.run())
 
 
@@ -237,7 +237,7 @@ def test_the_admin_api_refuses_to_listen_beyond_loopback(ca: CertificateAuthorit
     ca.issue_server("admin-api", ["127.0.0.1"])
     runner = make_runner(ca, admin_cert="admin-api")
     runner.admin = ("0.0.0.0", 0)  # noqa: S104 - checking that this is refused
-    with pytest.raises(IcanhazError, match="only listens on loopback"):
+    with pytest.raises(EzmtlsError, match="only listens on loopback"):
         asyncio.run(runner.run())
 
 

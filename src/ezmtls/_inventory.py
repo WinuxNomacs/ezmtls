@@ -8,7 +8,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from icanhazmtls.errors import IcanhazError
+from ezmtls.errors import EzmtlsError
 
 log = logging.getLogger(__name__)
 
@@ -137,9 +137,9 @@ class Inventory:
                 row = cur.fetchone()
             if row is not None and int(row[0]) > SCHEMA_VERSION:
                 # Not corruption: written by a newer version. Never move it aside or change it.
-                raise IcanhazError(
-                    f"{path} uses inventory format {row[0]}; this version of icanhazmtls"
-                    f" understands format {SCHEMA_VERSION}: upgrade icanhazmtls"
+                raise EzmtlsError(
+                    f"{path} uses inventory format {row[0]}; this version of ezmtls"
+                    f" understands format {SCHEMA_VERSION}: upgrade ezmtls"
                 )
             conn.executescript(_SCHEMA)
             conn.execute(

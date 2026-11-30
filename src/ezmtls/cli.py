@@ -6,9 +6,9 @@ from typing import Any, Literal, cast
 
 import click
 
-from icanhazmtls import __version__
-from icanhazmtls._files import atomic_write
-from icanhazmtls.ca import (
+from ezmtls import __version__
+from ezmtls._files import atomic_write
+from ezmtls.ca import (
     DEFAULT_CA_DAYS,
     DEFAULT_CLIENT_DAYS,
     DEFAULT_CRL_DAYS,
@@ -19,13 +19,13 @@ from icanhazmtls.ca import (
     IssuedCertificate,
     RevocationReason,
 )
-from icanhazmtls.errors import IcanhazError, PassphraseRequiredError
+from ezmtls.errors import EzmtlsError, PassphraseRequiredError
 
-HOME_ENV = "ICANHAZMTLS_HOME"
-ROOT_ENV = "ICANHAZMTLS_ROOT_PASSPHRASE"
-CA_ENV = "ICANHAZMTLS_CA_PASSPHRASE"
-KEY_ENV = "ICANHAZMTLS_KEY_PASSPHRASE"
-EXPORT_ENV = "ICANHAZMTLS_EXPORT_PASSPHRASE"
+HOME_ENV = "EZMTLS_HOME"
+ROOT_ENV = "EZMTLS_ROOT_PASSPHRASE"
+CA_ENV = "EZMTLS_CA_PASSPHRASE"
+KEY_ENV = "EZMTLS_KEY_PASSPHRASE"
+EXPORT_ENV = "EZMTLS_EXPORT_PASSPHRASE"
 
 REASONS = (
     "unspecified",
@@ -43,7 +43,7 @@ class _Group(click.Group):
     def invoke(self, ctx: click.Context) -> Any:
         try:
             return super().invoke(ctx)
-        except IcanhazError as exc:
+        except EzmtlsError as exc:
             raise click.ClickException(str(exc)) from exc
 
 
@@ -101,7 +101,7 @@ def _report(cert: IssuedCertificate) -> None:
 
 
 @click.group(cls=_Group)
-@click.version_option(__version__, prog_name="icanhazmtls")
+@click.version_option(__version__, prog_name="ezmtls")
 @click.option(
     "--home",
     envvar=HOME_ENV,
@@ -111,8 +111,8 @@ def _report(cert: IssuedCertificate) -> None:
 def main(home: Path | None) -> None:
     """Set up and manage a small CA and mTLS certificates.
 
-    Passphrases are read from ICANHAZMTLS_ROOT_PASSPHRASE, ICANHAZMTLS_CA_PASSPHRASE,
-    ICANHAZMTLS_KEY_PASSPHRASE and ICANHAZMTLS_EXPORT_PASSPHRASE when set, otherwise prompted for.
+    Passphrases are read from EZMTLS_ROOT_PASSPHRASE, EZMTLS_CA_PASSPHRASE,
+    EZMTLS_KEY_PASSPHRASE and EZMTLS_EXPORT_PASSPHRASE when set, otherwise prompted for.
     """
 
 
@@ -163,7 +163,7 @@ def init(
         click.echo(f"Created CA {name!r} in {ca.home}")
         click.echo(f"  trust anchor (give to clients and servers): {ca.root_cert_path}")
         click.echo(f"  CRL bundle (nginx ssl_crl): {ca.crl_bundle_path}")
-        click.echo(f"  publish a fresh CRL at least every {crl_days} days: icanhazmtls crl")
+        click.echo(f"  publish a fresh CRL at least every {crl_days} days: ezmtls crl")
 
 
 @main.group(cls=_Group)
@@ -382,10 +382,10 @@ def connect(
 
     Shows the server certificate, TLS version and cipher, and for https:// the response. Exits with
     status 1 and the reason if the connection, the handshake or the server's check of the client
-    certificate fails. A key passphrase is read from ICANHAZMTLS_KEY_PASSPHRASE or prompted for.
+    certificate fails. A key passphrase is read from EZMTLS_KEY_PASSPHRASE or prompted for.
     """
-    from icanhazmtls.probe import probe
-    from icanhazmtls.tls import client_context
+    from ezmtls.probe import probe
+    from ezmtls.tls import client_context
 
     passphrase = os.environ.get(KEY_ENV) or None
     try:
@@ -505,7 +505,7 @@ def serve(
     ca_passphrase_file: Path | None,
     log_level: str,
 ) -> None:
-    """Run the CA service (needs: pip install icanhazmtls[server]).
+    """Run the CA service (needs: pip install ezmtls[server]).
 
     Serves the CA certificates and CRLs, enrollment with tokens, renewal for clients holding a
     current certificate, and /whoami. Keeps the CRL fresh by itself.
@@ -514,11 +514,11 @@ def serve(
     import logging
 
     try:
-        from icanhazmtls.service.core import ServiceConfig
-        from icanhazmtls.service.runner import ServiceRunner
+        from ezmtls.service.core import ServiceConfig
+        from ezmtls.service.runner import ServiceRunner
     except ImportError as exc:
         raise click.ClickException(
-            f"the CA service needs extra packages: pip install 'icanhazmtls[server]' ({exc.name})"
+            f"the CA service needs extra packages: pip install 'ezmtls[server]' ({exc.name})"
         ) from exc
     logging.basicConfig(
         level=log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -556,7 +556,7 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
     import asyncio
     import logging
 
-    from icanhazmtls.service.echo import EchoServer
+    from ezmtls.service.echo import EchoServer
 
     logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     host, port = _address(listen, "--listen")
@@ -586,7 +586,7 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
     "--service-listen",
     default="127.0.0.1:8080",
     show_default=True,
-    help="Host installs: where `icanhazmtls serve` listens.",
+    help="Host installs: where `ezmtls serve` listens.",
 )
 @click.option(
     "--host-app-port", type=click.IntRange(0, 65535), help="compose: host port for the app."
@@ -602,9 +602,9 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
 @click.option(
     "--wheel",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="compose: icanhazmtls wheel for the CA service image (until it is on PyPI).",
+    help="compose: ezmtls wheel for the CA service image (until it is on PyPI).",
 )
-@click.option("--executable", help="systemd: absolute path of the icanhazmtls command.")
+@click.option("--executable", help="systemd: absolute path of the ezmtls command.")
 @click.option("--no-compose", is_flag=True)
 @click.option("--no-systemd", is_flag=True)
 @click.option("--force", is_flag=True, help="Overwrite existing files in --out.")
@@ -638,10 +638,10 @@ def nginx(
     """
     import shutil
 
-    from icanhazmtls.deploy import Deployment, write_deployment
+    from ezmtls.deploy import Deployment, write_deployment
 
     _address(service_listen, "--service-listen")
-    exe = executable or shutil.which("icanhazmtls") or "/usr/local/bin/icanhazmtls"
+    exe = executable or shutil.which("ezmtls") or "/usr/local/bin/ezmtls"
     deployment = Deployment(
         app_cert=app_cert,
         app_server_name=app_name,

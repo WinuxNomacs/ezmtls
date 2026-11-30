@@ -10,7 +10,7 @@ from pathlib import Path
 from cryptography import x509
 from helpers import CA_PASS, ROOT_PASS, client_context, handshake, server_context
 
-from icanhazmtls import CertificateAuthority, _x509
+from ezmtls import CertificateAuthority, _x509
 
 
 def test_a_client_with_a_valid_certificate_completes_the_handshake(ca: CertificateAuthority):

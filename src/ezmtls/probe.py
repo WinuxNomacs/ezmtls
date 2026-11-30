@@ -1,4 +1,4 @@
-"""Connect to an mTLS endpoint and report what happened (used by `icanhazmtls connect`)."""
+"""Connect to an mTLS endpoint and report what happened (used by `ezmtls connect`)."""
 
 import socket
 import ssl
@@ -7,8 +7,8 @@ from urllib.parse import urlsplit
 
 from cryptography import x509
 
-from icanhazmtls.errors import IcanhazError
-from icanhazmtls.tls import PeerIdentity
+from ezmtls.errors import EzmtlsError
+from ezmtls.tls import PeerIdentity
 
 __all__ = ["ProbeError", "ProbeResult", "parse_target", "probe"]
 
@@ -18,7 +18,7 @@ _REJECTED_HINT = (
 )
 
 
-class ProbeError(IcanhazError):
+class ProbeError(EzmtlsError):
     """The connection or TLS handshake failed; the message says why."""
 
 
@@ -144,7 +144,7 @@ def _http_get(
     if port != 443:
         host_header += f":{port}"
     request = (
-        f"GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: icanhazmtls-connect\r\n"
+        f"GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: ezmtls-connect\r\n"
         "Accept: */*\r\nConnection: close\r\n\r\n"
     )
     try:

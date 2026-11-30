@@ -7,9 +7,9 @@ from typing import Self
 
 from helpers import CA_PASS
 
-from icanhazmtls import CertificateAuthority
-from icanhazmtls.service.core import ServiceConfig
-from icanhazmtls.service.runner import ServiceRunner
+from ezmtls import CertificateAuthority
+from ezmtls.service.core import ServiceConfig
+from ezmtls.service.runner import ServiceRunner
 
 
 def make_runner(

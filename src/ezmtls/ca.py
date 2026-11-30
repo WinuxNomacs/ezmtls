@@ -40,14 +40,14 @@ from cryptography.hazmat.primitives.serialization import (
     pkcs12,
 )
 
-from icanhazmtls import _x509
-from icanhazmtls._files import atomic_write
-from icanhazmtls._inventory import Inventory, Record
-from icanhazmtls._x509 import NameConstraints, Profile, Revocation
-from icanhazmtls.errors import (
+from ezmtls import _x509
+from ezmtls._files import atomic_write
+from ezmtls._inventory import Inventory, Record
+from ezmtls._x509 import NameConstraints, Profile, Revocation
+from ezmtls.errors import (
     CAExistsError,
     CANotFoundError,
-    IcanhazError,
+    EzmtlsError,
     InvalidNameError,
     NameInUseError,
     PassphraseRequiredError,
@@ -247,7 +247,7 @@ class CertificateAuthority:
                 ips=tuple(ipaddress.ip_network(i.strip(), strict=True) for i in permitted_ips),
             )
         except ValueError as exc:
-            raise IcanhazError(f"invalid permitted IP range: {exc}") from exc
+            raise EzmtlsError(f"invalid permitted IP range: {exc}") from exc
         base_url = _x509.check_crl_base_url(crl_url) if crl_url else None
 
         at = _x509.now()
@@ -372,7 +372,7 @@ class CertificateAuthority:
     ) -> IssuedCertificate:
         """Issue a client certificate (TLS client use only).
 
-        It always carries the URI `urn:icanhazmtls:client:<name>` as its identity, plus any DNS
+        It always carries the URI `urn:ezmtls:client:<name>` as its identity, plus any DNS
         names or IPs given.
         """
         self._require_new(name)
@@ -401,7 +401,7 @@ class CertificateAuthority:
         if old is None:
             self._require_new(name)
         if old is not None and old.profile != profile.value:
-            raise IcanhazError(f"{name!r} is a {old.profile} certificate, not {profile.value}")
+            raise EzmtlsError(f"{name!r} is a {old.profile} certificate, not {profile.value}")
         general = _x509.csr_sans(csr)
         if profile is Profile.CLIENT and _x509.client_identity(name) not in general:
             general.insert(0, _x509.client_identity(name))
@@ -438,7 +438,7 @@ class CertificateAuthority:
         """
         old = self._current(name)
         if old.from_csr:
-            raise IcanhazError(
+            raise EzmtlsError(
                 f"{name!r} was issued from a CSR; renew it by signing a new CSR with replace=True"
             )
         profile = Profile(old.profile)
@@ -457,7 +457,7 @@ class CertificateAuthority:
     ) -> IssuedCertificate:
         """Issue an admin client certificate for the CA service's loopback admin API.
 
-        It carries `urn:icanhazmtls:admin:<name>` instead of the client identity. Admin
+        It carries `urn:ezmtls:admin:<name>` instead of the client identity. Admin
         certificates are only issued and renewed here (the CLI), never through the service.
         """
         self._require_new(name)
@@ -484,13 +484,13 @@ class CertificateAuthority:
         if self._inventory.open_token_for(name, _x509.now()):
             raise NameInUseError(f"an unused enrollment token for {name!r} already exists")
         if profile is Profile.SERVER and not sans:
-            raise IcanhazError("a server enrollment token needs at least one DNS name or IP")
+            raise EzmtlsError("a server enrollment token needs at least one DNS name or IP")
         if valid_hours <= 0:
-            raise IcanhazError("a token must be valid for some time")
+            raise EzmtlsError("a token must be valid for some time")
         names = [_x509.san_to_str(_x509.parse_san(s)) for s in sans]
         days = days or (DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS)
         if days < 1:
-            raise IcanhazError("a certificate must be valid for at least 1 day")
+            raise EzmtlsError("a certificate must be valid for at least 1 day")
         constraints = _x509.name_constraints_of(self.ca_cert)
         _x509.check_constraints([_x509.parse_san(s) for s in names], constraints)
         token = "ihm_" + secrets.token_urlsafe(32)
@@ -698,7 +698,7 @@ class CertificateAuthority:
 
     def _revoke_serial(self, serial: int, reason: RevocationReason) -> None:
         if reason not in x509.ReasonFlags.__members__:
-            raise IcanhazError(f"unknown revocation reason {reason!r}")
+            raise EzmtlsError(f"unknown revocation reason {reason!r}")
         if self._inventory.revoke(serial, _x509.now(), reason):
             log.info("revoked serial %x (%s)", serial, reason)
         self.crl()
@@ -796,7 +796,7 @@ class CertificateAuthority:
         """
         issued = self.get(name)
         if not issued.key_path.is_file():
-            raise IcanhazError(f"{name!r} was issued from a CSR: the CA does not hold its key")
+            raise EzmtlsError(f"{name!r} was issued from a CSR: the CA does not hold its key")
         key = _x509.load_key(issued.key_path.read_bytes(), key_passphrase, f"key of {name!r}")
         cert = x509.load_pem_x509_certificate(issued.cert_path.read_bytes())
         if fmt == "pem":
@@ -805,11 +805,11 @@ class CertificateAuthority:
             password = _x509.to_passphrase(export_passphrase)
             encryption = BestAvailableEncryption(password) if password else NoEncryption()
             if not isinstance(key, _PKCS12_KEY_TYPES):
-                raise IcanhazError(f"the key of {name!r} cannot be stored in PKCS#12")
+                raise EzmtlsError(f"the key of {name!r} cannot be stored in PKCS#12")
             return pkcs12.serialize_key_and_certificates(
                 name.encode(), key, cert, [self.ca_cert], encryption
             )
-        raise IcanhazError(f"unknown export format {fmt!r}: use 'pem' or 'pkcs12'")
+        raise EzmtlsError(f"unknown export format {fmt!r}: use 'pem' or 'pkcs12'")
 
     # ----- recovery ----------------------------------------------------------------------------
 
@@ -868,9 +868,9 @@ def _load_settings(home: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
-        raise IcanhazError(f"{path} is not valid JSON: {exc}") from exc
+        raise EzmtlsError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
-        raise IcanhazError(f"{path} must hold a JSON object")
+        raise EzmtlsError(f"{path} must hold a JSON object")
     return cast(dict[str, Any], data)
 
 

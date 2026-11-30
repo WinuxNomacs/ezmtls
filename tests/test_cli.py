@@ -7,8 +7,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 from helpers import CA_PASS, ROOT_PASS
 
-from icanhazmtls import CertificateAuthority, __version__
-from icanhazmtls.cli import main
+from ezmtls import CertificateAuthority, __version__
+from ezmtls.cli import main
 
 
 @pytest.fixture
@@ -20,9 +20,9 @@ def run(
     home: Path, *args: str, env: dict[str, str] | None = None, input: str | None = None
 ) -> Result:
     base = {
-        "ICANHAZMTLS_HOME": str(home),
-        "ICANHAZMTLS_ROOT_PASSPHRASE": ROOT_PASS,
-        "ICANHAZMTLS_CA_PASSPHRASE": CA_PASS,
+        "EZMTLS_HOME": str(home),
+        "EZMTLS_ROOT_PASSPHRASE": ROOT_PASS,
+        "EZMTLS_CA_PASSPHRASE": CA_PASS,
     }
     return CliRunner().invoke(main, list(args), env={**base, **(env or {})}, input=input)
 
@@ -39,15 +39,15 @@ def test_running_without_a_command_shows_help():
 
 
 def test_subcommand_help_works_without_a_ca_folder():
-    result = CliRunner().invoke(main, ["issue", "server", "--help"], env={"ICANHAZMTLS_HOME": ""})
+    result = CliRunner().invoke(main, ["issue", "server", "--help"], env={"EZMTLS_HOME": ""})
     assert result.exit_code == 0
     assert "--san" in result.output
 
 
 def test_a_command_without_a_ca_folder_says_how_to_give_one():
-    result = CliRunner().invoke(main, ["list"], env={"ICANHAZMTLS_HOME": ""})
+    result = CliRunner().invoke(main, ["list"], env={"EZMTLS_HOME": ""})
     assert result.exit_code == 2
-    assert "--home" in result.output and "ICANHAZMTLS_HOME" in result.output
+    assert "--home" in result.output and "EZMTLS_HOME" in result.output
 
 
 def test_full_lifecycle_init_issue_revoke_crl_list(home: Path):
@@ -60,7 +60,7 @@ def test_full_lifecycle_init_issue_revoke_crl_list(home: Path):
     assert revoked.exit_code == 0, revoked.output
     assert run(home, "crl").exit_code == 0
 
-    listing = run(home, "list", env={"ICANHAZMTLS_CA_PASSPHRASE": ""})
+    listing = run(home, "list", env={"EZMTLS_CA_PASSPHRASE": ""})
     assert listing.exit_code == 0, listing.output
     lines = listing.output.splitlines()
     assert lines[0].split()[:5] == ["NAME", "PROFILE", "SERIAL", "EXPIRES", "STATUS"]
@@ -86,13 +86,13 @@ def test_errors_are_one_line_with_exit_code_1(home: Path):
 
 def test_a_wrong_ca_passphrase_is_reported_clearly(home: Path):
     run(home, "init", "Acme")
-    result = run(home, "issue", "client", "bob", env={"ICANHAZMTLS_CA_PASSPHRASE": "nope"})
+    result = run(home, "issue", "client", "bob", env={"EZMTLS_CA_PASSPHRASE": "nope"})
     assert result.exit_code == 1
     assert "wrong passphrase for the CA key" in result.output
 
 
 def test_passphrases_are_prompted_for_when_not_in_the_environment(home: Path):
-    no_env = {"ICANHAZMTLS_ROOT_PASSPHRASE": "", "ICANHAZMTLS_CA_PASSPHRASE": ""}
+    no_env = {"EZMTLS_ROOT_PASSPHRASE": "", "EZMTLS_CA_PASSPHRASE": ""}
     answers = "root-pass\nroot-pass\nca-pass\nca-pass\n"
     result = run(home, "init", "Acme", env=no_env, input=answers)
     assert result.exit_code == 0, result.output
@@ -102,7 +102,7 @@ def test_passphrases_are_prompted_for_when_not_in_the_environment(home: Path):
 
 
 def test_init_warns_when_root_and_ca_passphrases_match(home: Path):
-    result = run(home, "init", "Acme", env={"ICANHAZMTLS_CA_PASSPHRASE": ROOT_PASS})
+    result = run(home, "init", "Acme", env={"EZMTLS_CA_PASSPHRASE": ROOT_PASS})
     assert result.exit_code == 0
     assert "the same" in result.output
 
@@ -128,7 +128,7 @@ def test_export_pkcs12_round_trips_with_its_passphrase(home: Path):
         "--out",
         str(out),
         "--encrypt",
-        env={"ICANHAZMTLS_EXPORT_PASSPHRASE": "p12 pass"},
+        env={"EZMTLS_EXPORT_PASSPHRASE": "p12 pass"},
     )
     assert result.exit_code == 0, result.output
     key, cert, extra = pkcs12.load_key_and_certificates(out.read_bytes(), b"p12 pass")
@@ -158,7 +158,7 @@ def test_export_refuses_to_overwrite_without_force(home: Path):
 
 def test_export_of_an_encrypted_key_asks_for_its_passphrase(home: Path):
     run(home, "init", "Acme")
-    run(home, "issue", "client", "alice", "--encrypt-key", env={"ICANHAZMTLS_KEY_PASSPHRASE": "k"})
+    run(home, "issue", "client", "alice", "--encrypt-key", env={"EZMTLS_KEY_PASSPHRASE": "k"})
     out = home.parent / "alice.pem"
     result = run(home, "export", "alice", "--out", str(out), input="k\n")
     assert result.exit_code == 0, result.output
@@ -232,7 +232,7 @@ def test_issue_admin_creates_an_admin_certificate(home: Path):
     run(home, "init", "Acme")
     result = run(home, "issue", "admin", "ops")
     assert result.exit_code == 0, result.output
-    assert "urn:icanhazmtls:admin:ops" in result.output
+    assert "urn:ezmtls:admin:ops" in result.output
 
 
 def test_serve_checks_its_options_before_starting(home: Path):
