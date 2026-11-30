@@ -3,20 +3,17 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Client helpers** (planned 2026-11-30, ready to build) - `client_context`, `server_context`,
-   `peer_identity`, PKCS#12 input, requests adapter, `icanhazmtls connect`, tested httpx/aiohttp/requests
-   examples.
+1. **CA service** (planned 2026-11-30, ready to build) - Starlette + uvicorn (`icanhazmtls[server]`):
+   public CA certs and CRLs, automatic CRL refresh, enrollment (tokens and CLI), mTLS renewal, `/whoami` test
+   endpoint, loopback-only admin API with admin certificates, raw TCP echo tool.
 
 ### Then
-2. **CA service** (planned 2026-11-30) - Starlette + uvicorn (`icanhazmtls[server]`): public CA certs and
-   CRLs, automatic CRL refresh, enrollment (tokens and CLI), mTLS renewal, `/whoami` test endpoint,
-   loopback-only admin API with admin certificates, raw TCP echo tool.
-3. **nginx + compose generation** and an end-to-end test through nginx in a container.
-4. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+2. **nginx + compose generation** and an end-to-end test through nginx in a container.
+3. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
 
 ### Later
-5. **Client-side automatic renewal** (the server half is in the CA service phase).
-6. **Go client library** - its own repository, not this one.
+4. **Client-side automatic renewal** (the server half is in the CA service phase).
+5. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -27,6 +24,11 @@
   renew, revoke, crl, export). Tests: `tests/test_ca_lifecycle.py`, `test_issue.py`, `test_tls_handshake.py`
   (in-memory TLS 1.3 handshakes with chain-wide CRL checks), `test_inventory_recovery.py`,
   `test_openssl_crosscheck.py`, `test_files.py`, `test_cli.py`. README has the CA quick start.
+- **Client helpers (phase 3, 2026-11-30)** - `src/icanhazmtls/tls.py` (`client_context`, `server_context`,
+  `peer_identity`, `peer_identity_from_headers`, `PeerIdentity`), `requests_adapter.py` (`MTLSAdapter`),
+  `probe.py` + `cli.py` (`icanhazmtls connect`). Tests: `tests/test_client_helpers.py` (in-memory),
+  `test_http_clients.py` (httpx, aiohttp, requests, asyncio against a loopback server in `tests/servers.py`),
+  `test_cli_connect.py`. README has the client quick start.
 
 ## Goal
 A PyPI-worthy Python package so any developer can (1) run a small CA and issue server/client certs, (2) get a
@@ -126,7 +128,20 @@ Design:
 - Considered: ty (Astral) is faster but still beta (0.0.96, 2026-11-03); revisit at 1.0.
 - Later: a repo skill for the throwaway nginx + test-server check, once that check exists.
 
-## Client helpers (planned 2026-11-30, ready to build)
+## Client helpers (built 2026-11-30)
+Learned while building:
+- **requests would load certifi's public CAs into our context** (114 CAs, measured) through its
+  `cert_verify` step, trusting any public certificate for the name. `MTLSAdapter` disables that step; a test
+  checks the context still holds only our CA and was seen failing without the guard.
+- **PKCS#12 keys are never written in the clear:** the temp file holds the key re-encrypted under a random
+  one-time password (tested by inspecting what `load_cert_chain` receives).
+- httpx resolved to **0.29.0** (newer than the 0.28.1 the web search reported as latest stable); pinned as a
+  dev dependency. aiohttp 3.14.5, requests 2.34.2, types-requests pinned likewise.
+- `peer_identity_from_headers(ca=...)` needs the intermediate too (nginx forwards only the leaf): pass the
+  CA's `intermediate/chain.pem`.
+- On Windows a refused connection takes about 2 s to report (OS retries), visible in `connect` tests.
+
+
 Decisions (user, 2026-11-30): requests adapter, tested httpx/aiohttp examples, PKCS#12 input and an
 `icanhazmtls connect` command are all in. Tests may open listeners on 127.0.0.1 random ports only, closed at
 the end of each test; manual checks stop their server by its own PID.

@@ -2,9 +2,9 @@
 
 Mutual TLS for your Python application, without the PKI homework.
 
-> **Status: pre-alpha, under construction.** The CA (below) works; client helpers, nginx config and the test
-> server are being built phase by phase (see [upcoming-changes.md](upcoming-changes.md)). Nothing is on PyPI
-> yet.
+> **Status: pre-alpha, under construction.** The CA and the client helpers (below) work; the CA service,
+> nginx config and test endpoint are being built phase by phase (see
+> [upcoming-changes.md](upcoming-changes.md)). Nothing is on PyPI yet.
 
 ## Accessibility is the Foundation of Adoption
 You can have the most powerful API and functionality in the world and it will be utterly useless to the masses
@@ -19,11 +19,15 @@ From Python code or the `icanhazmtls` command line:
 - **Run a small CA:** a root CA and an intermediate CA, both keys encrypted with their own passphrase.
 - **Issue certificates:** server certificates (with Subject Alternative Names) and client certificates; list,
   renew, revoke, and publish a certificate revocation list (CRL).
+- **Connect as a client:** a ready `ssl.SSLContext` for httpx, aiohttp, requests or plain asyncio TCP
+  streams, and `icanhazmtls connect` to test an endpoint.
+- **Check clients in Python servers:** a server `ssl.SSLContext` that requires client certificates and
+  checks revocation, and `peer_identity` to see who connected.
 
 Coming next:
 
-- **Connect as a client:** get a ready `ssl.SSLContext` for httpx, requests, aiohttp or plain asyncio
-  TCP streams.
+- **Run the CA as a service:** CA certificates and CRLs over HTTP, automatic CRL refresh, enrollment and
+  renewal of client certificates.
 - **Configure the server side:** generate an nginx config that requires client certificates and passes the
   verified client identity to your application, plus a `compose.yaml` to run it.
 - **Prove it end to end:** a test receiving server that runs behind nginx (or terminates mTLS itself) and echoes
@@ -93,6 +97,57 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
   ever issue for.
 - **Windows:** key files are created owner-only on Linux and macOS. On Windows they inherit the folder's
   permissions, so keep the CA folder somewhere only you can read.
+
+## Quick start: connecting with a client certificate
+
+A client needs two files from the CA: its own certificate bundle and the CA certificate it trusts.
+
+```
+icanhazmtls export alice --out alice.pem      # key + certificate + intermediate, one file
+cp ~/my-ca/root/ca.crt ca.crt                  # the trust anchor
+```
+
+### Check an endpoint from the command line
+```
+icanhazmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
+icanhazmtls connect db.internal:5432 --cert alice.pem --ca ca.crt      # any TLS service
+```
+It prints the server's certificate, the TLS version and cipher, and the HTTP response; if anything fails
+(the server's certificate, or the server refusing yours) it says which and exits with status 1.
+
+### In Python
+```python
+from icanhazmtls.tls import client_context
+
+ctx = client_context("alice.pem", ca="ca.crt")  # or ("fullchain.pem", "key.pem", ca=...), or a .p12
+```
+
+| Library | How to use the context |
+|---|---|
+| httpx | `httpx.Client(verify=ctx)` |
+| aiohttp | `session.get(url, ssl=ctx)` |
+| asyncio | `asyncio.open_connection(host, port, ssl=ctx)` |
+| requests | `session.mount("https://", MTLSAdapter(ctx))` with `from icanhazmtls.requests_adapter import MTLSAdapter` |
+
+The context trusts only your CA (not the public CAs), checks the server's name, and requires TLS 1.3 (pass
+`minimum_version=` to change it). Encrypted keys take `key_passphrase=`.
+
+A `.p12` file works too. Python's `ssl` module can only load keys from files, so the key is briefly written to
+a private temporary file, re-encrypted with a random one-time password (never in the clear), and deleted at
+once.
+
+### Checking clients in a Python server
+```python
+from icanhazmtls.tls import peer_identity, server_context
+
+ctx = server_context("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+# ... after the TLS handshake on a connection made with ctx:
+who = peer_identity(ssl_socket)  # who.name == "alice", who.serial, who.subject, ...
+```
+
+Behind nginx, `peer_identity_from_headers(request.headers, peer_address)` reads the identity nginx forwards
+(`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). It only believes those headers from trusted proxy addresses
+(loopback by default), because anyone reaching the application directly could forge them.
 
 ## mTLS in a nutshell
 There are 4 basic ingredients in an mTLS setup:
