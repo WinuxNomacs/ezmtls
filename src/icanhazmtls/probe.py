@@ -1,0 +1,172 @@
+"""Connect to an mTLS endpoint and report what happened (used by `icanhazmtls connect`)."""
+
+import socket
+import ssl
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from cryptography import x509
+
+from icanhazmtls.errors import IcanhazError
+from icanhazmtls.tls import PeerIdentity
+
+__all__ = ["ProbeError", "ProbeResult", "parse_target", "probe"]
+
+_REJECTED_HINT = (
+    "the server rejected the connection after the handshake"
+    " (is the client certificate issued by the CA the server trusts, unexpired and unrevoked?)"
+)
+
+
+class ProbeError(IcanhazError):
+    """The connection or TLS handshake failed; the message says why."""
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    host: str
+    port: int
+    address: str
+    tls_version: str
+    cipher: str
+    server: PeerIdentity
+    http_status: str | None
+    """The HTTP status line, for https:// targets."""
+    data: bytes
+    """The HTTP response body, or the first bytes the server sent for host:port targets."""
+    closed_by_server: bool
+
+
+def parse_target(target: str) -> tuple[str, int, str | None]:
+    """(host, port, path) where path is None for a raw TCP (host:port) target."""
+    if "://" in target:
+        parts = urlsplit(target)
+        if parts.scheme != "https":
+            raise ProbeError(
+                f"only https:// URLs or host:port are supported, not {parts.scheme}://"
+            )
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        default_port: int | None = 443
+    else:
+        parts = urlsplit("//" + target)
+        path = None
+        default_port = None
+    try:
+        port = parts.port or default_port
+    except ValueError as exc:
+        raise ProbeError(f"invalid port in {target!r}") from exc
+    if not parts.hostname or port is None:
+        raise ProbeError(f"give a URL (https://host[:port]/path) or host:port, not {target!r}")
+    return parts.hostname, port, path
+
+
+def probe(
+    target: str,
+    ctx: ssl.SSLContext,
+    *,
+    server_name: str | None = None,
+    timeout: float = 10.0,
+    read_limit: int = 64 * 1024,
+) -> ProbeResult:
+    """Connect with `ctx` (normally from `client_context`), make one request, report the result.
+
+    For https:// targets a GET is sent and the response read. For host:port targets nothing is
+    sent; whatever the server sends first within a short wait is returned.
+    """
+    host, port, path = parse_target(target)
+    try:
+        raw = socket.create_connection((host, port), timeout=timeout)
+    except OSError as exc:
+        raise ProbeError(f"could not connect to {host}:{port}: {exc}") from exc
+    try:
+        try:
+            conn = ctx.wrap_socket(raw, server_hostname=server_name or host)
+        except ssl.SSLCertVerificationError as exc:
+            raise ProbeError(f"server certificate rejected: {exc.verify_message}") from exc
+        except ssl.SSLError as exc:
+            raise ProbeError(f"TLS handshake failed: {exc.reason or exc}") from exc
+        except OSError as exc:
+            raise ProbeError(f"connection lost during the TLS handshake: {exc}") from exc
+        with conn:
+            der = conn.getpeercert(binary_form=True)
+            if not der:
+                raise ProbeError("the server presented no certificate")
+            cipher = conn.cipher()
+            version = conn.version() or "unknown"
+            server = PeerIdentity.from_certificate(x509.load_der_x509_certificate(der))
+            address = str(conn.getpeername()[0])
+            if path is not None:
+                status, data, closed = _http_get(conn, host, port, path, read_limit)
+            else:
+                status, (data, closed) = None, _first_bytes(conn, min(timeout, 2.0), read_limit)
+            return ProbeResult(
+                host=host,
+                port=port,
+                address=address,
+                tls_version=version,
+                cipher=cipher[0] if cipher else "unknown",
+                server=server,
+                http_status=status,
+                data=data,
+                closed_by_server=closed,
+            )
+    finally:
+        raw.close()
+
+
+def _read_until_closed(conn: ssl.SSLSocket, limit: int) -> tuple[bytes, bool]:
+    chunks: list[bytes] = []
+    size = 0
+    while size < limit:
+        try:
+            chunk = conn.recv(min(16384, limit - size))
+        except ssl.SSLError as exc:
+            if chunks:
+                break
+            raise ProbeError(f"{_REJECTED_HINT}: {exc.reason or exc}") from exc
+        except ConnectionError as exc:
+            if chunks:
+                break
+            raise ProbeError(f"{_REJECTED_HINT}: {exc}") from exc
+        if not chunk:
+            return b"".join(chunks), True
+        chunks.append(chunk)
+        size += len(chunk)
+    return b"".join(chunks), False
+
+
+def _http_get(
+    conn: ssl.SSLSocket, host: str, port: int, path: str, limit: int
+) -> tuple[str, bytes, bool]:
+    host_header = f"[{host}]" if ":" in host else host
+    if port != 443:
+        host_header += f":{port}"
+    request = (
+        f"GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: icanhazmtls-connect\r\n"
+        "Accept: */*\r\nConnection: close\r\n\r\n"
+    )
+    try:
+        conn.sendall(request.encode("ascii"))
+    except (ssl.SSLError, ConnectionError) as exc:
+        raise ProbeError(f"{_REJECTED_HINT}: {exc}") from exc
+    data, closed = _read_until_closed(conn, limit)
+    head, sep, body = data.partition(b"\r\n\r\n")
+    if not sep:
+        raise ProbeError("the server did not send an HTTP response")
+    status = head.split(b"\r\n", 1)[0].decode("latin-1")
+    return status, body, closed
+
+
+def _first_bytes(conn: ssl.SSLSocket, wait: float, limit: int) -> tuple[bytes, bool]:
+    conn.settimeout(wait)
+    try:
+        chunk = conn.recv(limit)
+    except TimeoutError:
+        return b"", False
+    except ssl.SSLError as exc:
+        raise ProbeError(f"{_REJECTED_HINT}: {exc.reason or exc}") from exc
+    except ConnectionError as exc:
+        raise ProbeError(f"{_REJECTED_HINT}: {exc}") from exc
+    return chunk, chunk == b""

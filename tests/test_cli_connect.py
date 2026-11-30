@@ -1,0 +1,109 @@
+"""`icanhazmtls connect` against a loopback server (127.0.0.1 only)."""
+
+import socket
+from pathlib import Path
+
+from click.testing import CliRunner, Result
+from servers import IdentityServer
+
+from icanhazmtls import CertificateAuthority, IssuedCertificate, tls
+from icanhazmtls.cli import main
+from icanhazmtls.probe import ProbeError, parse_target
+
+
+def _serve(ca: CertificateAuthority) -> IdentityServer:
+    web = ca.get("web") if any(c.name == "web" for c in ca.list()) else None
+    web = web or ca.issue_server("web", ["127.0.0.1"])
+    return IdentityServer(
+        tls.server_context(
+            web.fullchain_path, web.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path
+        )
+    )
+
+
+def _connect(
+    ca: CertificateAuthority, client: IssuedCertificate, target: str, *extra: str
+) -> Result:
+    args = ["connect", target, "--cert", str(client.fullchain_path), "--key", str(client.key_path)]
+    args += ["--ca", str(ca.root_cert_path), *extra]
+    return CliRunner().invoke(main, args, env={"ICANHAZMTLS_KEY_PASSPHRASE": ""})
+
+
+def test_connect_shows_the_tls_session_and_the_http_response(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    with _serve(ca) as server:
+        result = _connect(ca, alice, server.url)
+    assert result.exit_code == 0, result.output
+    assert "TLSv1.3" in result.output
+    assert "CN=web" in result.output
+    assert "HTTP:    HTTP/1.1 200 OK" in result.output
+    assert '"name": "alice"' in result.output
+
+
+def test_connect_to_host_and_port_reports_an_accepted_certificate(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    with _serve(ca) as server:
+        result = _connect(ca, alice, f"127.0.0.1:{server.port}")
+    assert result.exit_code == 0, result.output
+    assert "client certificate accepted" in result.output
+
+
+def test_connect_with_a_revoked_certificate_explains_the_rejection(ca: CertificateAuthority):
+    ca.issue_server("web", ["127.0.0.1"])
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    with _serve(ca) as server:
+        result = _connect(ca, alice, server.url)
+    assert result.exit_code == 1
+    assert "rejected the connection after the handshake" in result.output
+
+
+def test_connect_rejects_a_server_from_another_ca(
+    ca: CertificateAuthority, other_ca: CertificateAuthority
+):
+    alice = ca.issue_client("alice")
+    with _serve(other_ca) as impostor:
+        result = _connect(ca, alice, impostor.url)
+    assert result.exit_code == 1
+    assert "server certificate rejected" in result.output
+
+
+def test_connect_rejects_a_server_name_not_in_its_certificate(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    with _serve(ca) as server:
+        result = _connect(ca, alice, server.url, "--server-name", "other.internal")
+    assert result.exit_code == 1
+    assert "server certificate rejected" in result.output
+
+
+def test_connect_to_a_closed_port_says_so(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]  # bound but not listening: connections are refused
+        result = _connect(ca, alice, f"127.0.0.1:{port}", "--timeout", "3")
+    assert result.exit_code == 1
+    assert "could not connect" in result.output
+
+
+def test_connect_prompts_for_an_encrypted_key(ca: CertificateAuthority, tmp_path: Path):
+    alice = ca.issue_client("alice", key_passphrase="leaf")
+    with _serve(ca) as server:
+        args = ["connect", server.url, "--cert", str(alice.fullchain_path)]
+        args += ["--key", str(alice.key_path), "--ca", str(ca.root_cert_path)]
+        result = CliRunner().invoke(
+            main, args, env={"ICANHAZMTLS_KEY_PASSPHRASE": ""}, input="leaf\n"
+        )
+    assert result.exit_code == 0, result.output
+
+
+def test_targets_are_parsed_into_host_port_and_path():
+    assert parse_target("https://api.internal/x?y=1") == ("api.internal", 443, "/x?y=1")
+    assert parse_target("https://[::1]:8443") == ("::1", 8443, "/")
+    assert parse_target("db.internal:5432") == ("db.internal", 5432, None)
+    for bad in ["http://plain.example", "no-port", "host:notaport"]:
+        try:
+            parse_target(bad)
+        except ProbeError:
+            continue
+        raise AssertionError(f"{bad!r} was accepted")

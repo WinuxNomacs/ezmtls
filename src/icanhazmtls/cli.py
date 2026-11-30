@@ -329,3 +329,65 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
         data = ca.export(name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass)
     atomic_write(out, data, private=True)
     click.echo(f"Wrote {out}")
+
+
+@main.command()
+@click.argument("target")
+@click.option(
+    "--cert",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Client certificate: the file from `export`, a fullchain.pem (with --key) or a .p12.",
+)
+@click.option(
+    "--key", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Private key file."
+)
+@click.option(
+    "--ca",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="The CA certificate to trust (the CA's root/ca.crt).",
+)
+@click.option("--server-name", help="Name to verify the server against (default: the target host).")
+@click.option("--timeout", default=10.0, show_default=True, type=click.FloatRange(0.1))
+@click.option("--max-body", default=2048, show_default=True, type=click.IntRange(0))
+def connect(
+    target: str,
+    cert: Path,
+    key: Path | None,
+    ca: Path,
+    server_name: str | None,
+    timeout: float,
+    max_body: int,
+) -> None:
+    """Connect to TARGET (https://host:port/path or host:port) with a client certificate.
+
+    Shows the server certificate, TLS version and cipher, and for https:// the response. Exits with
+    status 1 and the reason if the connection, the handshake or the server's check of the client
+    certificate fails. A key passphrase is read from ICANHAZMTLS_KEY_PASSPHRASE or prompted for.
+    """
+    from icanhazmtls.probe import probe
+    from icanhazmtls.tls import client_context
+
+    passphrase = os.environ.get(KEY_ENV) or None
+    try:
+        ctx = client_context(cert, key, ca=ca, key_passphrase=passphrase)
+    except PassphraseRequiredError:
+        passphrase = _passphrase(KEY_ENV, f"Passphrase for {key or cert}")
+        ctx = client_context(cert, key, ca=ca, key_passphrase=passphrase)
+    result = probe(target, ctx, server_name=server_name, timeout=timeout)
+    server = result.server
+    click.echo(f"Connected to {result.host}:{result.port} ({result.address})")
+    click.echo(f"  TLS:     {result.tls_version}, {result.cipher}")
+    click.echo(f"  server:  {server.subject} (serial {server.serial:x})")
+    click.echo(f"  names:   {', '.join(server.sans)}")
+    click.echo(f"  expires: {server.not_after:%Y-%m-%d %H:%M} UTC")
+    if result.http_status is not None:
+        click.echo(f"  HTTP:    {result.http_status}")
+    elif not result.data:
+        click.echo("  data:    none received (connection open; client certificate accepted)")
+    if result.data and max_body:
+        click.echo("")
+        click.echo(result.data[:max_body].decode("utf-8", errors="replace"))
+        if len(result.data) > max_body:
+            click.echo(f"... ({len(result.data) - max_body} more bytes)")

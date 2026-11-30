@@ -23,11 +23,15 @@ icanhazmtls = "icanhazmtls.cli:main"
 
 [dependency-groups]
 dev = [
+    "aiohttp==3.14.5",
+    "httpx==0.29.0",
     "prek==0.5.12",
     "pyright[nodejs]==1.1.414",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
+    "requests==2.34.2",
     "ruff==0.17.6",
+    "types-requests==2.33.0.20261030",
 ]
 
 [build-system]
