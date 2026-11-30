@@ -548,6 +548,37 @@ R5 - code quality, tests and docs against behaviour:
   flaky timing, leftover skips.
 - Docs site, README and help texts checked against what the code does.
 
+### R1 report (2026-11-30)
+
+Checked:
+- **Dependabot** (enabled by the user 2026-11-30): 0 alerts. GitHub's dependency graph reads `uv.lock` (40
+  packages listed), so the 0 is meaningful.
+- **`uv audit --locked`** (uv 0.12.3, OSV; experimental command) over everything: no known vulnerabilities
+  in 47 packages (runtime, `server` extra, dev) and 11 in the docs group.
+- **Runtime lower bounds** (`cryptography>=50.0.2`, `click>=8.5.1`, `starlette>=1.10.0`,
+  `uvicorn>=0.55.0`) equal the locked versions, so no older vulnerable version can be installed.
+- **Actions** (GitHub advisory database): no advisory affects the pinned versions. pypa/gh-action-pypi-publish
+  GHSA-5xjx-3w67-w9x9 (critical, `<= 1.14.2`, Sigstore CA revocation) is fixed in the pinned 1.14.3.
+- **Images:** both pinned digests still equal their tags' current digests (`nginx:1.30-alpine`,
+  `python:3.14-slim`). Docker Scout needs a Docker login (not used); instead the images' OS packages were
+  listed and checked against OSV, then each image's own package manager was asked what it would upgrade.
+- **Ruff with every rule** (497 hits, no config change): triaged the categories that hide bugs (unused
+  arguments, swallowed tracebacks, private access, complexity, blind excepts, naive datetimes, async
+  pitfalls). Every hit is a framework signature (click callbacks, Starlette handlers, requests' adapter
+  hook, an SNI callback, a signal handler), intentional, or style the project does not follow (exception
+  message style, docstring mood, trailing commas). No bug found by it.
+- **Coverage map** (untested behaviour, input to R3/R4): corrupt `settings.json` (`ca.py` 846-859), the
+  inventory integrity-check failure (`_inventory.py` 134), handshake errors in `connect` (`probe.py`
+  86-95, 129-132), the service's 500 mapping (`app.py` 109-110), the signal handler (`runner.py`
+  223-236, exercised only by the check-ca-service skill), the `--wheel` copy in `nginx` (`cli.py` 805).
+
+| Id | Severity | Where | What | Confirmed by |
+|---|---|---|---|---|
+| R1-1 | medium | `deploy.py` pinned images | Both images lack security fixes their own distros already ship. nginx (Alpine 3.24): libexpat 2.10.0-r0 -> 2.11.0-r0 (3 CVEs), zlib 1.3.2-r1 -> 1.4-r0 (1 CVE, network, user interaction), libxml2 -> 2.13.9-r5, zstd-libs -> 1.6.0-r1, apk-tools -> 3.0.11-r0. python (Debian 13): libzstd1 (DSA-6657-1) and passwd/login.defs (DSA-6661-1). The pins equal the current upstream tags: upstream has not rebuilt yet. nginx is the network-facing one. Options: generated images upgrade OS packages at build (`apk upgrade` / `apt-get upgrade`: patched, less reproducible; nginx would need a small Dockerfile instead of `image:`), or keep the pins and bump the digests when upstream rebuilds, with a documented re-check. | `apk version -l "<"` and `apt list --upgradable` in throwaway containers; OSV querybatch |
+| R1-2 | low | `pyproject.toml` dependencies | The lower bounds are the newest releases, so installing ezmtls forces users onto the latest cryptography, click, starlette and uvicorn. Safe, but it can conflict with other packages in their environment. Lowering them needs the oldest versions without known advisories, tested (an isolated run with `--resolution lowest-direct`). | Read; the trade-off is the user's |
+| R1-3 | note | `service/echo.py` `_watch_crl` | Suspicion, for R3: the watcher catches only `OSError` and `ssl.SSLError`; if `reload()` raises anything else the task may end silently and `echo` keeps the old CRL. | Read only (unconfirmed) |
+| R1-4 | note | tooling | `uv audit` is experimental in uv 0.12.3, so Dependabot stays the second source. Docker Scout would add image CVE tracking but needs a Docker login. | - |
+
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
