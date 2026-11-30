@@ -7,7 +7,11 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 ## Environment and commands
 - uv for everything. Supports Python >= 3.12; develops on 3.14 (`.python-version`).
 - Oldest supported version check: `uv run --isolated --python 3.12 pytest`.
-- `uv sync` - install; `uv run pytest` - tests; `uv run ruff check .` and `uv run ruff format --check .` - lint.
+- `uv sync` - install; `uv run pytest` - tests (`--cov` for coverage: use it to find untested behaviour, never
+  write tests just to raise it); `uv run ruff check .`, `uv run ruff format --check .` - lint; `uv run pyright` -
+  types (strict).
+- `uv run prek install` once per clone: git pre-commit hook runs ruff and pyright (`.pre-commit-config.yaml`,
+  local hooks using the locked tool versions). `uv run prek run --all-files` runs them by hand.
 - CLI entry point: `icanhazmtls` -> `src/icanhazmtls/cli.py:main`.
 
 ## Structure

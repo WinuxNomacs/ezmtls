@@ -88,7 +88,7 @@ Design:
   violation rejected.
 
 ## Development tools (approved 2026-11-30)
-- pyright (type checker, dev dep, `pyright[nodejs]` 1.1.414 via PyPI wrapper), pytest-cov, prek (git hooks:
+- Added: pyright 1.1.414 (`pyright[nodejs]`, strict), pytest-cov 7.1.0, prek 0.5.12 (git hooks:
   ruff, pyright). Claude Code `pyright-lsp` plugin (official marketplace) needs `pyright-langserver` on PATH.
 - Considered: ty (Astral) is faster but still beta (0.0.96, 2026-11-03); revisit at 1.0.
 - Later: a repo skill for the throwaway nginx + test-server check, once that check exists.

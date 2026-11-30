@@ -51,6 +51,8 @@ Requires [uv](https://docs.astral.sh/uv/).
 uv sync
 uv run pytest
 uv run ruff check .
+uv run pyright
+uv run prek install      # git hook: ruff + pyright before each commit
 uv run icanhazmtls --help
 ```
 
