@@ -51,9 +51,22 @@ who = peer_identity(ssl_socket)  # who.name == "alice", who.serial, who.subject,
 
 The server context requires a client certificate from your CA and checks it against the CRLs.
 
-Behind nginx, `peer_identity_from_headers(request.headers, peer_address)` reads the identity nginx
-forwards (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). It only believes those headers from trusted proxy
-addresses (loopback by default), because anyone reaching the application directly could forge them. See
+Behind nginx, `peer_identity_from_headers` reads the identity nginx forwards (`X-SSL-Client-Verify`,
+`X-SSL-Client-Cert`):
+
+```python
+from ezmtls.tls import peer_identity_from_headers
+
+proxy_secret = open("/etc/ezmtls/app_proxy_secret").read().strip()  # from `ezmtls nginx`
+who = peer_identity_from_headers(
+    request.headers, peer_address, proxy_secret=proxy_secret, ca="chain.pem"
+)
+```
+
+It only believes those headers from trusted proxy addresses (loopback by default), because anyone
+reaching the application directly could forge them. On a shared host every local process connects from
+loopback, so also pass `proxy_secret`: only nginx sends it. `ca` (the CA's `intermediate/chain.pem`)
+additionally requires the forwarded certificate to be issued by your CA. See
 [nginx in front of your app](nginx.md).
 
 ## Testing non-HTTP clients

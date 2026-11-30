@@ -373,6 +373,12 @@ CLIENT_VERIFY_HEADER = 'X-SSL-Client-Verify'
 DEFAULT_TRUSTED_PROXIES = ('127.0.0.1/32', '::1/128')
 ```
 
+### `PROXY_SECRET_HEADER`
+
+```python
+PROXY_SECRET_HEADER = 'X-Ezmtls-Proxy-Secret'
+```
+
 ### `PeerIdentity`
 
 ```python
@@ -482,15 +488,19 @@ def peer_identity_from_headers(
     *,
     trusted_proxies: Iterable[str] = ('127.0.0.1/32', '::1/128'),
     ca: StrPath | None = None,
+    proxy_secret: str | None = None,
 ) -> PeerIdentity
 ```
 
 The client identity forwarded by nginx in front of this application.
 
 The headers are only believed when the connection comes from a trusted proxy address
-(loopback by default): anyone reaching the application directly could forge them. With `ca`
-(the CA's `intermediate/chain.pem`), the forwarded certificate must also chain to that CA
-(defence in depth; revocation is left to nginx).
+(loopback by default): anyone reaching the application directly could forge them. On a shared
+host every local process connects from loopback, so pass `proxy_secret` too (the secret
+`ezmtls nginx` generated for your app): the request must then carry it in
+`X-Ezmtls-Proxy-Secret`, which only nginx sets. With `ca` (the CA's
+`intermediate/chain.pem`), the forwarded certificate must also chain to that CA (revocation
+is left to nginx).
 
 ### `server_context`
 

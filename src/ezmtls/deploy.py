@@ -7,6 +7,7 @@ semicolons in names, URLs and paths), so a value cannot inject configuration.
 
 import json
 import re
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,7 @@ from ezmtls import __version__
 from ezmtls._files import atomic_write
 from ezmtls.ca import CertificateAuthority
 from ezmtls.errors import EzmtlsError
-from ezmtls.tls import CLIENT_CERT_HEADER, CLIENT_VERIFY_HEADER
+from ezmtls.tls import CLIENT_CERT_HEADER, CLIENT_VERIFY_HEADER, PROXY_SECRET_HEADER
 
 NGINX_IMAGE = (
     "nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
@@ -30,6 +31,13 @@ C_PUBLIC = "/etc/ezmtls/public"
 C_APP = "/etc/ezmtls/app"
 C_CA_SITE = "/etc/ezmtls/ca-service"
 C_HOME = "/var/lib/ezmtls"
+
+# nginx includes holding `proxy_set_header X-Ezmtls-Proxy-Secret ...` (same path on a host install and
+# in the nginx container), and the raw secret the CA service reads on a host install. One secret for
+# the app and one for the CA service, so a compromised app cannot pose as nginx to the CA.
+APP_SECRET_INCLUDE = "/etc/ezmtls/proxy-secret-app.conf"  # noqa: S105 (a path)
+CA_SECRET_INCLUDE = "/etc/ezmtls/proxy-secret-ca.conf"  # noqa: S105 (a path)
+HOST_CA_SECRET = "/etc/ezmtls/ca_proxy_secret"  # noqa: S105 (a path)
 
 _HOST = re.compile(r"[A-Za-z0-9*][A-Za-z0-9.*-]{0,252}")
 _UPSTREAM = re.compile(
@@ -85,6 +93,8 @@ class Site:
     client_cert: Literal["on", "optional"]
     max_body: str = "1m"
     comment: str = ""
+    proxy_secret_include: str | None = None
+    """nginx file setting the proxy-secret header for this upstream (holds the secret)."""
 
 
 def nginx_site(site: Site) -> str:
@@ -96,6 +106,13 @@ def nginx_site(site: Site) -> str:
     if not re.fullmatch(r"[0-9]+[kKmM]?", site.max_body):
         raise EzmtlsError(f"body size must look like 64k or 1m, not {site.max_body!r}")
     note = f"    # {site.comment}\n" if site.comment else ""
+    secret = ""
+    if site.proxy_secret_include is not None:
+        include = _check_path(site.proxy_secret_include, "proxy secret include")
+        secret = (
+            f"        # Proves to the upstream that the request came through nginx ({PROXY_SECRET_HEADER}).\n"
+            f"        include {include};\n"
+        )
     return f"""server {{
 {note}    listen {site.port} ssl;
     http2 on;
@@ -121,7 +138,7 @@ def nginx_site(site: Site) -> str:
         # Always set (never passed through from the client), so they cannot be forged.
         proxy_set_header {CLIENT_VERIFY_HEADER} $ssl_client_verify;
         proxy_set_header {CLIENT_CERT_HEADER} $ssl_client_escaped_cert;
-    }}
+{secret}    }}
 }}
 """
 
@@ -249,10 +266,12 @@ def compose_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
             d.app_upstream,
             "on",
             comment="Your application: a valid, unrevoked client certificate is required.",
+            proxy_secret_include=APP_SECRET_INCLUDE,
         )
     ]
     ports = [port(d.host_app_port, d.app_port)]
     nginx_mounts = _bind(f"{home}/public", C_PUBLIC) + _bind(f"{home}/issued/{d.app_cert}", C_APP)
+    nginx_mounts += _bind("./secrets/proxy-secret-app.conf", APP_SECRET_INCLUDE)
     watched = [f"{C_PUBLIC}/crl-bundle.pem", f"{C_APP}/fullchain.pem"]
     with_ca = d.ca_service_cert is not None
     if d.ca_service_cert is not None:
@@ -266,10 +285,12 @@ def compose_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
                 "optional",
                 max_body="64k",
                 comment="The CA service: enrollment needs no client certificate; renew and whoami do.",
+                proxy_secret_include=CA_SECRET_INCLUDE,
             )
         )
         ports.append(port(d.host_ca_port, d.ca_port))
         nginx_mounts += _bind(f"{home}/issued/{d.ca_service_cert}", C_CA_SITE)
+        nginx_mounts += _bind("./secrets/proxy-secret-ca.conf", CA_SECRET_INCLUDE)
         watched.append(f"{C_CA_SITE}/fullchain.pem")
     nginx_mounts += _bind("./nginx/conf.d", "/etc/nginx/conf.d")
     nginx_mounts += _bind("./nginx/crl-watch.sh", "/etc/ezmtls/crl-watch.sh")
@@ -316,8 +337,11 @@ services:
       - {_q(nginx_ip + "/32")}
       - "--ca-passphrase-file"
       - "/run/secrets/ca_passphrase"
+      - "--proxy-secret-file"
+      - "/run/secrets/proxy_secret"
     secrets:
       - ca_passphrase
+      - proxy_secret
     volumes:
 {_bind(home, C_HOME, read_only=False)}      # The service never needs the root key: hide it, even encrypted.
 {_bind("./ca-service/empty", C_HOME + "/root/ca.key")}    healthcheck:
@@ -343,6 +367,8 @@ networks:
 secrets:
   ca_passphrase:
     file: ./secrets/ca_passphrase
+  proxy_secret:
+    file: ./secrets/ca_proxy_secret
 """
     files = {
         "compose.yaml": compose,
@@ -352,7 +378,9 @@ secrets:
     if with_ca:
         files["ca-service/Dockerfile"] = ca_service_dockerfile(d.wheel)
         files["ca-service/empty"] = ""
-        files[".gitignore"] = "# The CA passphrase lives here: never commit it.\nsecrets/\n"
+    files[".gitignore"] = (
+        "# The CA passphrase and the proxy secrets live here: never commit them.\nsecrets/\n"
+    )
     return files
 
 
@@ -395,7 +423,9 @@ Wants=network-online.target
 User=ezmtls
 # Put the CA passphrase in this file (mode 0600, owned by root); systemd hands it over privately.
 LoadCredential=ca_passphrase:/etc/ezmtls/ca_passphrase
-ExecStart={exe} --home {home} serve --listen {d.service_listen} --ca-passphrase-file ${{CREDENTIALS_DIRECTORY}}/ca_passphrase
+# The secret nginx sends (nginx-host/secrets/ca_proxy_secret, copied here, mode 0600, root).
+LoadCredential=proxy_secret:{HOST_CA_SECRET}
+ExecStart={exe} --home {home} serve --listen {d.service_listen} --ca-passphrase-file ${{CREDENTIALS_DIRECTORY}}/ca_passphrase --proxy-secret-file ${{CREDENTIALS_DIRECTORY}}/proxy_secret
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
@@ -456,6 +486,7 @@ def host_nginx_conf(ca: CertificateAuthority, d: Deployment) -> str:
             d.app_upstream,
             "on",
             comment="Your application: a valid, unrevoked client certificate is required.",
+            proxy_secret_include=APP_SECRET_INCLUDE,
         )
     ]
     if d.ca_service_cert is not None:
@@ -469,6 +500,7 @@ def host_nginx_conf(ca: CertificateAuthority, d: Deployment) -> str:
                 "optional",
                 max_body="64k",
                 comment="The CA service: enrollment needs no client certificate; renew and whoami do.",
+                proxy_secret_include=CA_SECRET_INCLUDE,
             )
         )
     return nginx_conf(sites)
@@ -498,17 +530,47 @@ def write_deployment(
                 raise EzmtlsError(f"the CA does not hold the key of {name!r} (issued from a CSR)")
     if d.ca_service_cert is not None and not d.ca_server_name:
         raise EzmtlsError("give the CA service's host name (ca_server_name) with its certificate")
-    files: dict[str, str] = {"nginx-host/ezmtls.conf": host_nginx_conf(ca, d)}
+    files: dict[str, str] = {
+        "nginx-host/ezmtls.conf": host_nginx_conf(ca, d),
+        "nginx-host/.gitignore": "# The proxy secrets live here: never commit them.\nsecrets/\n",
+    }
     if compose:
         files.update({f"compose/{k}": v for k, v in compose_files(ca, d).items()})
     if systemd:
         files.update({f"systemd/{k}": v for k, v in systemd_files(ca, d).items()})
-    targets = [out / name for name in files]
+    private = {
+        f"{folder}/secrets/{name}": content
+        for folder in ["nginx-host", *(["compose"] if compose else [])]
+        for name, content in proxy_secret_files(with_ca=d.ca_service_cert is not None).items()
+    }
+    targets = [out / name for name in [*files, *private]]
     existing = [t for t in targets if t.exists()]
     if existing and not force:
         raise EzmtlsError(f"{existing[0]} exists; pass force=True (--force) to overwrite")
-    for target, content in zip(targets, files.values(), strict=True):
+    for name, content in files.items():
+        target = out / name
         atomic_write(target, content.encode())
         if target.suffix == ".sh":
             target.chmod(0o755)
+    for name, content in private.items():
+        atomic_write(out / name, content.encode(), private=True)
     return targets
+
+
+def proxy_secret_files(*, with_ca: bool) -> dict[str, str]:
+    """Fresh proxy secrets: nginx includes that send them, and the raw values for the upstreams.
+
+    `app_proxy_secret` is for your application (`peer_identity_from_headers(proxy_secret=...)`);
+    `ca_proxy_secret` is for the CA service (`serve --proxy-secret-file`). Every call makes new
+    secrets: regenerating a deployment means installing the new ones on both sides.
+    """
+    header = f"# {HEADER.format(version=__version__)}"
+    result: dict[str, str] = {}
+    kinds = [("app", APP_SECRET_INCLUDE)] + ([("ca", CA_SECRET_INCLUDE)] if with_ca else [])
+    for kind, include in kinds:
+        value = secrets.token_urlsafe(32)  # URL-safe characters: nothing nginx would interpret
+        result[Path(include).name] = (
+            f'{header}\nproxy_set_header {PROXY_SECRET_HEADER} "{value}";\n'
+        )
+        result[f"{kind}_proxy_secret"] = value + "\n"
+    return result

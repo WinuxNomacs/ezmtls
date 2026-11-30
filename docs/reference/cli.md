@@ -318,6 +318,10 @@ Options:
                                   x>=2]
   --ca-passphrase-file FILE       Read the CA passphrase from this file (else
                                   EZMTLS_CA_PASSPHRASE, else a prompt).
+  --proxy-secret-file FILE        Proxy mode: believe identity headers only with
+                                  the secret in this file, which nginx sends
+                                  (`ezmtls nginx` generates it). Without it, any
+                                  local process can pose as nginx.
   --log-level [debug|info|warning|error]
                                   Lowest level of log messages printed.
                                   [default: info]

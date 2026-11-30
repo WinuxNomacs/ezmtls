@@ -75,17 +75,24 @@ def identity_from_tls(request: Request) -> PeerIdentity:
     return PeerIdentity.from_certificate(x509.load_der_x509_certificate(der))
 
 
-def identity_from_proxy(trusted_proxies: tuple[str, ...], chain: Path) -> IdentitySource:
+def identity_from_proxy(
+    trusted_proxies: tuple[str, ...], chain: Path, proxy_secret: str | None = None
+) -> IdentitySource:
     """The client certificate verified by nginx in front, read from its forwarded headers.
 
     The forwarded certificate must also chain to this CA (`chain`: the intermediate and root), so
-    a forged header cannot carry a certificate this CA never issued.
+    a forged header cannot carry a certificate this CA never issued. With `proxy_secret`, only
+    requests carrying it (set by nginx) are believed, so other local processes cannot pose as nginx.
     """
 
     def source(request: Request) -> PeerIdentity:
         peer = request.client.host if request.client else ""
         return peer_identity_from_headers(
-            request.headers, peer, trusted_proxies=trusted_proxies, ca=chain
+            request.headers,
+            peer,
+            trusted_proxies=trusted_proxies,
+            ca=chain,
+            proxy_secret=proxy_secret,
         )
 
     return source

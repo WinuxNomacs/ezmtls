@@ -224,6 +224,24 @@ def test_a_forwarded_certificate_not_issued_by_this_ca_is_refused(
     assert ca.get("victim").serial == victim.serial  # nothing was renewed
 
 
+def test_with_a_proxy_secret_only_requests_carrying_it_are_believed(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    secret = "s3cret-from-ezmtls-nginx-0123456789abcdef"
+    with RunningService(make_runner(ca, proxy_secret=secret)) as running:
+        with httpx.Client(base_url=running.public_url, timeout=10) as http:
+            # Another local process forwarding alice's real certificate, without the secret:
+            forged = http.get("/whoami", headers=_forwarded(alice))
+            wrong = http.get(
+                "/whoami", headers={**_forwarded(alice), "X-Ezmtls-Proxy-Secret": "guess"}
+            )
+            right = http.get(
+                "/whoami", headers={**_forwarded(alice), "X-Ezmtls-Proxy-Secret": secret}
+            )
+    assert (forged.status_code, wrong.status_code) == (403, 403)
+    assert "proxy secret" in forged.json()["error"]
+    assert right.status_code == 200 and right.json()["name"] == "alice"
+
+
 def test_renewal_is_refused_for_a_certificate_that_only_shares_the_serial(
     ca: CertificateAuthority,
 ):

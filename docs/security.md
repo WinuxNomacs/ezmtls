@@ -21,9 +21,11 @@ What ezmtls protects, what it relies on you to protect, and the defaults it choo
   handshake back in.
 - **Strict roles.** Server certificates carry only the serverAuth purpose, client certificates only
   clientAuth: a stolen server key cannot log in as a client.
-- **Identity headers are only believed from trusted proxies.** Behind nginx, the application reads the
-  client identity from headers. `peer_identity_from_headers` and the CA service only believe them from
-  configured proxy addresses (loopback by default); the generated nginx always overwrites them.
+- **Identity headers are only believed from nginx.** Behind nginx, the application reads the client
+  identity from headers, which the generated nginx always overwrites. The CA service (and
+  `peer_identity_from_headers` with `proxy_secret`) believes them only from configured proxy addresses,
+  with the proxy secret nginx sends, and for a certificate this CA issued. Trusting loopback alone would
+  mean trusting every local user and process.
 - **Enrollment tokens are single use** and stored only as hashes; the certificate's names are fixed when
   the token is created, not taken from the request.
 - **Identities are assigned by the CA, never requested.** A signed CSR contributes only DNS names and IP

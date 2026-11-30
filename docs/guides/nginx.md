@@ -19,6 +19,11 @@ It writes:
 | `deploy/nginx-host/` | nginx installed on the host | Server blocks reading the CA folder directly; include from `nginx.conf`. |
 | `deploy/compose/` | Docker | `compose.yaml` with nginx and the CA service, the nginx config, the CRL watcher, the CA service `Dockerfile`. |
 | `deploy/systemd/` | hosts without Docker | `ezmtls-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
+| `deploy/*/secrets/` | both | Fresh proxy secrets (owner-only files): the nginx includes that send them, and the raw values for your app (`app_proxy_secret`) and the CA service (`ca_proxy_secret`). Never commit them. |
+
+On a host install, copy `nginx-host/secrets/*` to `/etc/ezmtls/` (mode 0600, owned by root): the server
+blocks include `proxy-secret-*.conf` from there, and the CA service's unit loads `ca_proxy_secret`. Every
+run of `ezmtls nginx` makes new secrets, so install them on both sides together.
 
 ## What the generated nginx does
 
@@ -26,6 +31,9 @@ It writes:
   get 400), CRLs of both CAs are checked, and the verified identity is passed to your app as
   `X-SSL-Client-Verify` / `X-SSL-Client-Cert`, always overwritten so a client cannot forge them. Read it
   with [`peer_identity_from_headers`](clients.md#checking-clients-in-a-python-server).
+- **Proxy secrets:** nginx also sends `X-Ezmtls-Proxy-Secret`, with one secret for your app and another
+  for the CA service. Other processes on the host can reach the upstreams on loopback too; without the
+  secret they cannot pose as nginx. The CA service requires it; have your app require it as well.
 - **The CA service** (`--ca-port`, 8443, optional): client certificates optional, so devices can enroll
   with a token; renew and whoami still see the client's certificate. The admin API is never exposed.
 - **Fresh CRLs:** nginx only reads CRLs when it reloads. In compose, a watcher in the nginx container

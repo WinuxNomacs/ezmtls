@@ -107,10 +107,41 @@ def test_nginx_only_mounts_public_files_and_its_own_certificates(
     assert sources == [
         f"{home}/public",
         f"{home}/issued/web",
+        "./secrets/proxy-secret-app.conf",
         f"{home}/issued/ca-service",
+        "./secrets/proxy-secret-ca.conf",
         "./nginx/conf.d",
         "./nginx/crl-watch.sh",
     ]
+
+
+def test_each_upstream_gets_its_own_proxy_secret_kept_out_of_the_main_config(
+    ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
+):
+    import os
+    import re
+
+    write_deployment(ca, deployment, tmp_path)
+    for folder in ("nginx-host", "compose"):
+        secrets = tmp_path / folder / "secrets"
+        app = (secrets / "app_proxy_secret").read_text().strip()
+        ca_secret = (secrets / "ca_proxy_secret").read_text().strip()
+        assert len(app) >= 40 and len(ca_secret) >= 40 and app != ca_secret
+        assert f'X-Ezmtls-Proxy-Secret "{app}";' in (secrets / "proxy-secret-app.conf").read_text()
+        ca_include = (secrets / "proxy-secret-ca.conf").read_text()
+        assert f'X-Ezmtls-Proxy-Secret "{ca_secret}";' in ca_include
+        if os.name == "posix":
+            assert all((p.stat().st_mode & 0o077) == 0 for p in secrets.iterdir())
+        assert "secrets/" in (tmp_path / folder / ".gitignore").read_text()
+    conf = (tmp_path / "nginx-host" / "ezmtls.conf").read_text()
+    assert "include /etc/ezmtls/proxy-secret-app.conf;" in conf
+    assert "include /etc/ezmtls/proxy-secret-ca.conf;" in conf
+    assert not re.search(r"X-Ezmtls-Proxy-Secret\s+\"", conf), "no secret in the main config"
+    compose = (tmp_path / "compose" / "compose.yaml").read_text()
+    assert '"--proxy-secret-file"' in compose and "file: ./secrets/ca_proxy_secret" in compose
+    unit = (tmp_path / "systemd" / "ezmtls-ca.service").read_text()
+    assert "LoadCredential=proxy_secret:/etc/ezmtls/ca_proxy_secret" in unit
+    assert "--proxy-secret-file ${CREDENTIALS_DIRECTORY}/proxy_secret" in unit
 
 
 def test_the_ca_service_trusts_identity_headers_only_from_the_nginx_container(

@@ -8,6 +8,7 @@ Everything here uses the standard library `ssl` module, so the contexts work wit
 import contextlib
 import datetime as dt
 import hashlib
+import hmac
 import ipaddress
 import os
 import secrets
@@ -30,6 +31,7 @@ __all__ = [
     "CLIENT_CERT_HEADER",
     "CLIENT_VERIFY_HEADER",
     "DEFAULT_TRUSTED_PROXIES",
+    "PROXY_SECRET_HEADER",
     "PeerIdentity",
     "PeerNotVerifiedError",
     "ReloadableServerContext",
@@ -49,6 +51,8 @@ CLIENT_CERT_HEADER = "X-SSL-Client-Cert"  # nginx $ssl_client_escaped_cert: URL-
 
 #: Proxies whose forwarded identity headers are believed when none are given.
 DEFAULT_TRUSTED_PROXIES = ("127.0.0.1/32", "::1/128")
+#: Header in which nginx proves it is the proxy (the generated deployment sets it).
+PROXY_SECRET_HEADER = "X-Ezmtls-Proxy-Secret"  # noqa: S105 (a header name)
 
 _PKCS12_SUFFIXES = {".p12", ".pfx"}
 _CLIENT_URN = _x509.CLIENT_URN_PREFIX
@@ -299,13 +303,17 @@ def peer_identity_from_headers(
     *,
     trusted_proxies: Iterable[str] = DEFAULT_TRUSTED_PROXIES,
     ca: StrPath | None = None,
+    proxy_secret: str | None = None,
 ) -> PeerIdentity:
     """The client identity forwarded by nginx in front of this application.
 
     The headers are only believed when the connection comes from a trusted proxy address
-    (loopback by default): anyone reaching the application directly could forge them. With `ca`
-    (the CA's `intermediate/chain.pem`), the forwarded certificate must also chain to that CA
-    (defence in depth; revocation is left to nginx).
+    (loopback by default): anyone reaching the application directly could forge them. On a shared
+    host every local process connects from loopback, so pass `proxy_secret` too (the secret
+    `ezmtls nginx` generated for your app): the request must then carry it in
+    `X-Ezmtls-Proxy-Secret`, which only nginx sets. With `ca` (the CA's
+    `intermediate/chain.pem`), the forwarded certificate must also chain to that CA (revocation
+    is left to nginx).
     """
     try:
         address = ipaddress.ip_address(peer_address)
@@ -317,6 +325,12 @@ def peer_identity_from_headers(
             f"identity headers from {peer_address} ignored: not a trusted proxy"
         )
     lowered = {k.lower(): v for k, v in headers.items()}
+    if proxy_secret is not None:
+        sent = lowered.get(PROXY_SECRET_HEADER.lower(), "")
+        if not hmac.compare_digest(sent.encode(), proxy_secret.encode()):
+            raise UntrustedProxyError(
+                "identity headers ignored: the request did not carry the proxy secret"
+            )
     verified = lowered.get(CLIENT_VERIFY_HEADER.lower(), "")
     if verified != "SUCCESS":
         detail = verified or "header missing"
