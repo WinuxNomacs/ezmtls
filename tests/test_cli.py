@@ -27,6 +27,24 @@ def run(
     return CliRunner().invoke(main, list(args), env={**base, **(env or {})}, input=input)
 
 
+def test_help_lists_every_command_once_under_workflow_sections_in_order():
+    result = CliRunner().invoke(main, ["--help"])
+    assert result.exit_code == 0, result.output
+    names = [
+        line.split()[0]
+        for line in result.output.splitlines()
+        if line.startswith("  ") and not line.startswith("   ") and line.split()[0][0].isalpha()
+    ]
+    commands = [n for n in names if n in main.commands]
+    assert commands == [
+        "init", "issue", "sign-csr", "list", "renew", "revoke", "crl", "export",
+        "connect", "token", "serve", "echo", "nginx",
+    ]  # fmt: skip
+    assert sorted(commands) == sorted(main.commands)
+    for heading in ("Run the CA:", "Clients:", "CA service:", "Server side:"):
+        assert heading in result.output
+
+
 def test_version_option_prints_the_package_version():
     result = CliRunner().invoke(main, ["--version"])
     assert result.exit_code == 0
@@ -216,7 +234,7 @@ def test_token_create_prints_a_token_that_enrolls_once(home: Path):
     result = run(home, "token", "create", "device-1", "--profile", "client", "--valid-hours", "2")
     assert result.exit_code == 0, result.output
     token = result.output.splitlines()[0]
-    assert token.startswith("ihm_")
+    assert token.startswith("ezm_")
     key = ec.generate_private_key(ec.SECP256R1())
     csr = (
         x509.CertificateSigningRequestBuilder()

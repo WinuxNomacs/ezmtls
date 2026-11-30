@@ -73,7 +73,7 @@ def test_an_unknown_or_mangled_token_is_refused(ca: CertificateAuthority):
     with pytest.raises(TokenRejectedError):
         ca.enroll(token[:-1] + ("A" if token[-1] != "A" else "B"), _csr())
     with pytest.raises(TokenRejectedError):
-        ca.enroll("ihm_made-up", _csr())
+        ca.enroll("ezm_made-up", _csr())
 
 
 def test_only_a_hash_of_the_token_is_stored(ca: CertificateAuthority):

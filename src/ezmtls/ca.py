@@ -115,13 +115,16 @@ class IssuedCertificate:
 
     @property
     def revoked(self) -> bool:
+        """Whether the certificate has been revoked."""
         return self.revoked_at is not None
 
     def expired(self, at: dt.datetime | None = None) -> bool:
+        """Whether it is past its expiry, now or at `at`."""
         return (at or _x509.now()) >= self.not_after
 
     @property
     def cert_path(self) -> Path:
+        """This certificate alone (PEM)."""
         return self.folder / "cert.pem"
 
     @property
@@ -170,30 +173,37 @@ class CertificateAuthority:
 
     @property
     def root_cert_path(self) -> Path:
+        """The root certificate: the trust anchor to give every client and server."""
         return self.home / "root" / "ca.crt"
 
     @property
     def root_key_path(self) -> Path:
+        """The encrypted root key; only `init` and the root CRL need it: keep it offline."""
         return self.home / "root" / "ca.key"
 
     @property
     def root_crl_path(self) -> Path:
+        """The root CRL (revoked intermediates)."""
         return self.home / "root" / "crl.pem"
 
     @property
     def ca_cert_path(self) -> Path:
+        """The intermediate CA certificate, which signs every leaf certificate."""
         return self.home / "intermediate" / "ca.crt"
 
     @property
     def ca_key_path(self) -> Path:
+        """The encrypted intermediate key (CA passphrase)."""
         return self.home / "intermediate" / "ca.key"
 
     @property
     def ca_crl_path(self) -> Path:
+        """The intermediate CRL (revoked leaf certificates)."""
         return self.home / "intermediate" / "crl.pem"
 
     @property
     def crl_bundle_path(self) -> Path:
+        """Both CRLs, nearest first: the file for nginx's `ssl_crl`."""
         return self.home / "crl-bundle.pem"
 
     @property
@@ -203,6 +213,7 @@ class CertificateAuthority:
 
     @property
     def inventory_path(self) -> Path:
+        """The SQLite inventory of every certificate; rebuilt from the files if lost."""
         return self.home / "inventory.sqlite3"
 
     def _folder(self, name: str) -> Path:
@@ -320,6 +331,7 @@ class CertificateAuthority:
     """True when `open` rebuilt a missing or unreadable inventory from the files on disk."""
 
     def close(self) -> None:
+        """Close the inventory database. A `with` block calls this for you."""
         self._inventory.close()
 
     def __enter__(self) -> Self:
@@ -493,7 +505,7 @@ class CertificateAuthority:
             raise EzmtlsError("a certificate must be valid for at least 1 day")
         constraints = _x509.name_constraints_of(self.ca_cert)
         _x509.check_constraints([_x509.parse_san(s) for s in names], constraints)
-        token = "ihm_" + secrets.token_urlsafe(32)
+        token = "ezm_" + secrets.token_urlsafe(32)
         at = _x509.now()
         self._inventory.add_token(
             token_hash=_token_hash(token),

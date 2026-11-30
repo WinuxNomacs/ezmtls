@@ -1,5 +1,19 @@
 """Exceptions raised by ezmtls. All derive from EzmtlsError, so callers can catch one type."""
 
+__all__ = [
+    "BadPassphraseError",
+    "CAExistsError",
+    "CANotFoundError",
+    "EzmtlsError",
+    "InvalidNameError",
+    "NameInUseError",
+    "NameNotPermittedError",
+    "PassphraseRequiredError",
+    "RenewalRefusedError",
+    "TokenRejectedError",
+    "UnknownCertificateError",
+]
+
 
 class EzmtlsError(Exception):
     """Base class for every error this package raises on purpose."""

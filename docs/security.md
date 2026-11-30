@@ -1,0 +1,50 @@
+# Security notes
+
+What ezmtls protects, what it relies on you to protect, and the defaults it chooses.
+
+## What to protect
+
+| Secret | Why it matters | How to keep it |
+|---|---|---|
+| Root key and passphrase | Whoever holds them can create a new intermediate and so issue any certificate. | Only `init` and `crl --with-root` need them: keep the key offline and the passphrase in a secret manager. |
+| CA (intermediate) passphrase | Unlocks the key that signs every certificate. | Give it to the CA service as a file readable only by its user, or as a compose secret. |
+| Admin certificate key | On a shared host, any local user can reach the admin port; the key is what keeps them out. | Keep it owner-only, issue it encrypted (`--encrypt-key`), short-lived. |
+| Client and server keys | Whoever holds one is that client or server until it expires or is revoked. | Prefer enrollment with a CSR (the key never leaves the device); revoke on loss. |
+
+## Trust model
+
+- **Your CA only.** Contexts from `client_context` and `server_context` trust your root certificate and
+  nothing else. A client of an ezmtls server cannot use a public certificate, and an ezmtls client will not
+  accept a public server certificate.
+- **Strict roles.** Server certificates carry only the serverAuth purpose, client certificates only
+  clientAuth: a stolen server key cannot log in as a client.
+- **Identity headers are only believed from trusted proxies.** Behind nginx, the application reads the
+  client identity from headers. `peer_identity_from_headers` and the CA service only believe them from
+  configured proxy addresses (loopback by default); the generated nginx always overwrites them.
+- **Enrollment tokens are single use** and stored only as hashes; the certificate's names are fixed when
+  the token is created, not taken from the request.
+
+## Revocation
+
+Revocation uses CRLs. A server that checks CRLs rejects **every** client once the CRL is past its expiry,
+so publishing must never stop: run the CA service (it republishes after a third of the lifetime and reports
+trouble in `/health`), or schedule `ezmtls crl` well inside the CRL lifetime. Short certificate lifetimes
+limit how long a missed revocation matters.
+
+## Defaults
+
+| Setting | Default |
+|---|---|
+| Keys | ECDSA P-256 |
+| TLS | 1.3 minimum (contexts accept `minimum_version=` to lower it) |
+| CA keys | Encrypted, each with its own passphrase |
+| Key files | Owner-only (0600) on Linux and macOS; on Windows they inherit the folder's permissions |
+| Lifetimes | Root 10 years, intermediate 5 years, servers 90 days, clients 30 days, CRLs 30 days |
+
+Lifetimes are the developer's choice: every one has an option.
+
+## Reporting a vulnerability
+
+Please report security problems privately through
+[GitHub's security advisories](https://github.com/WinuxNomacs/ezmtls/security/advisories/new) rather than
+a public issue.

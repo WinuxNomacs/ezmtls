@@ -47,6 +47,29 @@ class _Group(click.Group):
             raise click.ClickException(str(exc)) from exc
 
 
+# Top-level help lists the commands in the order they are used, under these headings.
+SECTIONS = (
+    ("Run the CA", ("init", "issue", "sign-csr", "list", "renew", "revoke", "crl", "export")),
+    ("Clients", ("connect",)),
+    ("CA service", ("token", "serve", "echo")),
+    ("Server side", ("nginx",)),
+)
+
+
+class _MainGroup(_Group):
+    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        column = max(len(n) for n in self.commands)
+        width = formatter.width - 6 - column
+        listed: set[str] = set()
+        for title, names in SECTIONS:
+            rows = [(n.ljust(column), self.commands[n].get_short_help_str(width)) for n in names]
+            listed.update(names)
+            with formatter.section(title):
+                formatter.write_dl(rows)
+        if missing := set(self.commands) - listed:
+            raise RuntimeError(f"commands missing from SECTIONS: {sorted(missing)}")
+
+
 def _passphrase(env: str, prompt: str, *, confirm: bool = False) -> str:
     value = os.environ.get(env)
     if value:
@@ -100,7 +123,20 @@ def _report(cert: IssuedCertificate) -> None:
     click.echo(f"  files:   {cert.folder}")
 
 
-@click.group(cls=_Group)
+@click.group(
+    cls=_MainGroup,
+    epilog="""\b
+Example:
+  export EZMTLS_HOME=~/my-ca
+  ezmtls init "My Project"
+  ezmtls issue server web --san localhost --san 127.0.0.1
+  ezmtls issue client alice
+  ezmtls export alice --out alice.pem
+
+
+Run 'ezmtls COMMAND --help' for a command's options.
+Docs: https://winuxnomacs.github.io/ezmtls/""",
+)
 @click.version_option(__version__, prog_name="ezmtls")
 @click.option(
     "--home",
@@ -121,9 +157,27 @@ def main(home: Path | None) -> None:
 @click.option("--org", help="Organization name in the CA certificates.")
 @click.option("--permit-dns", multiple=True, help="Only issue for this domain and its subdomains.")
 @click.option("--permit-ip", multiple=True, help="Only issue for IPs in this range (CIDR).")
-@click.option("--root-days", default=DEFAULT_ROOT_DAYS, show_default=True, type=click.IntRange(1))
-@click.option("--ca-days", default=DEFAULT_CA_DAYS, show_default=True, type=click.IntRange(1))
-@click.option("--crl-days", default=DEFAULT_CRL_DAYS, show_default=True, type=click.IntRange(1))
+@click.option(
+    "--root-days",
+    default=DEFAULT_ROOT_DAYS,
+    show_default=True,
+    type=click.IntRange(1),
+    help="Lifetime of the root certificate.",
+)
+@click.option(
+    "--ca-days",
+    default=DEFAULT_CA_DAYS,
+    show_default=True,
+    type=click.IntRange(1),
+    help="Lifetime of the intermediate (issuing) CA certificate.",
+)
+@click.option(
+    "--crl-days",
+    default=DEFAULT_CRL_DAYS,
+    show_default=True,
+    type=click.IntRange(1),
+    help="How long the first CRL is valid; publish a new one before then.",
+)
 @click.option(
     "--crl-url",
     help="Base URL where the CRLs are published (e.g. http://ca.internal, the CA service);"
@@ -212,7 +266,9 @@ def issue_client(
     )
 
 
-@main.command("sign-csr")
+@main.command(
+    "sign-csr", short_help="Issue a certificate for a CSR (the key stays with its owner)."
+)
 @click.argument("name")
 @click.argument("csr_file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--profile", type=click.Choice(["server", "client"]), required=True)
@@ -285,7 +341,13 @@ def renew(
 
 @main.command()
 @click.argument("name")
-@click.option("--reason", type=click.Choice(REASONS), default="unspecified", show_default=True)
+@click.option(
+    "--reason",
+    type=click.Choice(REASONS),
+    default="unspecified",
+    show_default=True,
+    help="Reason recorded in the CRL.",
+)
 @click.option("--serial", help="Revoke an older certificate of this name (hex serial).")
 @click.pass_context
 def revoke(ctx: click.Context, name: str, reason: str, serial: str | None) -> None:
@@ -300,12 +362,22 @@ def revoke(ctx: click.Context, name: str, reason: str, serial: str | None) -> No
 
 
 @main.command()
-@click.option("--days", default=DEFAULT_CRL_DAYS, show_default=True, type=click.IntRange(1))
+@click.option(
+    "--days",
+    default=DEFAULT_CRL_DAYS,
+    show_default=True,
+    type=click.IntRange(1),
+    help="How long the intermediate CRL is valid.",
+)
 @click.option(
     "--with-root", is_flag=True, help="Also refresh the root CRL (needs the root passphrase)."
 )
 @click.option(
-    "--root-days", default=DEFAULT_ROOT_CRL_DAYS, show_default=True, type=click.IntRange(1)
+    "--root-days",
+    default=DEFAULT_ROOT_CRL_DAYS,
+    show_default=True,
+    type=click.IntRange(1),
+    help="With --with-root: how long the root CRL is valid.",
 )
 @click.pass_context
 def crl(ctx: click.Context, days: int, with_root: bool, root_days: int) -> None:
@@ -319,12 +391,22 @@ def crl(ctx: click.Context, days: int, with_root: bool, root_days: int) -> None:
     click.echo(f"  root CRL valid until {root_next:%Y-%m-%d %H:%M} UTC")
 
 
-@main.command()
+@main.command(short_help="Write key, certificate and intermediate to one file.")
 @click.argument("name")
 @click.option(
-    "--format", "fmt", type=click.Choice(["pem", "pkcs12"]), default="pem", show_default=True
+    "--format",
+    "fmt",
+    type=click.Choice(["pem", "pkcs12"]),
+    default="pem",
+    show_default=True,
+    help="pem: one text file; pkcs12: a .p12 for browsers, Windows and Java.",
 )
-@click.option("--out", required=True, type=click.Path(dir_okay=False, path_type=Path))
+@click.option(
+    "--out",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="File to write (owner-only permissions).",
+)
 @click.option("--encrypt", is_flag=True, help="Protect the exported file with a passphrase.")
 @click.option("--force", is_flag=True, help="Overwrite --out if it exists.")
 @click.pass_context
@@ -349,7 +431,7 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
     click.echo(f"Wrote {out}")
 
 
-@main.command()
+@main.command(short_help="Test a TLS endpoint with a client certificate.")
 @click.argument("target")
 @click.option(
     "--cert",
@@ -367,8 +449,20 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
     help="The CA certificate to trust (the CA's root/ca.crt).",
 )
 @click.option("--server-name", help="Name to verify the server against (default: the target host).")
-@click.option("--timeout", default=10.0, show_default=True, type=click.FloatRange(0.1))
-@click.option("--max-body", default=2048, show_default=True, type=click.IntRange(0))
+@click.option(
+    "--timeout",
+    default=10.0,
+    show_default=True,
+    type=click.FloatRange(0.1),
+    help="Seconds to wait for the connection, the handshake and the response.",
+)
+@click.option(
+    "--max-body",
+    default=2048,
+    show_default=True,
+    type=click.IntRange(0),
+    help="Bytes of the response to print (0: none).",
+)
 def connect(
     target: str,
     cert: Path,
@@ -421,7 +515,13 @@ def token() -> None:
 @click.option("--profile", type=click.Choice(["server", "client"]), required=True)
 @click.option("--san", "sans", multiple=True, help="DNS name or IP the certificate will carry.")
 @click.option("--days", type=click.IntRange(1), help="Certificate lifetime (default 90 / 30).")
-@click.option("--valid-hours", default=24.0, show_default=True, type=click.FloatRange(min=0.01))
+@click.option(
+    "--valid-hours",
+    default=24.0,
+    show_default=True,
+    type=click.FloatRange(min=0.01),
+    help="How long the token can be used.",
+)
 @click.pass_context
 def token_create(
     ctx: click.Context,
@@ -477,9 +577,21 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
 )
 @click.option("--admin-listen", help="Admin API listener, loopback only (e.g. 127.0.0.1:8443).")
 @click.option("--admin-cert", help="Server certificate for the admin listener.")
-@click.option("--renew-window-days", default=10.0, show_default=True, type=click.FloatRange(0))
+@click.option(
+    "--renew-window-days",
+    default=10.0,
+    show_default=True,
+    type=click.FloatRange(0),
+    help="Clients may renew through /renew this many days before their certificate expires.",
+)
 @click.option("--revoke-on-renew", is_flag=True, help="Revoke a certificate when it is renewed.")
-@click.option("--crl-days", default=30, show_default=True, type=click.IntRange(2))
+@click.option(
+    "--crl-days",
+    default=30,
+    show_default=True,
+    type=click.IntRange(2),
+    help="Lifetime of each CRL the service publishes (renewed after a third of it).",
+)
 @click.option(
     "--ca-passphrase-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -490,6 +602,7 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
     default="info",
     show_default=True,
     type=click.Choice(["debug", "info", "warning", "error"]),
+    help="Lowest level of log messages printed.",
 )
 @click.pass_context
 def serve(
@@ -505,7 +618,7 @@ def serve(
     ca_passphrase_file: Path | None,
     log_level: str,
 ) -> None:
-    """Run the CA service (needs: pip install ezmtls[server]).
+    """Run the CA service (needs: pip install "ezmtls[server]").
 
     Serves the CA certificates and CRLs, enrollment with tokens, renewal for clients holding a
     current certificate, and /whoami. Keeps the CRL fresh by itself.
@@ -544,9 +657,17 @@ def serve(
 
 
 @main.command()
-@click.option("--listen", default="127.0.0.1:9443", show_default=True)
+@click.option(
+    "--listen", default="127.0.0.1:9443", show_default=True, help="Address and port to listen on."
+)
 @click.option("--cert", "cert_name", required=True, help="Server certificate name in the CA.")
-@click.option("--idle-timeout", default=60.0, show_default=True, type=click.FloatRange(1))
+@click.option(
+    "--idle-timeout",
+    default=60.0,
+    show_default=True,
+    type=click.FloatRange(1),
+    help="Close a connection after this many seconds without data.",
+)
 @click.pass_context
 def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -> None:
     """Raw TCP mTLS echo server for testing non-HTTP clients.
@@ -568,8 +689,13 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
         pass
 
 
-@main.command()
-@click.option("--out", required=True, type=click.Path(file_okay=False, path_type=Path))
+@main.command(short_help="Generate nginx, compose and systemd files for this CA.")
+@click.option(
+    "--out",
+    required=True,
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Folder to write into (created if missing).",
+)
 @click.option("--app-cert", required=True, help="Server certificate nginx presents for your app.")
 @click.option("--app-name", required=True, help="Host name of your app (nginx server_name).")
 @click.option(
@@ -597,16 +723,28 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
 @click.option(
     "--publish-all", is_flag=True, help="compose: publish on all interfaces, not 127.0.0.1."
 )
-@click.option("--subnet", default="10.89.0.0/29", show_default=True, help="compose network subnet.")
-@click.option("--watch-interval", default=30, show_default=True, type=click.IntRange(1, 3600))
+@click.option(
+    "--subnet",
+    default="10.89.0.0/29",
+    show_default=True,
+    help="compose: network subnet (nginx gets a fixed address in it).",
+)
+@click.option(
+    "--watch-interval",
+    default=30,
+    show_default=True,
+    type=click.IntRange(1, 3600),
+    help="compose: seconds between checks for a new CRL or certificate.",
+)
 @click.option(
     "--wheel",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="compose: ezmtls wheel for the CA service image (until it is on PyPI).",
+    help="compose: install the CA service image from this wheel (default: ezmtls from PyPI,"
+    " this version).",
 )
 @click.option("--executable", help="systemd: absolute path of the ezmtls command.")
-@click.option("--no-compose", is_flag=True)
-@click.option("--no-systemd", is_flag=True)
+@click.option("--no-compose", is_flag=True, help="Do not write the compose project.")
+@click.option("--no-systemd", is_flag=True, help="Do not write the systemd units.")
 @click.option("--force", is_flag=True, help="Overwrite existing files in --out.")
 @click.pass_context
 def nginx(

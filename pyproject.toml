@@ -42,6 +42,9 @@ dev = [
     "ruff==0.17.6",
     "types-requests==2.33.0.20261030",
 ]
+docs = [
+    "zensical==0.1.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
@@ -50,6 +53,8 @@ build-backend = "uv_build"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Written by scripts/gen_reference.py; its test keeps them current.
+extend-exclude = ["docs/reference"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S"]
@@ -71,7 +76,7 @@ markers = ["docker: needs Docker; builds images and runs containers"]
 addopts = "-m 'not docker'"
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 venvPath = "."
