@@ -87,3 +87,73 @@ def test_an_inventory_from_a_newer_version_is_refused_and_left_untouched(ca: Cer
         CertificateAuthority.open(ca.home)
     assert ca.inventory_path.read_bytes() == before
     assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
+
+
+def test_an_older_crl_restored_in_one_place_does_not_unrevoke_anything(ca: CertificateAuthority):
+    victim = ca.issue_client("victim")
+    before = ca.ca_crl_path.read_bytes()  # a genuine CRL from before the revocation
+    ca.revoke("victim")
+    number = _crl_number(ca)
+    ca.close()
+    ca.ca_crl_path.write_bytes(before)  # someone with write access restores it...
+    ca.inventory_path.unlink()  # ...and deletes the inventory to force a rebuild
+
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert reopened.inventory_rebuilt
+        assert reopened.get("victim").revoked  # the public/ copies still list it
+        reopened.crl()
+        crl = x509.load_pem_x509_crl(reopened.ca_crl_path.read_bytes())
+        assert crl.get_revoked_certificate_by_serial_number(victim.serial) is not None
+        assert _crl_number(reopened) > number  # numbering never goes backwards
+
+
+def test_a_crl_or_certificate_not_signed_by_the_intermediate_is_ignored_on_rebuild(
+    ca: CertificateAuthority, tmp_path: Path
+):
+    import datetime as dt
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    impostor_key = ec.generate_private_key(ec.SECP256R1())
+    now = dt.datetime.now(dt.UTC)
+    # Same issuer name as the intermediate, different key: a forged empty CRL...
+    forged_crl = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(ca.ca_cert.subject)
+        .last_update(now)
+        .next_update(now + dt.timedelta(days=30))
+        .add_extension(x509.CRLNumber(10**6), critical=False)
+        .sign(impostor_key, hashes.SHA256())
+    )
+    # ...and a certificate that claims to come from the intermediate.
+    forged_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "evil")]))
+        .issuer_name(ca.ca_cert.subject)
+        .public_key(impostor_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + dt.timedelta(days=30))
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
+        .sign(impostor_key, hashes.SHA256())
+    )
+    ca.close()
+    pem = forged_crl.public_bytes(Encoding.PEM)
+    for path in (ca.ca_crl_path, ca.public_dir / "crl.pem"):
+        path.write_bytes(pem)
+    (ca.home / "issued" / "evil").mkdir()
+    (ca.home / "issued" / "evil" / "cert.pem").write_bytes(forged_cert.public_bytes(Encoding.PEM))
+    ca.inventory_path.unlink()
+
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert [c.name for c in reopened.list()] == ["alice"]  # no "evil"
+        assert reopened.get("alice").revoked  # from the genuine bundle copies
+        reopened.crl()
+        crl = x509.load_pem_x509_crl(reopened.ca_crl_path.read_bytes())
+        assert crl.get_revoked_certificate_by_serial_number(alice.serial) is not None
+        assert _crl_number(reopened) < 10**6  # the forged number was not adopted

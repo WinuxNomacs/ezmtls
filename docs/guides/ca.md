@@ -49,7 +49,7 @@ in the [API reference](../reference/api.md#ezmtlsca).
 | `crl-bundle.pem` | Revocation lists for both CAs, nearest first: point nginx's `ssl_crl` here. |
 | `public/` | The CA certificates and CRLs, kept current: safe to share and to mount read-only. |
 | `root/ca.key`, `intermediate/ca.key` | Encrypted CA keys. The root key is only needed for `init` and `crl --with-root`, so it can be kept offline. |
-| `inventory.sqlite3` | Every certificate issued and revoked. Rebuilt from the files if lost or damaged. |
+| `inventory.sqlite3` | Every certificate issued and revoked. Rebuilt from the files if lost or damaged: only certificates and CRLs the intermediate signed count, and revocations are merged from every CRL copy. |
 
 The folder writes its own `.gitignore`, so it is never committed by accident.
 
