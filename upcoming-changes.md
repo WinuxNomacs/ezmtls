@@ -441,6 +441,28 @@ What the user does (Claude cannot):
   what it finds (the dev keys removed in phase 1 are still in history: that was decided while private).
 - Run the TestPyPI rehearsal by hand, then push the tag `v0.1.0`.
 
+Status (2026-11-30): steps 1-6 built and merged into `main` (version 0.1.0). Checked: suite on 3.14
+(230 passed) and 3.12 (228 passed), and on Linux in the pinned python container (235 passed, reference
+pages identical); ruff, pyright; check-ca-service; `-m docker` (8 passed, after the service fix); strict
+docs build and the pages looked at in headless Edge; the getting-started steps run against a scratch CA;
+`uv build`, wheel and sdist contents (package, LICENSE, README only; uv_build adds `pyproject.toml.orig`
+to the sdist), classifiers valid, `twine check --strict` passed. No upgrade rehearsal: nothing was
+published before. Found and fixed on the way (own branches, merged): the service picked up CLI
+revocations only hourly (`crl_watch_interval`, 5 s), and `connect` gave no hint when a server closed
+silently after the handshake.
+
+History scan (2026-11-30, `git log --all`): no tokens (GitHub, AWS, PyPI, Slack patterns: none). Eleven
+unencrypted private keys in old commits: `cfssl/test_certs/*` (3, 2024-02-24), `go/test_certs/*` (4,
+2024-02-17..19; root "CN=Bueller", valid until 2029-02-16), `ignore/ca/ca.key` and two leaf keys
+(2024-02-11; CA "CN=fof_root_ca", expired 2024-12-23), `privkey.pem` (2023-12-24, certificate unknown).
+They are dangerous only where one of those CAs is trusted or `privkey.pem` is used: the user decides
+whether to purge them before the repo goes public (a history rewrite of pushed commits needs this
+repo's CLAUDE.md to allow it).
+
+Also for the user: enable private vulnerability reporting (Settings > Security), which
+`docs/security.md` points to; allow tags `v*` to deploy to the `github-pages` environment (by default
+it may accept only the default branch).
+
 After the release: install from PyPI in a throwaway venv (`uv run --with ezmtls==0.1.0 --isolated`) and run
 the quick start; run the docker test with the PyPI-installing Dockerfile (no `--wheel`).
 
