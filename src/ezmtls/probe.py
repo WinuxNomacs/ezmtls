@@ -152,6 +152,10 @@ def _http_get(
     except (ssl.SSLError, ConnectionError) as exc:
         raise ProbeError(f"{_REJECTED_HINT}: {exc}") from exc
     data, closed = _read_until_closed(conn, limit)
+    if not data and closed:
+        # Some servers (uvicorn on Windows) refuse a client certificate by closing the
+        # connection after the handshake, with no TLS alert and no response.
+        raise ProbeError(f"{_REJECTED_HINT}: it closed the connection without a response")
     head, sep, body = data.partition(b"\r\n\r\n")
     if not sep:
         raise ProbeError("the server did not send an HTTP response")
