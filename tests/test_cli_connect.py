@@ -1,6 +1,8 @@
 """`ezmtls connect` against a loopback server (127.0.0.1 only)."""
 
 import socket
+import ssl
+import threading
 from pathlib import Path
 
 from click.testing import CliRunner, Result
@@ -54,6 +56,35 @@ def test_connect_with_a_revoked_certificate_explains_the_rejection(ca: Certifica
     ca.revoke("alice")
     with _serve(ca) as server:
         result = _connect(ca, alice, server.url)
+    assert result.exit_code == 1
+    assert "rejected the connection after the handshake" in result.output
+
+
+def test_connect_explains_a_server_that_closes_silently_after_the_handshake(
+    ca: CertificateAuthority,
+):
+    # uvicorn rejecting a revoked client on Windows: the handshake completes, then the connection
+    # closes with no alert and no HTTP response.
+    web = ca.issue_server("web", ["127.0.0.1"])
+    alice = ca.issue_client("alice")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(web.fullchain_path, web.key_path)
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+
+    def close_after_handshake() -> None:
+        conn, _ = listener.accept()
+        with ctx.wrap_socket(conn, server_side=True) as tls_conn:
+            tls_conn.recv(1)  # the request arrives; close without answering
+            tls_conn.shutdown(socket.SHUT_RDWR)
+
+    thread = threading.Thread(target=close_after_handshake, daemon=True)
+    thread.start()
+    try:
+        result = _connect(ca, alice, f"https://127.0.0.1:{port}/")
+    finally:
+        thread.join(5)
+        listener.close()
     assert result.exit_code == 1
     assert "rejected the connection after the handshake" in result.output
 
