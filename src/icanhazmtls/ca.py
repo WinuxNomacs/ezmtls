@@ -1,0 +1,701 @@
+"""A small two-tier certificate authority kept in one folder (the CA home).
+
+Layout of a CA home::
+
+    .gitignore              "*": the folder is never committed by accident
+    inventory.sqlite3       every certificate issued, and which are revoked
+    root/ca.crt             trust anchor: give this to clients and servers
+    root/ca.key             encrypted with the root passphrase; can be kept offline
+    root/crl.pem            revocations by the root (of intermediates)
+    intermediate/ca.crt     signs all leaf certificates
+    intermediate/ca.key     encrypted with the CA passphrase
+    intermediate/crl.pem    revocations of leaf certificates
+    crl-bundle.pem          intermediate CRL then root CRL, the form nginx's ssl_crl needs
+    issued/<name>/          cert.pem, key.pem, chain.pem, fullchain.pem; archive/<serial>.pem
+"""
+
+import datetime as dt
+import ipaddress
+import logging
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from types import TracebackType
+from typing import Literal, Self
+
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric.types import (
+    CertificateIssuerPrivateKeyTypes,
+    PrivateKeyTypes,
+)
+from cryptography.hazmat.primitives.serialization import (
+    BestAvailableEncryption,
+    Encoding,
+    NoEncryption,
+    pkcs12,
+)
+
+from icanhazmtls import _x509
+from icanhazmtls._files import atomic_write
+from icanhazmtls._inventory import Inventory, Record
+from icanhazmtls._x509 import NameConstraints, Profile, Revocation
+from icanhazmtls.errors import (
+    CAExistsError,
+    CANotFoundError,
+    IcanhazError,
+    InvalidNameError,
+    NameInUseError,
+    PassphraseRequiredError,
+    UnknownCertificateError,
+)
+
+log = logging.getLogger(__name__)
+
+__all__ = ["CertificateAuthority", "IssuedCertificate", "Profile", "RevocationReason"]
+
+DEFAULT_ROOT_DAYS = 3650
+DEFAULT_CA_DAYS = 1825
+DEFAULT_SERVER_DAYS = 90
+DEFAULT_CLIENT_DAYS = 30
+DEFAULT_CRL_DAYS = 30
+DEFAULT_ROOT_CRL_DAYS = 365
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+RevocationReason = Literal[
+    "unspecified",
+    "key_compromise",
+    "affiliation_changed",
+    "superseded",
+    "cessation_of_operation",
+    "privilege_withdrawn",
+]
+
+Passphrase = str | bytes
+
+_PEM = Encoding.PEM
+_PKCS12_KEY_TYPES = (
+    rsa.RSAPrivateKey,
+    ec.EllipticCurvePrivateKey,
+    ed25519.Ed25519PrivateKey,
+    ed448.Ed448PrivateKey,
+)
+
+
+def validate_name(name: str) -> str:
+    """Certificate names become folder names, so only a safe set of characters is allowed."""
+    if not _NAME.fullmatch(name) or name in {".", ".."}:
+        raise InvalidNameError(
+            f"invalid certificate name {name!r}: use 1-64 letters, digits, '.', '_' or '-',"
+            " starting with a letter or digit"
+        )
+    return name
+
+
+@dataclass(frozen=True)
+class IssuedCertificate:
+    """A certificate the CA issued, as recorded in its inventory."""
+
+    name: str
+    serial: int
+    profile: Profile
+    sans: tuple[str, ...]
+    not_before: dt.datetime
+    not_after: dt.datetime
+    current: bool
+    revoked_at: dt.datetime | None
+    folder: Path
+
+    @property
+    def revoked(self) -> bool:
+        return self.revoked_at is not None
+
+    def expired(self, at: dt.datetime | None = None) -> bool:
+        return (at or _x509.now()) >= self.not_after
+
+    @property
+    def cert_path(self) -> Path:
+        return self.folder / "cert.pem"
+
+    @property
+    def key_path(self) -> Path:
+        """The private key; absent when the certificate was issued from a CSR."""
+        return self.folder / "key.pem"
+
+    @property
+    def chain_path(self) -> Path:
+        """The intermediate CA certificate, which peers need to build the chain."""
+        return self.folder / "chain.pem"
+
+    @property
+    def fullchain_path(self) -> Path:
+        """This certificate followed by the intermediate: what a TLS endpoint presents."""
+        return self.folder / "fullchain.pem"
+
+
+class CertificateAuthority:
+    """Root and intermediate CA in one folder. Create with `init`, reopen with `open`.
+
+    The CA passphrase unlocks the intermediate key, needed to issue, renew, revoke and publish
+    CRLs. The root passphrase is only needed by `init` and to refresh the root CRL.
+    """
+
+    def __init__(self, home: Path, inventory: Inventory, ca_passphrase: Passphrase | None) -> None:
+        self.home = home
+        self._inventory = inventory
+        self._ca_passphrase = ca_passphrase
+        self.root_cert = x509.load_pem_x509_certificate(self.root_cert_path.read_bytes())
+        self.ca_cert = x509.load_pem_x509_certificate(self.ca_cert_path.read_bytes())
+        self._ca_key: CertificateIssuerPrivateKeyTypes | None = None
+        if ca_passphrase is not None:
+            self._ca_key = self._load_ca_key()
+
+    # ----- paths -------------------------------------------------------------------------------
+
+    @property
+    def root_cert_path(self) -> Path:
+        return self.home / "root" / "ca.crt"
+
+    @property
+    def root_key_path(self) -> Path:
+        return self.home / "root" / "ca.key"
+
+    @property
+    def root_crl_path(self) -> Path:
+        return self.home / "root" / "crl.pem"
+
+    @property
+    def ca_cert_path(self) -> Path:
+        return self.home / "intermediate" / "ca.crt"
+
+    @property
+    def ca_key_path(self) -> Path:
+        return self.home / "intermediate" / "ca.key"
+
+    @property
+    def ca_crl_path(self) -> Path:
+        return self.home / "intermediate" / "crl.pem"
+
+    @property
+    def crl_bundle_path(self) -> Path:
+        return self.home / "crl-bundle.pem"
+
+    @property
+    def inventory_path(self) -> Path:
+        return self.home / "inventory.sqlite3"
+
+    def _folder(self, name: str) -> Path:
+        return self.home / "issued" / validate_name(name)
+
+    # ----- lifecycle ---------------------------------------------------------------------------
+
+    @classmethod
+    def init(
+        cls,
+        home: str | Path,
+        name: str,
+        *,
+        root_passphrase: Passphrase,
+        ca_passphrase: Passphrase,
+        organization: str | None = None,
+        permitted_dns: Iterable[str] = (),
+        permitted_ips: Iterable[str] = (),
+        root_days: int = DEFAULT_ROOT_DAYS,
+        ca_days: int = DEFAULT_CA_DAYS,
+        crl_days: int = DEFAULT_CRL_DAYS,
+        root_crl_days: int = DEFAULT_ROOT_CRL_DAYS,
+    ) -> Self:
+        """Create a new CA in `home`, which must not exist or be an empty folder."""
+        home = Path(home)
+        if home.exists() and (not home.is_dir() or any(home.iterdir())):
+            raise CAExistsError(f"{home} already exists and is not an empty folder")
+        if (
+            _x509.to_passphrase(root_passphrase) is None
+            or _x509.to_passphrase(ca_passphrase) is None
+        ):
+            raise PassphraseRequiredError("both a root and a CA passphrase are required")
+        try:
+            constraints = NameConstraints(
+                dns=tuple(d.strip().lower() for d in permitted_dns),
+                ips=tuple(ipaddress.ip_network(i.strip(), strict=True) for i in permitted_ips),
+            )
+        except ValueError as exc:
+            raise IcanhazError(f"invalid permitted IP range: {exc}") from exc
+
+        at = _x509.now()
+        root_key = _x509.generate_key()
+        root_cert = _x509.build_root(root_key, f"{name} Root CA", organization, root_days, at)
+        ca_key = _x509.generate_key()
+        ca_cert = _x509.build_intermediate(
+            ca_key,
+            f"{name} Intermediate CA",
+            organization,
+            root_cert,
+            root_key,
+            constraints,
+            ca_days,
+            at,
+        )
+
+        home.mkdir(parents=True, exist_ok=True)
+        atomic_write(home / ".gitignore", b"# Private CA material: never commit.\n*\n")
+        atomic_write(
+            home / "root" / "ca.key", _x509.key_to_pem(root_key, root_passphrase), private=True
+        )
+        atomic_write(home / "root" / "ca.crt", _x509.cert_pem(root_cert))
+        atomic_write(
+            home / "intermediate" / "ca.key", _x509.key_to_pem(ca_key, ca_passphrase), private=True
+        )
+        atomic_write(home / "intermediate" / "ca.crt", _x509.cert_pem(ca_cert))
+        atomic_write(
+            home / "intermediate" / "chain.pem", _x509.cert_pem(ca_cert) + _x509.cert_pem(root_cert)
+        )
+        inventory, _ = Inventory.open(home / "inventory.sqlite3")
+        ca = cls(home, inventory, ca_passphrase)
+        ca._write_root_crl(root_key, root_crl_days, at)
+        ca.crl(days=crl_days)
+        log.info("created CA %r in %s", name, home)
+        return ca
+
+    @classmethod
+    def open(cls, home: str | Path, *, ca_passphrase: Passphrase | None = None) -> Self:
+        """Open an existing CA. Without a CA passphrase it can list and export but not issue."""
+        home = Path(home)
+        for required in ("root/ca.crt", "intermediate/ca.crt", "intermediate/ca.key"):
+            if not (home / required).is_file():
+                raise CANotFoundError(f"{home} is not a CA home (missing {required})")
+        # A missing inventory is rebuilt too: starting empty would un-revoke certificates.
+        missing = not (home / "inventory.sqlite3").exists()
+        inventory, set_aside = Inventory.open(home / "inventory.sqlite3")
+        ca = cls(home, inventory, ca_passphrase)
+        if missing or set_aside is not None:
+            ca._rebuild_inventory()
+            log.warning(
+                "rebuilt the inventory from the certificates on disk (%s)",
+                f"unreadable file moved to {set_aside}" if set_aside else "it was missing",
+            )
+            ca.inventory_rebuilt = True
+        ca.recovered_inventory = set_aside
+        return ca
+
+    recovered_inventory: Path | None = None
+    """When `open` found the inventory unreadable: where the old file was moved."""
+
+    inventory_rebuilt: bool = False
+    """True when `open` rebuilt a missing or unreadable inventory from the files on disk."""
+
+    def close(self) -> None:
+        self._inventory.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    # ----- keys --------------------------------------------------------------------------------
+
+    def _load_ca_key(self) -> CertificateIssuerPrivateKeyTypes:
+        return _x509.issuer_key(self.ca_key_path.read_bytes(), self._ca_passphrase, "CA key")
+
+    def _signing_key(self) -> CertificateIssuerPrivateKeyTypes:
+        if self._ca_key is None:
+            raise PassphraseRequiredError("the CA passphrase is required for this operation")
+        return self._ca_key
+
+    # ----- issuing -----------------------------------------------------------------------------
+
+    def issue_server(
+        self,
+        name: str,
+        sans: Sequence[str],
+        *,
+        days: int = DEFAULT_SERVER_DAYS,
+        key_passphrase: Passphrase | None = None,
+    ) -> IssuedCertificate:
+        """Issue a server certificate (TLS server use only) for the given DNS names and IPs."""
+        self._require_new(name)
+        general = [_x509.parse_san(s) for s in sans]
+        return self._issue(name, Profile.SERVER, general, days, key_passphrase)
+
+    def issue_client(
+        self,
+        name: str,
+        *,
+        sans: Sequence[str] = (),
+        days: int = DEFAULT_CLIENT_DAYS,
+        key_passphrase: Passphrase | None = None,
+    ) -> IssuedCertificate:
+        """Issue a client certificate (TLS client use only).
+
+        It always carries the URI `urn:icanhazmtls:client:<name>` as its identity, plus any DNS
+        names or IPs given.
+        """
+        self._require_new(name)
+        general = [_x509.client_identity(name), *(_x509.parse_san(s) for s in sans)]
+        return self._issue(name, Profile.CLIENT, general, days, key_passphrase)
+
+    def sign_csr(
+        self,
+        name: str,
+        csr_pem: bytes,
+        profile: Profile | str,
+        *,
+        days: int | None = None,
+        replace: bool = False,
+        revoke_old: bool = False,
+    ) -> IssuedCertificate:
+        """Issue a certificate for a key the requester keeps. SANs come from the CSR.
+
+        With `replace=True` an existing certificate of that name is superseded (a renewal).
+        """
+        profile = Profile(profile)
+        csr = _x509.load_csr(csr_pem)
+        old = self._inventory.current(validate_name(name))
+        if old is not None and not replace:
+            raise NameInUseError(f"a certificate named {name!r} exists; pass replace=True to renew")
+        if old is None:
+            self._require_new(name)
+        if old is not None and old.profile != profile.value:
+            raise IcanhazError(f"{name!r} is a {old.profile} certificate, not {profile.value}")
+        general = _x509.csr_sans(csr)
+        if profile is Profile.CLIENT and _x509.client_identity(name) not in general:
+            general.insert(0, _x509.client_identity(name))
+        if days is None:
+            days = DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS
+        cert = _x509.build_leaf(
+            csr.public_key(),
+            name,
+            profile,
+            general,
+            self.ca_cert,
+            self._signing_key(),
+            days,
+            _x509.now(),
+        )
+        issued = self._store(name, profile, cert, key=None, key_passphrase=None, from_csr=True)
+        if old is not None and revoke_old:
+            self._revoke_serial(old.serial, "superseded")
+        return issued
+
+    def renew(
+        self,
+        name: str,
+        *,
+        days: int | None = None,
+        revoke_old: bool = False,
+        key_passphrase: Passphrase | None = None,
+    ) -> IssuedCertificate:
+        """Issue a replacement with a new key and the same names.
+
+        The old certificate stays valid until it expires (so deployments can switch over) unless
+        `revoke_old` is set. Certificates issued from a CSR are renewed with
+        `sign_csr(replace=True)`.
+        """
+        old = self._current(name)
+        if old.from_csr:
+            raise IcanhazError(
+                f"{name!r} was issued from a CSR; renew it by signing a new CSR with replace=True"
+            )
+        profile = Profile(old.profile)
+        identity = _x509.san_to_str(_x509.client_identity(name))
+        extra = [s for s in old.sans if s != identity]
+        general = [_x509.parse_san(s) for s in extra]
+        if profile is Profile.CLIENT:
+            general.insert(0, _x509.client_identity(name))
+        if days is None:
+            days = max(
+                1,
+                round((old.not_after - old.not_before - _x509.CLOCK_SKEW).total_seconds() / 86400),
+            )
+        issued = self._issue(name, profile, general, days, key_passphrase)
+        if revoke_old:
+            self._revoke_serial(old.serial, "superseded")
+        return issued
+
+    def _require_new(self, name: str) -> None:
+        if self._inventory.name_exists(validate_name(name)):
+            raise NameInUseError(f"a certificate named {name!r} already exists; renew it instead")
+
+    def _issue(
+        self,
+        name: str,
+        profile: Profile,
+        sans: list[x509.GeneralName],
+        days: int,
+        key_passphrase: Passphrase | None,
+    ) -> IssuedCertificate:
+        ca_key = self._signing_key()
+        key = _x509.generate_key()
+        cert = _x509.build_leaf(
+            key.public_key(), name, profile, sans, self.ca_cert, ca_key, days, _x509.now()
+        )
+        return self._store(
+            name, profile, cert, key=key, key_passphrase=key_passphrase, from_csr=False
+        )
+
+    def _store(
+        self,
+        name: str,
+        profile: Profile,
+        cert: x509.Certificate,
+        *,
+        key: PrivateKeyTypes | None,
+        key_passphrase: Passphrase | None,
+        from_csr: bool,
+    ) -> IssuedCertificate:
+        folder = self._folder(name)
+        old_cert = folder / "cert.pem"
+        if old_cert.is_file():
+            previous = x509.load_pem_x509_certificate(old_cert.read_bytes())
+            if self._inventory.by_serial(previous.serial_number) is not None:
+                atomic_write(
+                    folder / "archive" / f"{previous.serial_number:x}.pem", old_cert.read_bytes()
+                )
+        # Files first, then the inventory: a crash in between leaves an unrecorded certificate
+        # that the next attempt simply overwrites.
+        if key is not None:
+            atomic_write(folder / "key.pem", _x509.key_to_pem(key, key_passphrase), private=True)
+        else:
+            (folder / "key.pem").unlink(missing_ok=True)
+        cert_bytes = _x509.cert_pem(cert)
+        chain = _x509.cert_pem(self.ca_cert)
+        atomic_write(folder / "cert.pem", cert_bytes)
+        atomic_write(folder / "chain.pem", chain)
+        atomic_write(folder / "fullchain.pem", cert_bytes + chain)
+        sans = [_x509.san_to_str(s) for s in _x509.sans_of(cert)]
+        self._inventory.add(
+            serial=cert.serial_number,
+            name=name,
+            profile=profile.value,
+            subject=cert.subject.rfc4514_string(),
+            sans=sans,
+            not_before=cert.not_valid_before_utc,
+            not_after=cert.not_valid_after_utc,
+            from_csr=from_csr,
+        )
+        log.info("issued %s certificate %r serial %x", profile.value, name, cert.serial_number)
+        return self._issued(self._inventory.require(cert.serial_number))
+
+    # ----- queries -----------------------------------------------------------------------------
+
+    def _issued(self, record: Record) -> IssuedCertificate:
+        return IssuedCertificate(
+            name=record.name,
+            serial=record.serial,
+            profile=Profile(record.profile),
+            sans=record.sans,
+            not_before=record.not_before,
+            not_after=record.not_after,
+            current=record.current,
+            revoked_at=record.revoked_at,
+            folder=self._folder(record.name),
+        )
+
+    def _current(self, name: str) -> Record:
+        record = self._inventory.current(validate_name(name))
+        if record is None:
+            raise UnknownCertificateError(f"no certificate named {name!r}")
+        return record
+
+    def get(self, name: str) -> IssuedCertificate:
+        """The current certificate of that name."""
+        return self._issued(self._current(name))
+
+    def list(self, *, include_superseded: bool = False) -> list[IssuedCertificate]:
+        """Certificates in the inventory, oldest first within each name."""
+        return [self._issued(r) for r in self._inventory.all() if r.current or include_superseded]
+
+    # ----- revocation --------------------------------------------------------------------------
+
+    def revoke(
+        self, name: str, *, reason: RevocationReason = "unspecified", serial: int | None = None
+    ) -> IssuedCertificate:
+        """Revoke the current certificate of `name` (or one of its older ones, by serial).
+
+        The intermediate CRL and the CRL bundle are rewritten straight away.
+        """
+        if serial is None:
+            record = self._current(name)
+        else:
+            record = self._inventory.by_serial(serial)
+            if record is None or record.name != name:
+                raise UnknownCertificateError(f"no certificate of {name!r} with serial {serial:x}")
+        self._signing_key()
+        self._revoke_serial(record.serial, reason)
+        return self._issued(self._inventory.require(record.serial))
+
+    def _revoke_serial(self, serial: int, reason: RevocationReason) -> None:
+        if reason not in x509.ReasonFlags.__members__:
+            raise IcanhazError(f"unknown revocation reason {reason!r}")
+        if self._inventory.revoke(serial, _x509.now(), reason):
+            log.info("revoked serial %x (%s)", serial, reason)
+        self.crl()
+
+    def crl(
+        self,
+        *,
+        days: int = DEFAULT_CRL_DAYS,
+        root_passphrase: Passphrase | None = None,
+        root_days: int = DEFAULT_ROOT_CRL_DAYS,
+    ) -> dt.datetime:
+        """Publish a fresh intermediate CRL (and root CRL, when the root passphrase is given).
+
+        Peers that check CRLs reject connections once a CRL is past its next-update time, so run
+        this on a schedule well inside `days`. Returns when the intermediate CRL expires.
+        """
+        at = _x509.now()
+        if root_passphrase is not None:
+            root_key = _x509.issuer_key(
+                self.root_key_path.read_bytes(), root_passphrase, "root key"
+            )
+            self._write_root_crl(root_key, root_days, at)
+        revoked = [
+            Revocation(r.serial, r.revoked_at, x509.ReasonFlags[r.reason or "unspecified"])
+            for r in self._inventory.revoked()
+            if r.revoked_at is not None
+        ]
+        crl = _x509.build_crl(
+            self.ca_cert, self._signing_key(), revoked, self._inventory.next_crl_number(), days, at
+        )
+        atomic_write(self.ca_crl_path, crl.public_bytes(_PEM))
+        self._write_bundle()
+        return _x509.next_update(crl)
+
+    def _write_root_crl(
+        self, root_key: CertificateIssuerPrivateKeyTypes, days: int, at: dt.datetime
+    ) -> None:
+        number = 1
+        if self.root_crl_path.is_file():
+            old = x509.load_pem_x509_crl(self.root_crl_path.read_bytes())
+            number = old.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number + 1
+            revoked = [
+                Revocation(r.serial_number, r.revocation_date_utc, _reason_of(r)) for r in old
+            ]
+        else:
+            revoked = []
+        crl = _x509.build_crl(self.root_cert, root_key, revoked, number, days, at)
+        atomic_write(self.root_crl_path, crl.public_bytes(_PEM))
+        if self.ca_crl_path.is_file():
+            self._write_bundle()
+
+    def _write_bundle(self) -> None:
+        # Nearest CA first, as nginx expects.
+        atomic_write(
+            self.crl_bundle_path, self.ca_crl_path.read_bytes() + self.root_crl_path.read_bytes()
+        )
+
+    def crl_expiry(self) -> tuple[dt.datetime, dt.datetime]:
+        """Next-update times of the intermediate and root CRLs."""
+        times: list[dt.datetime] = []
+        for path in (self.ca_crl_path, self.root_crl_path):
+            times.append(_x509.next_update(x509.load_pem_x509_crl(path.read_bytes())))
+        return times[0], times[1]
+
+    # ----- export ------------------------------------------------------------------------------
+
+    def export(
+        self,
+        name: str,
+        fmt: Literal["pem", "pkcs12"] = "pem",
+        *,
+        key_passphrase: Passphrase | None = None,
+        export_passphrase: Passphrase | None = None,
+    ) -> bytes:
+        """One file holding the private key, certificate and intermediate.
+
+        "pem": key followed by the full chain (key re-encrypted with `export_passphrase` if given).
+        "pkcs12": a .p12 bundle, encrypted with `export_passphrase` if given.
+        `key_passphrase` unlocks the stored key if it was issued encrypted.
+        """
+        issued = self.get(name)
+        if not issued.key_path.is_file():
+            raise IcanhazError(f"{name!r} was issued from a CSR: the CA does not hold its key")
+        key = _x509.load_key(issued.key_path.read_bytes(), key_passphrase, f"key of {name!r}")
+        cert = x509.load_pem_x509_certificate(issued.cert_path.read_bytes())
+        if fmt == "pem":
+            return _x509.key_to_pem(key, export_passphrase) + issued.fullchain_path.read_bytes()
+        if fmt == "pkcs12":
+            password = _x509.to_passphrase(export_passphrase)
+            encryption = BestAvailableEncryption(password) if password else NoEncryption()
+            if not isinstance(key, _PKCS12_KEY_TYPES):
+                raise IcanhazError(f"the key of {name!r} cannot be stored in PKCS#12")
+            return pkcs12.serialize_key_and_certificates(
+                name.encode(), key, cert, [self.ca_cert], encryption
+            )
+        raise IcanhazError(f"unknown export format {fmt!r}: use 'pem' or 'pkcs12'")
+
+    # ----- recovery ----------------------------------------------------------------------------
+
+    def _rebuild_inventory(self) -> None:
+        """Recreate the inventory from issued/ and the last intermediate CRL (with revocations)."""
+        revocations: dict[int, tuple[dt.datetime, str]] = {}
+        if self.ca_crl_path.is_file():
+            crl = x509.load_pem_x509_crl(self.ca_crl_path.read_bytes())
+            number = crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
+            self._inventory.set_crl_number_at_least(number)
+            for entry in crl:
+                reason = _reason_of(entry)
+                revocations[entry.serial_number] = (
+                    entry.revocation_date_utc,
+                    reason.name if reason else "unspecified",
+                )
+        issued = self.home / "issued"
+        folders = sorted(p for p in issued.iterdir() if p.is_dir()) if issued.is_dir() else []
+        for folder in folders:
+            try:
+                name = validate_name(folder.name)
+            except InvalidNameError:
+                log.warning("skipping %s: not a valid certificate name", folder)
+                continue
+            files = [(p, False) for p in sorted((folder / "archive").glob("*.pem"))]
+            files.append((folder / "cert.pem", True))
+            for path, current in files:
+                if not path.is_file():
+                    continue
+                cert = x509.load_pem_x509_certificate(path.read_bytes())
+                if cert.issuer != self.ca_cert.subject:
+                    continue
+                profile = _profile_of(cert)
+                if profile is None or self._inventory.by_serial(cert.serial_number) is not None:
+                    continue
+                revoked_at, reason = revocations.get(cert.serial_number, (None, None))
+                self._inventory.add(
+                    serial=cert.serial_number,
+                    name=name,
+                    profile=profile.value,
+                    subject=cert.subject.rfc4514_string(),
+                    sans=[_x509.san_to_str(s) for s in _x509.sans_of(cert)],
+                    not_before=cert.not_valid_before_utc,
+                    not_after=cert.not_valid_after_utc,
+                    from_csr=current and not (folder / "key.pem").is_file(),
+                    current=current,
+                    revoked_at=revoked_at,
+                    reason=reason,
+                )
+
+
+def _reason_of(entry: x509.RevokedCertificate) -> x509.ReasonFlags | None:
+    try:
+        return entry.extensions.get_extension_for_class(x509.CRLReason).value.reason
+    except x509.ExtensionNotFound:
+        return None
+
+
+def _profile_of(cert: x509.Certificate) -> Profile | None:
+    try:
+        usages = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    except x509.ExtensionNotFound:
+        return None
+    if x509.oid.ExtendedKeyUsageOID.SERVER_AUTH in usages:
+        return Profile.SERVER
+    if x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH in usages:
+        return Profile.CLIENT
+    return None
