@@ -11,7 +11,7 @@ from enum import StrEnum
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.asymmetric.types import (
     CertificateIssuerPrivateKeyTypes,
     CertificatePublicKeyTypes,
@@ -375,7 +375,35 @@ def load_csr(pem: bytes) -> x509.CertificateSigningRequest:
         raise EzmtlsError(f"not a PEM certificate signing request: {exc}") from exc
     if not csr.is_signature_valid:
         raise EzmtlsError("the certificate signing request's signature is invalid")
+    check_public_key(csr.public_key())
     return csr
+
+
+_CURVES = (ec.SECP256R1, ec.SECP384R1, ec.SECP521R1)
+MIN_RSA_BITS = 2048
+
+
+def check_public_key(key: object) -> None:
+    """Refuse keys the CA will not certify: only EC P-256/P-384/P-521, RSA of at least 2048 bits,
+    Ed25519 and Ed448 (no DSA, small or unusual curves)."""
+    if isinstance(key, ec.EllipticCurvePublicKey):
+        if not isinstance(key.curve, _CURVES):
+            raise EzmtlsError(
+                f"the CSR's key uses the {key.curve.name} curve: use P-256, P-384 or P-521"
+            )
+        return
+    if isinstance(key, rsa.RSAPublicKey):
+        if key.key_size < MIN_RSA_BITS:
+            raise EzmtlsError(
+                f"the CSR's RSA key has {key.key_size} bits: at least {MIN_RSA_BITS} are needed"
+            )
+        return
+    if isinstance(key, ed25519.Ed25519PublicKey | ed448.Ed448PublicKey):
+        return
+    raise EzmtlsError(
+        f"the CSR's key type ({type(key).__name__}) is not accepted: use an EC (P-256), RSA or"
+        " Ed25519 key"
+    )
 
 
 def csr_sans(csr: x509.CertificateSigningRequest) -> list[x509.GeneralName]:

@@ -43,6 +43,7 @@ limit how long a missed revocation matters.
 | Setting | Default |
 |---|---|
 | Keys | ECDSA P-256 |
+| Keys certified from CSRs | EC P-256, P-384, P-521; RSA of 2048 bits or more; Ed25519, Ed448 (others refused) |
 | TLS | 1.3 minimum (contexts accept `minimum_version=` to lower it) |
 | CA keys | Encrypted, each with its own passphrase |
 | Key files | Owner-only (0600) on Linux and macOS; on Windows they inherit the folder's permissions |
