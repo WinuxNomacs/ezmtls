@@ -2,8 +2,9 @@
 
 Mutual TLS for your Python application, without the PKI homework.
 
-> **Status: pre-alpha, under construction.** The CA, the client helpers and the CA service (below) work;
-> nginx config generation is next (see [upcoming-changes.md](upcoming-changes.md)). Nothing is on PyPI yet.
+> **Status: pre-alpha, under construction.** The CA, the client helpers, the CA service and the nginx /
+> compose / systemd generation (below) work; the first release is next (see
+> [upcoming-changes.md](upcoming-changes.md)). Nothing is on PyPI yet.
 
 ## Accessibility is the Foundation of Adoption
 You can have the most powerful API and functionality in the world and it will be utterly useless to the masses
@@ -64,11 +65,9 @@ From Python code or the `icanhazmtls` command line:
   with one-time tokens, renewal for clients holding a current certificate, a `/whoami` endpoint that
   shows the identity reaching your application, and a loopback-only admin API.
 
-Coming next:
-- **Configure the server side:** generate an nginx config that requires client certificates and passes the
-  verified client identity to your application, plus a `compose.yaml` to run it.
-- **Prove it end to end:** a test receiving server that runs behind nginx (or terminates mTLS itself) and echoes
-  back the client identity it received, so you can see it reach the application layer.
+- **Configure the server side:** `icanhazmtls nginx` generates nginx server blocks that require client
+  certificates and pass the verified identity to your application, a `compose.yaml` running nginx and the CA
+  service, and systemd units for hosts without Docker. nginx picks up new CRLs by itself.
 
 Secure defaults (ECDSA P-256 keys, TLS 1.3, strict certificate roles, short-lived certificates) with the
 final say left to you, such as how long a certificate lives.
@@ -202,8 +201,8 @@ icanhazmtls serve                               # plain HTTP on 127.0.0.1:8080, 
 
 In production it runs behind nginx, which handles TLS and checks client certificates, and forwards the
 verified client to the service (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). The service only believes those
-headers from trusted proxy addresses (`--trusted-proxy`, loopback by default). Generating that nginx
-configuration is the next phase of this project.
+headers from trusted proxy addresses (`--trusted-proxy`, loopback by default). `icanhazmtls nginx` (below)
+generates that setup.
 
 For development the service can do mTLS itself:
 ```
@@ -268,12 +267,60 @@ certificate's key is what keeps them out: keep it private.
   unexpected errors a logged 500.
 - **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds
   for open requests.
-- nginx reads `ssl_crl` only when it (re)loads its configuration: until the nginx phase automates it,
-  reload nginx after a new CRL is published.
+- nginx reads `ssl_crl` only when it (re)loads its configuration; the generated deployment reloads it
+  when a new CRL is published (below).
 
 ### Testing non-HTTP clients
 `icanhazmtls echo --cert <server cert name> --listen 127.0.0.1:9443` is a raw TCP mTLS server: it sends the
 verified client identity as one JSON line, then echoes each line back.
+
+## Quick start: nginx in front of your app
+
+```
+icanhazmtls issue server web --san api.internal
+icanhazmtls issue server ca-service --san ca.internal          # optional: the CA service behind nginx
+icanhazmtls nginx --out deploy \
+    --app-cert web --app-name api.internal --app-upstream http://127.0.0.1:8000 \
+    --ca-service-cert ca-service --ca-name ca.internal
+```
+
+It writes:
+
+| Folder | For | What |
+|---|---|---|
+| `deploy/nginx-host/` | nginx installed on the host | Server blocks reading the CA folder directly; include from `nginx.conf`. |
+| `deploy/compose/` | Docker | `compose.yaml` with nginx and the CA service, the nginx config, the CRL watcher, the CA service `Dockerfile`. |
+| `deploy/systemd/` | hosts without Docker | `icanhazmtls-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
+
+What the generated nginx does:
+- **Your app** (`--app-port`, 443): TLS 1.3, a valid client certificate from your CA is required (others get
+  400), CRLs of both CAs are checked, and the verified identity is passed to your app as
+  `X-SSL-Client-Verify` / `X-SSL-Client-Cert`, always overwritten so a client cannot forge them. Read it with
+  `peer_identity_from_headers` (see the client quick start).
+- **The CA service** (`--ca-port`, 8443, optional): client certificates optional, so devices can enroll with a
+  token; renew and whoami still see the client's certificate. The admin API is never exposed.
+- **Fresh CRLs:** nginx only reads CRLs when it reloads. In compose, a watcher in the nginx container
+  reloads it when the CRL or its certificate changes (after `nginx -t` passes); with systemd, a path unit does
+  the same, plus an hourly safety net. If the CRL ever expires, nginx refuses every client (tested), so keep
+  the CA service running.
+
+### Running the compose project
+```
+cd deploy/compose
+# The CA passphrase, readable only by you (compose hands it to the service as a secret):
+printf '%s' "$ICANHAZMTLS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secrets/ca_passphrase
+docker compose up -d --build
+```
+- Ports are published on 127.0.0.1 only unless you pass `--publish-all`. An app running on the host is
+  `http://host.docker.internal:8000` from inside compose.
+- nginx gets read-only access to the CA's `public/` folder and its own certificate folders only. The CA
+  service gets the CA folder, with the root key hidden behind an empty file; it trusts identity headers only
+  from the nginx container's fixed address.
+- Until icanhazmtls is on PyPI, build a wheel (`uv build`) and pass it with `--wheel`; the generated
+  `Dockerfile` installs it.
+- On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the
+  host while the service runs worked in testing, but SQLite over shared folders is less proven than on
+  Linux: prefer one writer at a time.
 
 ## mTLS in a nutshell
 There are 4 basic ingredients in an mTLS setup:

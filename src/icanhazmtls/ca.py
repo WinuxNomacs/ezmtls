@@ -197,6 +197,11 @@ class CertificateAuthority:
         return self.home / "crl-bundle.pem"
 
     @property
+    def public_dir(self) -> Path:
+        """ca.crt, chain.pem and the CRLs, kept current: safe to share and to mount read-only."""
+        return self.home / "public"
+
+    @property
     def inventory_path(self) -> Path:
         return self.home / "inventory.sqlite3"
 
@@ -747,9 +752,24 @@ class CertificateAuthority:
 
     def _write_bundle(self) -> None:
         # Nearest CA first, as nginx expects.
-        atomic_write(
-            self.crl_bundle_path, self.ca_crl_path.read_bytes() + self.root_crl_path.read_bytes()
-        )
+        bundle = self.ca_crl_path.read_bytes() + self.root_crl_path.read_bytes()
+        atomic_write(self.crl_bundle_path, bundle)
+        self._write_public(bundle)
+
+    def _write_public(self, bundle: bytes) -> None:
+        """Mirror everything public into public/, the one folder servers and containers mount.
+
+        Containers must mount a folder, not single files: files here are replaced by rename, and a
+        single-file bind mount would keep showing the old file.
+        """
+        public = self.public_dir
+        root = self.root_cert_path.read_bytes()
+        chain = self.ca_cert_path.read_bytes() + root
+        atomic_write(public / "ca.crt", root)
+        atomic_write(public / "chain.pem", chain)
+        atomic_write(public / "crl.pem", self.ca_crl_path.read_bytes())
+        atomic_write(public / "root-crl.pem", self.root_crl_path.read_bytes())
+        atomic_write(public / "crl-bundle.pem", bundle)
 
     def crl_expiry(self) -> tuple[dt.datetime, dt.datetime]:
         """Next-update times of the intermediate and root CRLs."""

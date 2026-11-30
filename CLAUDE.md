@@ -22,6 +22,9 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   random ports (`tests/service_harness.py`); never bind other interfaces in tests.
 
 ## Checks beyond pytest (skills)
+- `uv run pytest -m docker` (skill `.claude/skills/check-nginx-e2e/`) - the generated compose project with
+  real nginx and the CA service containers. Excluded from the default run (slow, needs Docker); run it after
+  changing `deploy.py`, the `nginx` command, the CA service or anything nginx-facing, before merging.
 - `.claude/skills/check-ca-service/` - runs the real `icanhazmtls serve` process against a throwaway CA and
   stops it by PID. Run it after changing the service, runner or `serve` command.
 
@@ -35,6 +38,10 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   encrypted CA keys, 0600 key files. Durations are the developer's choice; defaults are short.
 - **The service's CA object belongs to one thread:** every CA call in `service/` goes through
   `CAService.call` (SQLite connections are bound to the thread that opened them).
+- **Containers mount folders, never single CA files:** the CA replaces files by rename, so a single-file
+  bind mount would keep showing the old file. That is why `public/` exists.
+- **Pinned container images** (nginx, python) are in `deploy.py` with their digests; re-check and update
+  them deliberately, then run the docker tests.
 - **uvicorn internals are relied on in one place:** `service/runner.py` `_PeerAwareH11` puts the client
   certificate into the request scope (uvicorn has no ASGI TLS extension). Re-check it whenever uvicorn
   is upgraded; the direct-mode and admin tests fail if it breaks.

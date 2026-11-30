@@ -566,3 +566,111 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
         asyncio.run(server.serve(host, port))
     except KeyboardInterrupt:
         pass
+
+
+@main.command()
+@click.option("--out", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option("--app-cert", required=True, help="Server certificate nginx presents for your app.")
+@click.option("--app-name", required=True, help="Host name of your app (nginx server_name).")
+@click.option(
+    "--app-upstream",
+    required=True,
+    help="Where nginx forwards requests, e.g. http://127.0.0.1:8000 (in compose, an app on the"
+    " host is http://host.docker.internal:8000).",
+)
+@click.option("--app-port", default=443, show_default=True, type=click.IntRange(1, 65535))
+@click.option("--ca-service-cert", help="Server certificate for the CA service's own server block.")
+@click.option("--ca-name", help="Host name of the CA service (nginx server_name).")
+@click.option("--ca-port", default=8443, show_default=True, type=click.IntRange(1, 65535))
+@click.option(
+    "--service-listen",
+    default="127.0.0.1:8080",
+    show_default=True,
+    help="Host installs: where `icanhazmtls serve` listens.",
+)
+@click.option(
+    "--host-app-port", type=click.IntRange(0, 65535), help="compose: host port for the app."
+)
+@click.option(
+    "--host-ca-port", type=click.IntRange(0, 65535), help="compose: host port for the CA."
+)
+@click.option(
+    "--publish-all", is_flag=True, help="compose: publish on all interfaces, not 127.0.0.1."
+)
+@click.option("--subnet", default="10.89.0.0/29", show_default=True, help="compose network subnet.")
+@click.option("--watch-interval", default=30, show_default=True, type=click.IntRange(1, 3600))
+@click.option(
+    "--wheel",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="compose: icanhazmtls wheel for the CA service image (until it is on PyPI).",
+)
+@click.option("--executable", help="systemd: absolute path of the icanhazmtls command.")
+@click.option("--no-compose", is_flag=True)
+@click.option("--no-systemd", is_flag=True)
+@click.option("--force", is_flag=True, help="Overwrite existing files in --out.")
+@click.pass_context
+def nginx(
+    ctx: click.Context,
+    out: Path,
+    app_cert: str,
+    app_name: str,
+    app_upstream: str,
+    app_port: int,
+    ca_service_cert: str | None,
+    ca_name: str | None,
+    ca_port: int,
+    service_listen: str,
+    host_app_port: int | None,
+    host_ca_port: int | None,
+    publish_all: bool,
+    subnet: str,
+    watch_interval: int,
+    wheel: Path | None,
+    executable: str | None,
+    no_compose: bool,
+    no_systemd: bool,
+    force: bool,
+) -> None:
+    """Generate nginx server blocks, a compose project and systemd units for this CA.
+
+    nginx requires a valid, unrevoked client certificate for your app and forwards the verified
+    identity to it; an optional second server block fronts the CA service.
+    """
+    import shutil
+
+    from icanhazmtls.deploy import Deployment, write_deployment
+
+    _address(service_listen, "--service-listen")
+    exe = executable or shutil.which("icanhazmtls") or "/usr/local/bin/icanhazmtls"
+    deployment = Deployment(
+        app_cert=app_cert,
+        app_server_name=app_name,
+        app_upstream=app_upstream,
+        app_port=app_port,
+        ca_service_cert=ca_service_cert,
+        ca_server_name=ca_name,
+        ca_port=ca_port,
+        service_listen=service_listen,
+        host_app_port=host_app_port,
+        host_ca_port=host_ca_port,
+        publish_all=publish_all,
+        subnet=subnet,
+        watch_interval=watch_interval,
+        wheel=wheel.name if wheel else None,
+        executable=exe.replace("\\", "/"),
+    )
+    ca = _open(ctx, unlock=False)
+    written = write_deployment(
+        ca, deployment, out, compose=not no_compose, systemd=not no_systemd, force=force
+    )
+    if wheel is not None and not no_compose and ca_service_cert:
+        target = out / "compose" / "ca-service" / wheel.name
+        shutil.copyfile(wheel, target)
+        written.append(target)
+    for path in written:
+        click.echo(f"wrote {path}")
+    if not no_compose and ca_service_cert:
+        click.echo(
+            f"next: put the CA passphrase in {out / 'compose' / 'secrets' / 'ca_passphrase'}"
+            " (readable only by you), then: docker compose up -d --build   (in the compose folder)"
+        )
