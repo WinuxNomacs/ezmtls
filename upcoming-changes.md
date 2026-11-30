@@ -3,17 +3,13 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **nginx, compose and systemd generation** (planned 2026-11-30, ready to build) - `icanhazmtls nginx`
-   writes server blocks, compose.yaml (with a CRL-reload watcher) and systemd units; end-to-end test through a
-   real nginx container.
-
-### Then
-2. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+1. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag). Open
+   decisions: licence, PyPI name check.
 
 ### Later
-3. **Client-side automatic renewal** (the server half is in the CA service).
-4. **EST compatibility** for the service, if wanted (see "CA service" below).
-5. **Go client library** - its own repository, not this one.
+2. **Client-side automatic renewal** (the server half is in the CA service).
+3. **EST compatibility** for the service, if wanted (see "CA service" below).
+4. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -36,6 +32,10 @@
   `test_service.py` (proxy mode), `test_service_tls.py` (direct mTLS, admin API, echo), with
   `tests/service_harness.py`. Real-process check: `.claude/skills/check-ca-service/`. README has the
   service quick start.
+- **nginx, compose and systemd generation (phase 5, 2026-11-30)** - `src/icanhazmtls/deploy.py`, CLI
+  `icanhazmtls nginx`, the CA's `public/` folder. Tests: `tests/test_deploy.py` (content, injection, safety),
+  `tests/test_nginx_docker.py` (`-m docker`: real nginx + CA service containers). Skill:
+  `.claude/skills/check-nginx-e2e/`. README has the nginx quick start.
 
 ## Goal
 A PyPI-worthy Python package so any developer can (1) run a small CA and issue server/client certs, (2) get a
@@ -129,7 +129,25 @@ Design:
   expired/revoked certs fail verification; client cert rejected as server and vice versa; name-constraint
   violation rejected.
 
-## nginx, compose and systemd generation (planned 2026-11-30)
+## nginx, compose and systemd generation (built 2026-11-30)
+Learned while building:
+- **Single-file bind mounts keep the old inode:** the CA replaces files by rename, so containers would
+  never see a new CRL. The CA now mirrors ca.crt, chain.pem and the CRLs into `public/`, and containers mount
+  folders only.
+- **The nginx image skips non-executable entrypoint scripts** (with only a log line), and bind mounts from
+  some hosts drop the executable bit: the compose command starts the watcher with `sh` explicitly instead.
+- **nginx refuses every client while its CRL is expired** and recovers after a fresh CRL and reload
+  (end-to-end test). Revocation reaches nginx through the watcher (test seen failing with the watcher off).
+- **Revoking with the CLI on the Windows host while the containerised service holds the SQLite inventory**
+  over Docker Desktop's shared folder worked in the test; documented as less proven than Linux.
+- `ssl_client_certificate` points at `chain.pem` (intermediate + root), so clients that send only their leaf
+  certificate still verify.
+- systemd units were checked with `systemd-analyze verify` in a throwaway Debian container (only complaints:
+  nginx not installed there, executable bits from the Windows copy). Not run on a real systemd host yet.
+- Docker test output must be decoded as UTF-8 on Windows (cp1252 failed on compose logs).
+- nginx 1.30.8 / Python 3.14.10 images pinned by digest (newer than the web search reported).
+
+Plan as decided:
 Decisions (user, 2026-11-30):
 - **Generate all three:** nginx server blocks, `compose.yaml`, systemd units.
 - **CA service behind nginx in its own server block** (own hostname or port, client certificate optional);
