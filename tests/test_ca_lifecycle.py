@@ -174,3 +174,20 @@ def test_an_unusable_crl_url_is_refused(tmp_path: Path, url: str):
             tmp_path / "ca", "T", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS, crl_url=url
         )
     assert not (tmp_path / "ca").exists()
+
+
+def test_the_public_folder_mirrors_the_trust_anchor_chain_and_crls(ca: CertificateAuthority):
+    public = ca.public_dir
+    assert (public / "ca.crt").read_bytes() == ca.root_cert_path.read_bytes()
+    assert (public / "chain.pem").read_bytes() == (
+        ca.home / "intermediate" / "chain.pem"
+    ).read_bytes()
+    ca.issue_client("alice")
+    ca.revoke("alice")
+    for name, source in [
+        ("crl.pem", ca.ca_crl_path),
+        ("root-crl.pem", ca.root_crl_path),
+        ("crl-bundle.pem", ca.crl_bundle_path),
+    ]:
+        assert (public / name).read_bytes() == source.read_bytes()
+    assert not any(p.name.endswith(".key") for p in public.iterdir())

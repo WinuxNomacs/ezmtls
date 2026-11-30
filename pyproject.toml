@@ -57,11 +57,16 @@ select = ["E", "F", "W", "I", "UP", "B", "S"]
 "tests/**" = ["S101", "S105", "S106"]
 # Dev check scripts: asserts report failed steps; they run the CLI and use scratch passphrases.
 ".claude/skills/**" = ["S101", "S105", "S603", "S607"]
+# Templates of generated files: wrapping their lines would change the output.
+"src/icanhazmtls/deploy.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Warnings fail the run, so leaks (e.g. an unclosed inventory connection) are caught.
 filterwarnings = ["error"]
+# End-to-end tests with real containers: slow, run with `uv run pytest -m docker`.
+markers = ["docker: needs Docker; builds images and runs containers"]
+addopts = "-m 'not docker'"
 
 [tool.pyright]
 include = ["src", "tests"]
