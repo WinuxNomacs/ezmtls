@@ -3,22 +3,25 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **CA core** (planned, ready to build) - CA home, root + intermediate CA, issue server/client certs, SQLite
-   inventory, renew, revoke, CRL.
+1. **Client helpers + test receiving server** (direct mTLS, HTTP and raw TCP) with failure tests.
 
 ### Then
-2. **Client helpers + test receiving server** (direct mTLS, HTTP and raw TCP) with failure tests.
-3. **nginx + compose generation** and an end-to-end test through nginx in a container.
-4. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+2. **nginx + compose generation** and an end-to-end test through nginx in a container.
+3. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
 
 ### Later
-5. **Client certificate auto-rotation.**
-6. **Go client library** - its own repository, not this one.
+4. **Client certificate auto-rotation.**
+5. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
   Python stubs, Pipfile and IDE files; added the uv project (`pyproject.toml`, `src/icanhazmtls/`, `tests/`),
   `CLAUDE.md` and this file. Tests: `tests/test_cli.py`.
+- **CA core (phase 2, 2026-11-30)** - `src/icanhazmtls/ca.py` (`CertificateAuthority`), `_x509.py` (builders),
+  `_inventory.py` (SQLite), `_files.py` (atomic writes), `errors.py`, `cli.py` (init, issue, sign-csr, list,
+  renew, revoke, crl, export). Tests: `tests/test_ca_lifecycle.py`, `test_issue.py`, `test_tls_handshake.py`
+  (in-memory TLS 1.3 handshakes with chain-wide CRL checks), `test_inventory_recovery.py`,
+  `test_openssl_crosscheck.py`, `test_files.py`, `test_cli.py`. README has the CA quick start.
 
 ## Goal
 A PyPI-worthy Python package so any developer can (1) run a small CA and issue server/client certs, (2) get a
@@ -51,7 +54,20 @@ library and from the CLI.
 - Still to vet before use: template engine (stdlib `string.Template` vs Jinja2), httpx (for examples/tests),
   pytest plugins if any.
 
-## Phase 1: CA core (planned 2026-11-30, ready to build)
+## CA core (built 2026-11-30)
+Learned while building (changes to the plan below):
+- **Client certificates carry a URI SAN** `urn:icanhazmtls:client:<name>`: pyca/cryptography's client verifier
+  rejects client certificates without a SAN (checked), and it gives servers a stable identity. URIs are not
+  limited by DNS/IP name constraints (checked with openssl and cryptography).
+- **A missing inventory is rebuilt from disk too**, not only a corrupt one: recreating it empty would un-revoke
+  certificates in the next CRL.
+- **An inventory with a newer schema version is refused** with a clear error, never moved aside as corrupt.
+- **`revoke` rewrites the CRL immediately**, so the CRL on disk always matches the inventory (the rebuild relies
+  on it).
+- An expired CRL makes Python's ssl reject every client (tested); same expected of nginx (verify in the nginx phase).
+- Test helpers use fixed passphrases for throwaway keys (ruff S105/S106 allowed in `tests/` only).
+
+
 Decisions (user, 2026-11-30):
 - **CA home:** explicit path only (`home=` in the API, `--home` or `ICANHAZMTLS_HOME` in the CLI); no hidden
   default. `init` writes a `.gitignore` of `*` inside it so it can never be committed by accident.

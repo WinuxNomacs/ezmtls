@@ -5,9 +5,10 @@ client certificate required, CRLs checked for every CA in the chain.
 """
 
 import datetime as dt
+from pathlib import Path
 
 from cryptography import x509
-from helpers import CA_PASS, client_context, handshake, server_context
+from helpers import CA_PASS, ROOT_PASS, client_context, handshake, server_context
 
 from icanhazmtls import CertificateAuthority, _x509
 
@@ -106,3 +107,19 @@ def test_revocations_appear_in_the_crl_with_their_reason(ca: CertificateAuthorit
     assert entry is not None
     reason = entry.extensions.get_extension_for_class(x509.CRLReason).value.reason
     assert reason is x509.ReasonFlags.key_compromise
+
+
+def test_clients_of_a_name_constrained_ca_still_connect(tmp_path: Path):
+    """The client identity URI is not limited by DNS/IP constraints, so mTLS keeps working."""
+    with CertificateAuthority.init(
+        tmp_path / "ca",
+        "T",
+        root_passphrase=ROOT_PASS,
+        ca_passphrase=CA_PASS,
+        permitted_dns=["localhost"],
+        permitted_ips=["127.0.0.0/8"],
+    ) as ca:
+        server = ca.issue_server("web", ["localhost", "127.0.0.1"])
+        client = ca.issue_client("alice")
+        result = handshake(server_context(ca, server), client_context(ca.root_cert_path, client))
+        assert result.ok, (result.server_error, result.client_error)
