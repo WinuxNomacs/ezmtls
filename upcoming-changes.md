@@ -3,15 +3,20 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Client helpers + test receiving server** (direct mTLS, HTTP and raw TCP) with failure tests.
+1. **Client helpers** (planned 2026-11-30, ready to build) - `client_context`, `server_context`,
+   `peer_identity`, PKCS#12 input, requests adapter, `icanhazmtls connect`, tested httpx/aiohttp/requests
+   examples.
 
 ### Then
-2. **nginx + compose generation** and an end-to-end test through nginx in a container.
-3. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+2. **CA service** (planned 2026-11-30) - Starlette + uvicorn (`icanhazmtls[server]`): public CA certs and
+   CRLs, automatic CRL refresh, enrollment (tokens and CLI), mTLS renewal, `/whoami` test endpoint,
+   loopback-only admin API with admin certificates, raw TCP echo tool.
+3. **nginx + compose generation** and an end-to-end test through nginx in a container.
+4. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
 
 ### Later
-4. **Client certificate auto-rotation.**
-5. **Go client library** - its own repository, not this one.
+5. **Client-side automatic renewal** (the server half is in the CA service phase).
+6. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -51,8 +56,20 @@ library and from the CLI.
 - **cfssl:** last release 1.6.5 (2024-03); not used.
 - **step-ca:** 0.30.x line in 2026; full online CA with ACME; not used, mentioned in docs.
 - **trustme:** 1.2.1 (2025-01); test-CA prior art only, not a dependency.
-- Still to vet before use: template engine (stdlib `string.Template` vs Jinja2), httpx (for examples/tests),
-  pytest plugins if any.
+- **Starlette:** 1.0.0 2026-03-22 (first stable), 1.0.1 2026-05-21; 1.1.0 in Debian testing 2026-05;
+  later 1.x reported but unconfirmed. No published support lifecycle, no backports to old lines. Chosen for
+  the CA service.
+- **uvicorn:** 0.52.4 2026-08-18 (third-party tracker), 0.53.0 cited in 2026 benchmarks. PR #2920 (merged
+  2026-04-28) added `ssl_context_factory` for custom TLS (needed for CRL checks in direct mode): confirm which
+  release ships it before relying on it. Chosen with Starlette.
+- **granian:** 2.8.9 2026-11-20; fast, low memory; maturity reports conflict. Not chosen.
+- **requests:** 2.34.2 2026-05-14. Optional at runtime (the adapter imports it lazily); dev dependency for
+  tests.
+- **aiohttp:** 3.14.5 2026-10-11. Dev dependency for tested examples.
+- **httpx:** last stable 0.28.1 (2024-12); 1.0.dev6 2026-08-31 pre-release; Snyk rates it inactive; an
+  `httpx2` fork is promoted by some projects. Dev dependency only (compatibility tests, README example),
+  never a runtime requirement. Re-check before release.
+- Still to vet before use: template engine (stdlib `string.Template` vs Jinja2).
 
 ## CA core (built 2026-11-30)
 Learned while building (changes to the plan below):
@@ -109,12 +126,70 @@ Design:
 - Considered: ty (Astral) is faster but still beta (0.0.96, 2026-11-03); revisit at 1.0.
 - Later: a repo skill for the throwaway nginx + test-server check, once that check exists.
 
-## Later: client certificate auto-rotation
-Renewal endpoint shipped in the package, served behind nginx: any client with a valid, unrevoked certificate may
-request a replacement within N days of expiry, authenticated by its current certificate; same subject/SANs, new
-key generated client-side (CSR). A client helper renews automatically on a schedule. Learn from EST (RFC 7030,
-`simplereenroll`; from training knowledge, verify the spec) before designing. Needs an unattended-failure list:
-CA unreachable, clock skew, partial write of the new cert, restart mid-renewal, revoked-during-renewal.
+## Client helpers (planned 2026-11-30, ready to build)
+Decisions (user, 2026-11-30): requests adapter, tested httpx/aiohttp examples, PKCS#12 input and an
+`icanhazmtls connect` command are all in. Tests may open listeners on 127.0.0.1 random ports only, closed at
+the end of each test; manual checks stop their server by its own PID.
+
+Design (module `icanhazmtls.tls`, stdlib `ssl` only at runtime):
+- `client_context(cert, key=None, *, ca, key_passphrase=None) -> ssl.SSLContext`: `cert` is the combined file
+  from `export` (key + chain) or a certificate with a separate `key`; a `.p12`/`.pfx` is accepted too. TLS 1.3
+  minimum, hostname checking on. Works directly with httpx (`verify=`), aiohttp (`ssl=`) and asyncio.
+- PKCS#12: stdlib `ssl` loads only PEM files, so the key is decrypted with cryptography and written to a
+  private temp file (0600, deleted right after `load_cert_chain`, also on error). Documented.
+- `server_context(cert, key, *, ca, crl=None)`: client certificate required; with `crl`, CRLs checked for the
+  whole chain (`VERIFY_CRL_CHECK_CHAIN`), like nginx `ssl_crl`.
+- `peer_identity(...)` returns `PeerIdentity(name, subject, serial, sans, not_after)`: from an `ssl.SSLObject`
+  or `SSLSocket` (verified peer certificate) or from forwarded headers. Headers are trusted only when the
+  immediate peer address is in a trusted-proxy list (default loopback); otherwise refused. Header names are
+  fixed here and generated into the nginx config in the nginx phase.
+- `MTLSAdapter(ssl_context)` for requests (`session.mount("https://", ...)`); requests is imported lazily, so
+  it is not a dependency.
+- CLI `icanhazmtls connect URL|HOST:PORT --cert --key --ca`: does the handshake, prints the server certificate
+  seen, TLS version, cipher, and for HTTPS the response status and the start of the body. Non-zero exit code
+  on handshake or verification failure, with the reason.
+- Tests: in-memory handshakes reuse the public helpers (test helpers rewritten on top of them); loopback
+  servers (127.0.0.1:0) for httpx, aiohttp, requests and `connect`; failures: wrong CA, revoked, expired,
+  wrong passphrase for key or p12, missing key, headers from an untrusted peer refused, malformed headers.
+
+## CA service (planned 2026-11-30; build after the client helpers)
+Decisions (user, 2026-11-30):
+- **Stack:** Starlette + uvicorn, as the optional extra `icanhazmtls[server]`.
+- **Enrollment of new clients:** both one-time tokens (`icanhazmtls token create alice --profile client`;
+  the client posts its CSR with the token once; tokens expire and are single-use) and admin issuance with the
+  CLI.
+- **Admin operations:** the CLI on the CA host, plus an admin API reachable only on loopback and requiring an
+  admin client certificate. Never exposed through nginx.
+- **CRL Distribution Point:** optional, off by default (`init --crl-url`); kept consistent once set.
+
+Design:
+- Public endpoints (via nginx): `GET /ca.crt`, `/chain.pem`, `/crl.pem`, `/crl-bundle.pem`, `/health`;
+  `POST /enroll` (token + CSR); `POST /renew` (mTLS: current, unrevoked certificate; within N days of expiry;
+  same names; new key via CSR); `GET|POST /whoami` (echoes the identity that reached the app: the test
+  receiving endpoint).
+- Admin listener: a second uvicorn server in the same process, bound to 127.0.0.1 and ::1 only (refuses other
+  addresses at start), its own mTLS (`server_context` with CRL), admin identity
+  `urn:icanhazmtls:admin:<name>` (issued by the CLI only), peer address re-checked on every request. Routes:
+  issue, revoke, list, token create. Caveat: on a shared host any local user can reach the port; the admin
+  certificate is the gate.
+- One owner of CA state: a single service object; CA calls (sync, CPU-bound) run in a worker thread, one
+  writer at a time; the intermediate key is unlocked at start from an env var or secret file; the root key is
+  never on the service.
+- Automatic CRL refresh: a supervised background task republishes well inside the CRL lifetime; a failure
+  shows in `/health` (and ends the process if it cannot recover), never a silently dead task.
+- Production behind nginx; direct mTLS mode for development (uvicorn `ssl_context_factory`, CRL checked).
+- Raw TCP echo tool (`icanhazmtls echo`) for non-HTTP apps: sends the identity as a JSON line, then echoes
+  lines.
+- Failures to design for and test: slow or stalled clients (timeouts), oversized requests, malformed CSR or
+  token, replayed or expired token, renewal outside the window or by a revoked certificate, concurrent renewals
+  of one name, CRL refresh failure (disk full, key unreadable), port in use, SIGINT/SIGTERM with a deadline,
+  inventory rebuilt at start, every request answered (500 on unexpected errors).
+- Learn from EST (RFC 7030 `simpleenroll`/`simplereenroll`; from training knowledge, verify the spec) and
+  ACME before fixing the endpoint shapes.
+
+## Later: client-side automatic renewal
+A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
+unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
 - **Licence** for the PyPI package (none chosen yet; required before release).
