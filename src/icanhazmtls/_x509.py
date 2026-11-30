@@ -1,0 +1,389 @@
+"""Pure X.509 building blocks: keys, CA and leaf certificates, CSR signing, CRLs.
+
+Nothing here touches the file system; `ca.py` decides where things are stored.
+"""
+
+import datetime as dt
+import ipaddress
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.types import (
+    CertificateIssuerPrivateKeyTypes,
+    CertificatePublicKeyTypes,
+    PrivateKeyTypes,
+)
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from icanhazmtls.errors import (
+    BadPassphraseError,
+    IcanhazError,
+    NameNotPermittedError,
+    PassphraseRequiredError,
+)
+
+# Certificates start a few minutes in the past, so a peer whose clock runs behind accepts them.
+CLOCK_SKEW = dt.timedelta(minutes=5)
+
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+class Profile(StrEnum):
+    """What a leaf certificate may be used for. Each profile allows exactly one TLS role."""
+
+    SERVER = "server"
+    CLIENT = "client"
+
+
+@dataclass(frozen=True)
+class NameConstraints:
+    """Names an intermediate CA is allowed to issue for. Empty means no limit of that type."""
+
+    dns: tuple[str, ...] = ()
+    ips: tuple[IPNetwork, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.dns or self.ips)
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def generate_key() -> ec.EllipticCurvePrivateKey:
+    """A new ECDSA P-256 private key."""
+    return ec.generate_private_key(ec.SECP256R1())
+
+
+def to_passphrase(passphrase: str | bytes | None) -> bytes | None:
+    if passphrase is None:
+        return None
+    data = passphrase.encode() if isinstance(passphrase, str) else passphrase
+    return data or None
+
+
+def key_to_pem(key: PrivateKeyTypes, passphrase: str | bytes | None) -> bytes:
+    """PKCS#8 PEM, encrypted when a passphrase is given."""
+    password = to_passphrase(passphrase)
+    encryption: serialization.KeySerializationEncryption = (
+        serialization.BestAvailableEncryption(password)
+        if password
+        else serialization.NoEncryption()
+    )
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+    )
+
+
+def load_key(pem: bytes, passphrase: str | bytes | None, what: str) -> PrivateKeyTypes:
+    """Load a PEM private key, turning cryptography's errors into ones a user can act on."""
+    password = to_passphrase(passphrase)
+    try:
+        return serialization.load_pem_private_key(pem, password)
+    except TypeError as exc:
+        # Raised both for "encrypted but no password" and "not encrypted but password given".
+        if password is None:
+            raise PassphraseRequiredError(
+                f"the {what} is encrypted: a passphrase is required"
+            ) from exc
+        raise IcanhazError(f"the {what} is not encrypted but a passphrase was given") from exc
+    except ValueError as exc:
+        if password is None:
+            raise IcanhazError(f"the {what} could not be read: {exc}") from exc
+        raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
+
+
+def issuer_key(
+    pem: bytes, passphrase: str | bytes | None, what: str
+) -> CertificateIssuerPrivateKeyTypes:
+    key = load_key(pem, passphrase, what)
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise IcanhazError(f"the {what} is not an ECDSA key")
+    return key
+
+
+def parse_san(value: str) -> x509.GeneralName:
+    """An IP address if it parses as one, else a DNS name (wildcards like *.example.com allowed)."""
+    text = value.strip()
+    try:
+        return x509.IPAddress(ipaddress.ip_address(text))
+    except ValueError:
+        pass
+    if not text or any(c.isspace() for c in text) or "/" in text:
+        raise IcanhazError(f"not a valid DNS name or IP address: {value!r}")
+    try:
+        return x509.DNSName(text.lower())
+    except ValueError as exc:
+        raise IcanhazError(f"not a valid DNS name or IP address: {value!r} ({exc})") from exc
+
+
+def san_to_str(name: x509.GeneralName) -> str:
+    if isinstance(name, x509.IPAddress):
+        return str(name.value)
+    if isinstance(name, (x509.DNSName, x509.UniformResourceIdentifier, x509.RFC822Name)):
+        return name.value
+    return str(name)
+
+
+def _name(common_name: str, organization: str | None) -> x509.Name:
+    attributes: list[x509.NameAttribute[str]] = []
+    if organization:
+        attributes.append(x509.NameAttribute(NameOID.ORGANIZATION_NAME, organization))
+    attributes.append(x509.NameAttribute(NameOID.COMMON_NAME, common_name))
+    return x509.Name(attributes)
+
+
+def _builder(
+    subject: x509.Name,
+    issuer: x509.Name,
+    public_key: CertificatePublicKeyTypes,
+    days: int,
+    at: dt.datetime,
+) -> x509.CertificateBuilder:
+    if days < 1:
+        raise IcanhazError("a certificate must be valid for at least 1 day")
+    return (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(public_key)
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(at - CLOCK_SKEW)
+        .not_valid_after(at + dt.timedelta(days=days))
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
+    )
+
+
+def _ca_key_usage() -> x509.KeyUsage:
+    return x509.KeyUsage(
+        digital_signature=True,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=True,
+        crl_sign=True,
+        encipher_only=False,
+        decipher_only=False,
+    )
+
+
+def _leaf_key_usage() -> x509.KeyUsage:
+    return x509.KeyUsage(
+        digital_signature=True,
+        content_commitment=False,
+        key_encipherment=False,
+        data_encipherment=False,
+        key_agreement=False,
+        key_cert_sign=False,
+        crl_sign=False,
+        encipher_only=False,
+        decipher_only=False,
+    )
+
+
+def _aki(issuer_cert: x509.Certificate) -> x509.AuthorityKeyIdentifier:
+    ski = issuer_cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value
+    return x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ski)
+
+
+def build_root(
+    key: ec.EllipticCurvePrivateKey,
+    common_name: str,
+    organization: str | None,
+    days: int,
+    at: dt.datetime,
+) -> x509.Certificate:
+    name = _name(common_name, organization)
+    builder = (
+        _builder(name, name, key.public_key(), days, at)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=1), critical=True)
+        .add_extension(_ca_key_usage(), critical=True)
+    )
+    return builder.sign(key, hashes.SHA256())
+
+
+def build_intermediate(
+    key: ec.EllipticCurvePrivateKey,
+    common_name: str,
+    organization: str | None,
+    root_cert: x509.Certificate,
+    root_key: CertificateIssuerPrivateKeyTypes,
+    constraints: NameConstraints,
+    days: int,
+    at: dt.datetime,
+) -> x509.Certificate:
+    builder = (
+        _builder(_name(common_name, organization), root_cert.subject, key.public_key(), days, at)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(_ca_key_usage(), critical=True)
+        .add_extension(_aki(root_cert), critical=False)
+    )
+    if constraints:
+        permitted: list[x509.GeneralName] = [x509.DNSName(d.lower()) for d in constraints.dns]
+        permitted += [x509.IPAddress(n) for n in constraints.ips]
+        builder = builder.add_extension(
+            x509.NameConstraints(permitted_subtrees=permitted, excluded_subtrees=None),
+            critical=True,
+        )
+    return builder.sign(root_key, hashes.SHA256())
+
+
+def name_constraints_of(ca_cert: x509.Certificate) -> NameConstraints:
+    try:
+        ext = ca_cert.extensions.get_extension_for_class(x509.NameConstraints).value
+    except x509.ExtensionNotFound:
+        return NameConstraints()
+    subtrees = ext.permitted_subtrees or []
+    dns = tuple(n.value for n in subtrees if isinstance(n, x509.DNSName))
+    ips: list[IPNetwork] = []
+    for n in subtrees:
+        if isinstance(n, x509.IPAddress) and isinstance(
+            n.value, (ipaddress.IPv4Network, ipaddress.IPv6Network)
+        ):
+            ips.append(n.value)
+    return NameConstraints(dns=dns, ips=tuple(ips))
+
+
+def client_identity(name: str) -> x509.UniformResourceIdentifier:
+    """The URI SAN every client certificate carries, so servers have a stable identity to read.
+
+    Verifiers such as pyca/cryptography's require a SAN on client certificates.
+    """
+    return x509.UniformResourceIdentifier(f"urn:icanhazmtls:client:{name}")
+
+
+def _dns_permitted(name: str, allowed: str) -> bool:
+    name = name.lower().removeprefix("*.")
+    allowed = allowed.lower()
+    if allowed.startswith("."):
+        return name.endswith(allowed)
+    return name == allowed or name.endswith("." + allowed)
+
+
+def check_constraints(sans: Iterable[x509.GeneralName], constraints: NameConstraints) -> None:
+    """Refuse names the intermediate CA may not issue for (RFC 5280 permitted subtrees)."""
+    for san in sans:
+        if isinstance(san, x509.DNSName) and constraints.dns:
+            if not any(_dns_permitted(san.value, d) for d in constraints.dns):
+                raise NameNotPermittedError(
+                    f"{san.value} is outside the permitted DNS names: {', '.join(constraints.dns)}"
+                )
+        if isinstance(san, x509.IPAddress) and constraints.ips:
+            address = san.value
+            if not any(
+                isinstance(address, (ipaddress.IPv4Address, ipaddress.IPv6Address))
+                and address.version == net.version
+                and address in net
+                for net in constraints.ips
+            ):
+                allowed = ", ".join(str(n) for n in constraints.ips)
+                raise NameNotPermittedError(
+                    f"{address} is outside the CA's permitted IP ranges: {allowed}"
+                )
+
+
+def build_leaf(
+    public_key: CertificatePublicKeyTypes,
+    common_name: str,
+    profile: Profile,
+    sans: Sequence[x509.GeneralName],
+    ca_cert: x509.Certificate,
+    ca_key: CertificateIssuerPrivateKeyTypes,
+    days: int,
+    at: dt.datetime,
+) -> x509.Certificate:
+    if profile is Profile.SERVER and not sans:
+        raise IcanhazError("a server certificate needs at least one DNS name or IP address")
+    check_constraints(sans, name_constraints_of(ca_cert))
+    usage = (
+        ExtendedKeyUsageOID.SERVER_AUTH
+        if profile is Profile.SERVER
+        else ExtendedKeyUsageOID.CLIENT_AUTH
+    )
+    builder = (
+        _builder(_name(common_name, None), ca_cert.subject, public_key, days, at)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(_leaf_key_usage(), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([usage]), critical=False)
+        .add_extension(_aki(ca_cert), critical=False)
+    )
+    if sans:
+        builder = builder.add_extension(x509.SubjectAlternativeName(list(sans)), critical=False)
+    return builder.sign(ca_key, hashes.SHA256())
+
+
+def sans_of(cert: x509.Certificate) -> list[x509.GeneralName]:
+    try:
+        return list(cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
+    except x509.ExtensionNotFound:
+        return []
+
+
+def load_csr(pem: bytes) -> x509.CertificateSigningRequest:
+    try:
+        csr = x509.load_pem_x509_csr(pem)
+    except ValueError as exc:
+        raise IcanhazError(f"not a PEM certificate signing request: {exc}") from exc
+    if not csr.is_signature_valid:
+        raise IcanhazError("the certificate signing request's signature is invalid")
+    return csr
+
+
+def csr_sans(csr: x509.CertificateSigningRequest) -> list[x509.GeneralName]:
+    try:
+        return list(csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
+    except x509.ExtensionNotFound:
+        return []
+
+
+@dataclass(frozen=True)
+class Revocation:
+    serial: int
+    revoked_at: dt.datetime
+    reason: x509.ReasonFlags | None
+
+
+def build_crl(
+    ca_cert: x509.Certificate,
+    ca_key: CertificateIssuerPrivateKeyTypes,
+    revoked: Iterable[Revocation],
+    crl_number: int,
+    days: int,
+    at: dt.datetime,
+) -> x509.CertificateRevocationList:
+    if days < 1:
+        raise IcanhazError("a CRL must be valid for at least 1 day")
+    builder = (
+        x509.CertificateRevocationListBuilder()
+        .issuer_name(ca_cert.subject)
+        .last_update(at - CLOCK_SKEW)
+        .next_update(at + dt.timedelta(days=days))
+        .add_extension(x509.CRLNumber(crl_number), critical=False)
+        .add_extension(_aki(ca_cert), critical=False)
+    )
+    for entry in revoked:
+        item = (
+            x509.RevokedCertificateBuilder()
+            .serial_number(entry.serial)
+            .revocation_date(entry.revoked_at)
+        )
+        if entry.reason is not None and entry.reason is not x509.ReasonFlags.unspecified:
+            item = item.add_extension(x509.CRLReason(entry.reason), critical=False)
+        builder = builder.add_revoked_certificate(item.build())
+    return builder.sign(ca_key, hashes.SHA256())
+
+
+def next_update(crl: x509.CertificateRevocationList) -> dt.datetime:
+    value = crl.next_update_utc
+    if value is None:
+        raise IcanhazError("the CRL has no next-update time")
+    return value
+
+
+def cert_pem(cert: x509.Certificate) -> bytes:
+    return cert.public_bytes(serialization.Encoding.PEM)
