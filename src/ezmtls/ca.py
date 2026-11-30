@@ -493,7 +493,7 @@ class CertificateAuthority:
             raise EzmtlsError("a certificate must be valid for at least 1 day")
         constraints = _x509.name_constraints_of(self.ca_cert)
         _x509.check_constraints([_x509.parse_san(s) for s in names], constraints)
-        token = "ihm_" + secrets.token_urlsafe(32)
+        token = "ezm_" + secrets.token_urlsafe(32)
         at = _x509.now()
         self._inventory.add_token(
             token_hash=_token_hash(token),

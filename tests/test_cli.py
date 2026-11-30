@@ -216,7 +216,7 @@ def test_token_create_prints_a_token_that_enrolls_once(home: Path):
     result = run(home, "token", "create", "device-1", "--profile", "client", "--valid-hours", "2")
     assert result.exit_code == 0, result.output
     token = result.output.splitlines()[0]
-    assert token.startswith("ihm_")
+    assert token.startswith("ezm_")
     key = ec.generate_private_key(ec.SECP256R1())
     csr = (
         x509.CertificateSigningRequestBuilder()

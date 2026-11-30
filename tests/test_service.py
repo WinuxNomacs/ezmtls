@@ -102,7 +102,7 @@ def test_a_device_enrolls_with_a_token_and_keeps_its_key(
     assert replay.status_code == 401
 
 
-@pytest.mark.parametrize("auth", [None, "Basic abc", "Bearer", "Bearer ihm_wrong"])
+@pytest.mark.parametrize("auth", [None, "Basic abc", "Bearer", "Bearer ezm_wrong"])
 def test_enrollment_without_a_valid_token_is_refused(http: httpx.Client, auth: str | None):
     headers = {"Authorization": auth} if auth else {}
     response = http.post("/enroll", content=_csr()[1], headers=headers)

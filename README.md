@@ -227,7 +227,7 @@ ezmtls token create device-7 --profile client
 # On the device: make a key and CSR (it never leaves the device), then send the CSR with the token.
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout device.key \
     -subj /CN=device-7 -out device.csr
-curl --cacert ca.crt -H "Authorization: Bearer ihm_..." --data-binary @device.csr \
+curl --cacert ca.crt -H "Authorization: Bearer ezm_..." --data-binary @device.csr \
     https://ca.internal/enroll -o device.pem
 ```
 Only a hash of each token is stored. Tokens are lost if the inventory ever has to be rebuilt (create new
