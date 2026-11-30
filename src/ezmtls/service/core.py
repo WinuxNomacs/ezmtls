@@ -37,6 +37,8 @@ class ServiceConfig:
     """Lifetime of each published intermediate CRL."""
     crl_check_interval: float = 3600.0
     """Seconds between checks whether the CRL needs republishing."""
+    crl_watch_interval: float = 5.0
+    """Seconds between checks for a CRL written outside the service (the CLI revoking)."""
     max_body_bytes: int = 64 * 1024
     body_timeout: float = 10.0
     trusted_proxies: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
@@ -149,12 +151,20 @@ class CAService:
 
     async def crl_loop(self) -> None:
         """Keep the CRL fresh. Errors are recorded (and shown by /health) and retried; anything
-        unexpected escapes so the supervisor stops the service rather than serve a stale CRL."""
+        unexpected escapes so the supervisor stops the service rather than serve a stale CRL.
+
+        Two schedules: every `crl_watch_interval` a cheap look at the CRL file picks up one
+        published outside the service (the CLI revoking on this host); every
+        `crl_check_interval` the CRL is republished if due."""
+        loop = asyncio.get_running_loop()
+        tick = min(self.config.crl_watch_interval, self.config.crl_check_interval)
+        next_due_check = loop.time() + self.config.crl_check_interval
         while True:
-            await asyncio.sleep(self.config.crl_check_interval)
+            await asyncio.sleep(tick)
             try:
-                await self.refresh_crl_if_due()
-                # A CRL published outside the service (the CLI revoking on this host) is picked up.
+                if loop.time() >= next_due_check:
+                    next_due_check = loop.time() + self.config.crl_check_interval
+                    await self.refresh_crl_if_due()
                 mtime = self.ca.ca_crl_path.stat().st_mtime_ns
                 if mtime != self._crl_mtime:
                     self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]

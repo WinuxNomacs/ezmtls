@@ -93,9 +93,17 @@ def test_renewal_over_direct_tls(ca: CertificateAuthority, direct: RunningServic
     assert x509.load_pem_x509_certificates(response.content)[0].public_key() == key.public_key()
 
 
-def test_a_revocation_made_with_the_cli_reaches_the_running_service(
-    ca: CertificateAuthority, direct: RunningService
+def test_a_revocation_made_with_the_cli_reaches_the_running_service_within_seconds(
+    ca: CertificateAuthority,
 ):
+    # The hourly republish check keeps its real interval: only the file watch can see this.
+    ca.issue_server("ca-service", ["127.0.0.1"])
+    runner = make_runner(ca, public_tls_cert="ca-service", crl_check_interval=3600.0)
+    with RunningService(runner) as direct:
+        _check_cli_revocation_is_applied(ca, direct)
+
+
+def _check_cli_revocation_is_applied(ca: CertificateAuthority, direct: RunningService) -> None:
     alice = ca.issue_client("alice")
     ctx = _ctx(ca, alice)
     with httpx.Client(base_url=direct.public_url, verify=ctx) as http:
