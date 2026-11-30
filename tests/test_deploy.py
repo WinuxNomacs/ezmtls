@@ -78,6 +78,30 @@ def test_values_that_could_inject_configuration_are_refused(overrides: dict[str,
         nginx_site(_site(**overrides))
 
 
+@pytest.mark.parametrize(
+    "listen",
+    [
+        "127.0.0.1:8080\nExecStartPre=+/bin/sh -c id\nX=:8080",
+        "127.0.0.1:8080 --trusted-proxy 0.0.0.0/0 x:8080",
+        "localhost:8080",
+        "127.0.0.1:99999",
+        "127.0.0.1",
+    ],
+    ids=["newline", "extra-arguments", "host-name", "port-range", "no-port"],
+)
+def test_the_service_address_must_be_an_ip_and_port_even_without_the_ca_service_block(
+    ca: CertificateAuthority, deployment: Deployment, tmp_path: Path, listen: str
+):
+    deployment.ca_service_cert = None
+    deployment.ca_server_name = None
+    deployment.service_listen = listen
+    with pytest.raises(EzmtlsError, match="IP address and port"):
+        systemd_files(ca, deployment)
+    with pytest.raises(EzmtlsError, match="IP address and port"):
+        write_deployment(ca, deployment, tmp_path, compose=False)
+    assert not (tmp_path / "systemd").exists()
+
+
 def test_compose_publishes_on_loopback_only_by_default(
     ca: CertificateAuthority, deployment: Deployment
 ):

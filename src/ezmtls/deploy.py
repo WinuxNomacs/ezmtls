@@ -227,9 +227,29 @@ def _subnet_hosts(subnet: str) -> tuple[str, str]:
     return str(hosts[1]), str(hosts[2])  # hosts[0] is usually the gateway
 
 
+def _check_listen(listen: str) -> tuple[str, int]:
+    """The CA service's address on a host install: an IP address and a port, nothing else (it goes
+    into a systemd command line and an nginx upstream)."""
+    import ipaddress
+
+    host, sep, port = listen.rpartition(":")
+    try:
+        address = ipaddress.ip_address(host.removeprefix("[").removesuffix("]"))
+        number = int(port) if port.isdigit() else -1
+    except ValueError:
+        address, number = None, -1
+    if not sep or address is None or not 1 <= number <= 65535:
+        raise EzmtlsError(
+            f"the CA service address must be an IP address and port such as 127.0.0.1:8080,"
+            f" not {listen!r}"
+        )
+    return str(address), number
+
+
 def _service_upstream(listen: str) -> str:
-    host, _, port = listen.rpartition(":")
-    return _check_upstream(f"http://{host}:{port}", "service address")
+    host, port = _check_listen(listen)
+    shown = f"[{host}]" if ":" in host else host
+    return _check_upstream(f"http://{shown}:{port}", "service address")
 
 
 # ----- compose -----------------------------------------------------------------------------------
@@ -410,6 +430,7 @@ def systemd_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
     exe = _check_path(d.executable, "ezmtls executable")
     if not exe.startswith("/"):
         raise EzmtlsError("systemd needs the absolute path of the ezmtls command (--executable)")
+    _check_listen(d.service_listen)
     bundle = f"{home}/public/crl-bundle.pem"
     header = f"# {HEADER.format(version=__version__)}"
     return {
@@ -477,6 +498,7 @@ WantedBy=timers.target
 def host_nginx_conf(ca: CertificateAuthority, d: Deployment) -> str:
     """Server blocks for nginx installed on the host, reading the CA folder directly."""
     home = _check_path(str(ca.home.resolve()), "CA folder")
+    _check_listen(d.service_listen)
     sites = [
         Site(
             d.app_server_name,
