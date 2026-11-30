@@ -133,7 +133,10 @@ def sign_csr(
 ) -> IssuedCertificate
 ```
 
-Issue a certificate for a key the requester keeps. SANs come from the CSR.
+Issue a certificate for a key the requester keeps.
+
+DNS names and IPs come from the CSR; a CSR asking for any other kind of name (an email,
+a URI, an ezmtls identity) is refused. A client certificate always gets its own identity.
 
 With `replace=True` an existing certificate of that name is superseded (a renewal).
 

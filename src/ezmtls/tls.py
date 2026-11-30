@@ -259,10 +259,17 @@ class PeerIdentity:
         sans = tuple(_x509.san_to_str(s) for s in _x509.sans_of(cert))
         name: str | None = None
         role: str | None = None
-        for san in sans:
-            for prefix, kind in ((_CLIENT_URN, "client"), (_ADMIN_URN, "admin")):
-                if san.startswith(prefix) and name is None:
-                    name, role = san.removeprefix(prefix), kind
+        found = [
+            (san.removeprefix(prefix), kind)
+            for san in sans
+            for prefix, kind in ((_CLIENT_URN, "client"), (_ADMIN_URN, "admin"))
+            if san.startswith(prefix)
+        ]
+        if len(found) > 1:
+            # ezmtls never issues these; one could only come from a CSR copied by an older version.
+            raise PeerNotVerifiedError("the certificate carries more than one ezmtls identity")
+        if found:
+            name, role = found[0]
         return cls(
             name=name,
             role=role,

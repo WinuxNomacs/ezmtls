@@ -401,7 +401,10 @@ class CertificateAuthority:
         replace: bool = False,
         revoke_old: bool = False,
     ) -> IssuedCertificate:
-        """Issue a certificate for a key the requester keeps. SANs come from the CSR.
+        """Issue a certificate for a key the requester keeps.
+
+        DNS names and IPs come from the CSR; a CSR asking for any other kind of name (an email,
+        a URI, an ezmtls identity) is refused. A client certificate always gets its own identity.
 
         With `replace=True` an existing certificate of that name is superseded (a renewal).
         """
@@ -414,8 +417,8 @@ class CertificateAuthority:
             self._require_new(name)
         if old is not None and old.profile != profile.value:
             raise EzmtlsError(f"{name!r} is a {old.profile} certificate, not {profile.value}")
-        general = _x509.csr_sans(csr)
-        if profile is Profile.CLIENT and _x509.client_identity(name) not in general:
+        general = _requested_names(csr, name)
+        if profile is Profile.CLIENT:
             general.insert(0, _x509.client_identity(name))
         if days is None:
             days = DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS
@@ -884,6 +887,24 @@ def _load_settings(home: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise EzmtlsError(f"{path} must hold a JSON object")
     return cast(dict[str, Any], data)
+
+
+def _requested_names(csr: x509.CertificateSigningRequest, name: str) -> list[x509.GeneralName]:
+    """The DNS names and IPs a CSR asks for. Anything else is refused, never copied: identities
+    (the `urn:ezmtls:` URIs) are the CA's to assign. The requester's own client identity is
+    tolerated (it is added anyway)."""
+    own = _x509.client_identity(name)
+    names: list[x509.GeneralName] = []
+    for san in _x509.csr_sans(csr):
+        if san == own:
+            continue
+        if not isinstance(san, x509.DNSName | x509.IPAddress):
+            raise EzmtlsError(
+                f"the CSR asks for {_x509.san_to_str(san)!r}: only DNS names and IP addresses"
+                " are taken from a CSR"
+            )
+        names.append(san)
+    return names
 
 
 def _token_hash(token: str) -> str:

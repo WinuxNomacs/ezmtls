@@ -26,6 +26,8 @@ What ezmtls protects, what it relies on you to protect, and the defaults it choo
   configured proxy addresses (loopback by default); the generated nginx always overwrites them.
 - **Enrollment tokens are single use** and stored only as hashes; the certificate's names are fixed when
   the token is created, not taken from the request.
+- **Identities are assigned by the CA, never requested.** A signed CSR contributes only DNS names and IP
+  addresses; a certificate carrying more than one ezmtls identity is not accepted as anyone.
 
 ## Revocation
 

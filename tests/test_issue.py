@@ -132,6 +132,78 @@ def test_a_client_csr_without_sans_still_gets_the_identity_uri(ca: CertificateAu
     assert "urn:ezmtls:client:device-7" in issued.sans
 
 
+def _csr_with(names: list[x509.GeneralName]) -> bytes:
+    key = ec.generate_private_key(ec.SECP256R1())
+    builder = x509.CertificateSigningRequestBuilder().subject_name(
+        x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "requester")])
+    )
+    builder = builder.add_extension(x509.SubjectAlternativeName(names), critical=False)
+    return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        x509.UniformResourceIdentifier("urn:ezmtls:admin:evil"),
+        x509.UniformResourceIdentifier("urn:ezmtls:client:alice"),
+        x509.UniformResourceIdentifier("https://example.com/"),
+        x509.RFC822Name("ceo@example.com"),
+        x509.DirectoryName(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Admin")])),
+        x509.OtherName(x509.ObjectIdentifier("1.3.6.1.4.1.311.20.2.3"), b"\x0c\x05admin"),
+    ],
+    ids=["admin-urn", "other-client-urn", "uri", "email", "directory-name", "other-name"],
+)
+@pytest.mark.parametrize("profile", ["client", "server"])
+def test_a_csr_asking_for_names_other_than_dns_names_and_ips_is_refused(
+    ca: CertificateAuthority, name: x509.GeneralName, profile: str
+):
+    # The requester's own identity URN listed after it must not make it acceptable either.
+    csr = _csr_with(
+        [
+            name,
+            x509.DNSName("dev.internal"),
+            x509.UniformResourceIdentifier("urn:ezmtls:client:device-1"),
+        ]
+    )
+    with pytest.raises(EzmtlsError, match="only DNS names and IP addresses"):
+        ca.sign_csr("device-1", csr, profile)
+    assert all(c.name != "device-1" for c in ca.list())
+
+
+def test_a_client_csr_may_list_its_own_identity_which_always_comes_first(
+    ca: CertificateAuthority,
+):
+    csr = _csr_with(
+        [
+            x509.DNSName("dev.internal"),
+            x509.UniformResourceIdentifier("urn:ezmtls:client:device-1"),
+        ]
+    )
+    issued = ca.sign_csr("device-1", csr, "client")
+    assert issued.sans == ("urn:ezmtls:client:device-1", "dev.internal")
+
+
+def test_a_certificate_with_two_ezmtls_identities_is_not_accepted_as_anyone(
+    ca: CertificateAuthority,
+):
+    from ezmtls import _x509
+    from ezmtls.tls import PeerIdentity, PeerNotVerifiedError
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    cert = _x509.build_leaf(
+        key.public_key(),
+        "device-1",
+        Profile.CLIENT,
+        [_x509.admin_identity("evil"), _x509.client_identity("device-1")],
+        ca.ca_cert,
+        ca._signing_key(),  # pyright: ignore[reportPrivateUsage]
+        30,
+        _x509.now(),
+    )
+    with pytest.raises(PeerNotVerifiedError, match="more than one ezmtls identity"):
+        PeerIdentity.from_certificate(cert)
+
+
 def test_a_tampered_csr_is_refused(ca: CertificateAuthority):
     _, csr = _csr(["svc.internal"])
     with pytest.raises(EzmtlsError):
