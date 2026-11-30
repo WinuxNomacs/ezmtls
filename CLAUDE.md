@@ -43,8 +43,10 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 - **Pinned container images** (nginx, python) are in `deploy.py` with their digests; re-check and update
   them deliberately, then run the docker tests.
 - **uvicorn internals are relied on in one place:** `service/runner.py` `_PeerAwareH11` puts the client
-  certificate into the request scope (uvicorn has no ASGI TLS extension). Re-check it whenever uvicorn
-  is upgraded; the direct-mode and admin tests fail if it breaks.
+  certificate into the request scope (uvicorn has no ASGI TLS extension) and enforces the request-head
+  deadline (it hooks `connection_made`, `handle_events`, `on_response_complete`, `connection_lost` and
+  reads `self.conn.their_state`). Re-check it whenever uvicorn is upgraded; the direct-mode, admin and
+  head-deadline tests fail if it breaks.
 
 ## What a push publishes
 - Pushing a branch publishes nothing and starts no workflow.
