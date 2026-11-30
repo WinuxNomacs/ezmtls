@@ -188,3 +188,71 @@ def test_revoking_needs_the_ca_passphrase(ca: CertificateAuthority):
     with CertificateAuthority.open(ca.home) as readonly, pytest.raises(PassphraseRequiredError):
         readonly.revoke("alice")
     assert not ca.get("alice").revoked
+
+
+@pytest.mark.parametrize("bad", ["", "two words", "a/b", "éxample.com", "10.0.0.0/8"])
+def test_values_that_are_neither_dns_names_nor_ips_are_refused(ca: CertificateAuthority, bad: str):
+    with pytest.raises(IcanhazError, match="not a valid DNS name or IP"):
+        ca.issue_server("web", [bad])
+    assert ca.list() == []
+
+
+def test_a_lifetime_under_one_day_is_refused(ca: CertificateAuthority):
+    with pytest.raises(IcanhazError, match="at least 1 day"):
+        ca.issue_client("alice", days=0)
+
+
+def test_an_older_certificate_can_be_revoked_by_serial(ca: CertificateAuthority):
+    old = ca.issue_client("alice")
+    new = ca.renew("alice")
+    ca.revoke("alice", serial=old.serial, reason="key_compromise")
+    states = {c.serial: c.revoked for c in ca.list(include_superseded=True)}
+    assert states == {old.serial: True, new.serial: False}
+
+
+def test_a_serial_belonging_to_another_name_is_refused(ca: CertificateAuthority):
+    bob = ca.issue_client("bob")
+    ca.issue_client("alice")
+    with pytest.raises(UnknownCertificateError):
+        ca.revoke("alice", serial=bob.serial)
+    assert not ca.get("bob").revoked
+
+
+def test_an_unknown_revocation_reason_is_refused(ca: CertificateAuthority):
+    ca.issue_client("alice")
+    with pytest.raises(IcanhazError, match="revocation reason"):
+        ca.revoke("alice", reason="bored")  # type: ignore[arg-type]
+    assert not ca.get("alice").revoked
+
+
+def test_replacing_a_csr_certificate_must_keep_its_profile(ca: CertificateAuthority):
+    _, csr = _csr(["svc.internal"])
+    ca.sign_csr("svc", csr, Profile.SERVER)
+    with pytest.raises(IcanhazError, match="server certificate, not client"):
+        ca.sign_csr("svc", csr, Profile.CLIENT, replace=True)
+
+
+def test_a_csr_with_a_forged_signature_is_refused(ca: CertificateAuthority):
+    _, csr_pem = _csr(["svc.internal"])
+    csr = x509.load_pem_x509_csr(csr_pem)
+    der = bytearray(csr.public_bytes(serialization.Encoding.DER))
+    der[-3] ^= 0x01  # corrupt the signature, keep the structure parseable
+    forged = x509.load_der_x509_csr(bytes(der)).public_bytes(serialization.Encoding.PEM)
+    with pytest.raises(IcanhazError, match="signature is invalid"):
+        ca.sign_csr("svc", forged, Profile.SERVER)
+
+
+def test_exporting_with_a_passphrase_for_an_unencrypted_key_says_so(ca: CertificateAuthority):
+    ca.issue_client("alice")
+    with pytest.raises(IcanhazError, match="not encrypted"):
+        ca.export("alice", key_passphrase="unneeded")
+
+
+def test_exporting_an_encrypted_key_with_the_wrong_passphrase_fails_clearly(
+    ca: CertificateAuthority,
+):
+    from icanhazmtls.errors import BadPassphraseError
+
+    ca.issue_client("alice", key_passphrase="right")
+    with pytest.raises(BadPassphraseError):
+        ca.export("alice", key_passphrase="wrong")

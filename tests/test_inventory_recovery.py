@@ -68,3 +68,22 @@ def test_a_deleted_inventory_is_rebuilt_with_its_revocations(ca: CertificateAuth
 def _crl_number(ca: CertificateAuthority) -> int:
     crl = x509.load_pem_x509_crl(ca.ca_crl_path.read_bytes())
     return crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
+
+
+def test_an_inventory_from_a_newer_version_is_refused_and_left_untouched(ca: CertificateAuthority):
+    import sqlite3
+
+    import pytest
+
+    from icanhazmtls.errors import IcanhazError
+
+    ca.issue_client("alice")
+    ca.close()
+    with sqlite3.connect(ca.inventory_path) as conn:
+        conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema'")
+    conn.close()
+    before = ca.inventory_path.read_bytes()
+    with pytest.raises(IcanhazError, match="upgrade icanhazmtls"):
+        CertificateAuthority.open(ca.home)
+    assert ca.inventory_path.read_bytes() == before
+    assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))

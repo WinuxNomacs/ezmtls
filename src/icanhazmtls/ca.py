@@ -152,6 +152,14 @@ class CertificateAuthority:
         if ca_passphrase is not None:
             self._ca_key = self._load_ca_key()
 
+    @classmethod
+    def _create(cls, home: Path, inventory: Inventory, ca_passphrase: Passphrase | None) -> Self:
+        try:
+            return cls(home, inventory, ca_passphrase)
+        except BaseException:
+            inventory.close()
+            raise
+
     # ----- paths -------------------------------------------------------------------------------
 
     @property
@@ -253,9 +261,13 @@ class CertificateAuthority:
             home / "intermediate" / "chain.pem", _x509.cert_pem(ca_cert) + _x509.cert_pem(root_cert)
         )
         inventory, _ = Inventory.open(home / "inventory.sqlite3")
-        ca = cls(home, inventory, ca_passphrase)
-        ca._write_root_crl(root_key, root_crl_days, at)
-        ca.crl(days=crl_days)
+        ca = cls._create(home, inventory, ca_passphrase)
+        try:
+            ca._write_root_crl(root_key, root_crl_days, at)
+            ca.crl(days=crl_days)
+        except BaseException:
+            ca.close()
+            raise
         log.info("created CA %r in %s", name, home)
         return ca
 
@@ -269,7 +281,7 @@ class CertificateAuthority:
         # A missing inventory is rebuilt too: starting empty would un-revoke certificates.
         missing = not (home / "inventory.sqlite3").exists()
         inventory, set_aside = Inventory.open(home / "inventory.sqlite3")
-        ca = cls(home, inventory, ca_passphrase)
+        ca = cls._create(home, inventory, ca_passphrase)
         if missing or set_aside is not None:
             ca._rebuild_inventory()
             log.warning(

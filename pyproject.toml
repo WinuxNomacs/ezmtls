@@ -47,6 +47,8 @@ select = ["E", "F", "W", "I", "UP", "B", "S"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Warnings fail the run, so leaks (e.g. an unclosed inventory connection) are caught.
+filterwarnings = ["error"]
 
 [tool.pyright]
 include = ["src", "tests"]

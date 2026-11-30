@@ -1,11 +1,331 @@
 """Command-line interface. A thin layer over the library API."""
 
+import os
+from pathlib import Path
+from typing import Any, Literal, cast
+
 import click
 
 from icanhazmtls import __version__
+from icanhazmtls._files import atomic_write
+from icanhazmtls.ca import (
+    DEFAULT_CA_DAYS,
+    DEFAULT_CLIENT_DAYS,
+    DEFAULT_CRL_DAYS,
+    DEFAULT_ROOT_CRL_DAYS,
+    DEFAULT_ROOT_DAYS,
+    DEFAULT_SERVER_DAYS,
+    CertificateAuthority,
+    IssuedCertificate,
+    RevocationReason,
+)
+from icanhazmtls.errors import IcanhazError, PassphraseRequiredError
+
+HOME_ENV = "ICANHAZMTLS_HOME"
+ROOT_ENV = "ICANHAZMTLS_ROOT_PASSPHRASE"
+CA_ENV = "ICANHAZMTLS_CA_PASSPHRASE"
+KEY_ENV = "ICANHAZMTLS_KEY_PASSPHRASE"
+EXPORT_ENV = "ICANHAZMTLS_EXPORT_PASSPHRASE"
+
+REASONS = (
+    "unspecified",
+    "key_compromise",
+    "affiliation_changed",
+    "superseded",
+    "cessation_of_operation",
+    "privilege_withdrawn",
+)
 
 
-@click.group()
+class _Group(click.Group):
+    """Turns the library's errors into a one-line message and exit code 1."""
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        except IcanhazError as exc:
+            raise click.ClickException(str(exc)) from exc
+
+
+def _passphrase(env: str, prompt: str, *, confirm: bool = False) -> str:
+    value = os.environ.get(env)
+    if value:
+        return value
+    answer: str = click.prompt(
+        f"{prompt} (or set {env})", hide_input=True, confirmation_prompt=confirm
+    )
+    return answer
+
+
+def _home(ctx: click.Context) -> Path:
+    home = cast(Path | None, ctx.find_root().params.get("home"))
+    if home is None:
+        raise click.UsageError(f"give the CA folder with --home or the {HOME_ENV} variable")
+    return home
+
+
+def _open(ctx: click.Context, *, unlock: bool) -> CertificateAuthority:
+    home = _home(ctx)
+    passphrase = _passphrase(CA_ENV, "CA passphrase") if unlock else None
+    ca = CertificateAuthority.open(home, ca_passphrase=passphrase)
+    ctx.call_on_close(ca.close)
+    if ca.inventory_rebuilt:
+        click.echo(
+            "warning: the inventory was missing or unreadable; rebuilt it from the files on disk",
+            err=True,
+        )
+    return ca
+
+
+def _key_passphrase(encrypt: bool) -> str | None:
+    return (
+        _passphrase(KEY_ENV, "Passphrase for the new private key", confirm=True)
+        if encrypt
+        else None
+    )
+
+
+def _status(cert: IssuedCertificate) -> str:
+    if cert.revoked:
+        return "revoked"
+    if cert.expired():
+        return "expired"
+    return "valid" if cert.current else "superseded"
+
+
+def _report(cert: IssuedCertificate) -> None:
+    click.echo(f"{cert.profile.value} certificate {cert.name!r} (serial {cert.serial:x})")
+    click.echo(f"  names:   {', '.join(cert.sans)}")
+    click.echo(f"  expires: {cert.not_after:%Y-%m-%d %H:%M} UTC")
+    click.echo(f"  files:   {cert.folder}")
+
+
+@click.group(cls=_Group)
 @click.version_option(__version__, prog_name="icanhazmtls")
-def main() -> None:
-    """Set up and manage a small CA and mTLS certificates."""
+@click.option(
+    "--home",
+    envvar=HOME_ENV,
+    type=click.Path(file_okay=False, path_type=Path),
+    help=f"The CA folder (or set {HOME_ENV}).",
+)
+def main(home: Path | None) -> None:
+    """Set up and manage a small CA and mTLS certificates.
+
+    Passphrases are read from ICANHAZMTLS_ROOT_PASSPHRASE, ICANHAZMTLS_CA_PASSPHRASE,
+    ICANHAZMTLS_KEY_PASSPHRASE and ICANHAZMTLS_EXPORT_PASSPHRASE when set, otherwise prompted for.
+    """
+
+
+@main.command()
+@click.argument("name")
+@click.option("--org", help="Organization name in the CA certificates.")
+@click.option("--permit-dns", multiple=True, help="Only issue for this domain and its subdomains.")
+@click.option("--permit-ip", multiple=True, help="Only issue for IPs in this range (CIDR).")
+@click.option("--root-days", default=DEFAULT_ROOT_DAYS, show_default=True, type=click.IntRange(1))
+@click.option("--ca-days", default=DEFAULT_CA_DAYS, show_default=True, type=click.IntRange(1))
+@click.option("--crl-days", default=DEFAULT_CRL_DAYS, show_default=True, type=click.IntRange(1))
+@click.pass_context
+def init(
+    ctx: click.Context,
+    name: str,
+    org: str | None,
+    permit_dns: tuple[str, ...],
+    permit_ip: tuple[str, ...],
+    root_days: int,
+    ca_days: int,
+    crl_days: int,
+) -> None:
+    """Create a new CA (root and intermediate) in the CA folder."""
+    home = _home(ctx)
+    root_pass = _passphrase(ROOT_ENV, "New root passphrase", confirm=True)
+    ca_pass = _passphrase(CA_ENV, "New CA passphrase", confirm=True)
+    if root_pass == ca_pass:
+        click.echo("warning: the root and CA passphrases are the same", err=True)
+    with CertificateAuthority.init(
+        home,
+        name,
+        root_passphrase=root_pass,
+        ca_passphrase=ca_pass,
+        organization=org,
+        permitted_dns=permit_dns,
+        permitted_ips=permit_ip,
+        root_days=root_days,
+        ca_days=ca_days,
+        crl_days=crl_days,
+    ) as ca:
+        click.echo(f"Created CA {name!r} in {ca.home}")
+        click.echo(f"  trust anchor (give to clients and servers): {ca.root_cert_path}")
+        click.echo(f"  CRL bundle (nginx ssl_crl): {ca.crl_bundle_path}")
+        click.echo(f"  publish a fresh CRL at least every {crl_days} days: icanhazmtls crl")
+
+
+@main.group(cls=_Group)
+def issue() -> None:
+    """Issue a server or client certificate."""
+
+
+@issue.command("server")
+@click.argument("name")
+@click.option("--san", "sans", multiple=True, required=True, help="DNS name or IP (repeatable).")
+@click.option("--days", default=DEFAULT_SERVER_DAYS, show_default=True, type=click.IntRange(1))
+@click.option("--encrypt-key", is_flag=True, help="Encrypt the private key with a passphrase.")
+@click.pass_context
+def issue_server(
+    ctx: click.Context, name: str, sans: tuple[str, ...], days: int, encrypt_key: bool
+) -> None:
+    """Issue a certificate for a TLS server."""
+    ca = _open(ctx, unlock=True)
+    _report(ca.issue_server(name, sans, days=days, key_passphrase=_key_passphrase(encrypt_key)))
+
+
+@issue.command("client")
+@click.argument("name")
+@click.option("--san", "sans", multiple=True, help="Extra DNS name or IP (repeatable).")
+@click.option("--days", default=DEFAULT_CLIENT_DAYS, show_default=True, type=click.IntRange(1))
+@click.option("--encrypt-key", is_flag=True, help="Encrypt the private key with a passphrase.")
+@click.pass_context
+def issue_client(
+    ctx: click.Context, name: str, sans: tuple[str, ...], days: int, encrypt_key: bool
+) -> None:
+    """Issue a certificate for a TLS client."""
+    ca = _open(ctx, unlock=True)
+    _report(
+        ca.issue_client(name, sans=sans, days=days, key_passphrase=_key_passphrase(encrypt_key))
+    )
+
+
+@main.command("sign-csr")
+@click.argument("name")
+@click.argument("csr_file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--profile", type=click.Choice(["server", "client"]), required=True)
+@click.option("--days", type=click.IntRange(1), help="Default: 90 for servers, 30 for clients.")
+@click.option("--replace", is_flag=True, help="Supersede an existing certificate of this name.")
+@click.option(
+    "--revoke-old", is_flag=True, help="With --replace: revoke the superseded certificate."
+)
+@click.pass_context
+def sign_csr(
+    ctx: click.Context,
+    name: str,
+    csr_file: Path,
+    profile: str,
+    days: int | None,
+    replace: bool,
+    revoke_old: bool,
+) -> None:
+    """Issue a certificate for a key the requester keeps (from a PEM CSR)."""
+    ca = _open(ctx, unlock=True)
+    issued = ca.sign_csr(
+        name, csr_file.read_bytes(), profile, days=days, replace=replace, revoke_old=revoke_old
+    )
+    _report(issued)
+
+
+@main.command("list")
+@click.option("--all", "show_all", is_flag=True, help="Include superseded certificates.")
+@click.pass_context
+def list_(ctx: click.Context, show_all: bool) -> None:
+    """List issued certificates."""
+    ca = _open(ctx, unlock=False)
+    certs = ca.list(include_superseded=show_all)
+    if not certs:
+        click.echo("No certificates issued yet.")
+        return
+    rows = [
+        (
+            c.name,
+            c.profile.value,
+            f"{c.serial:x}"[:12],
+            f"{c.not_after:%Y-%m-%d}",
+            _status(c),
+            ", ".join(c.sans),
+        )
+        for c in certs
+    ]
+    headers = ("NAME", "PROFILE", "SERIAL", "EXPIRES", "STATUS", "NAMES")
+    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
+    for row in (headers, *rows):
+        click.echo("  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)).rstrip())
+
+
+@main.command()
+@click.argument("name")
+@click.option("--days", type=click.IntRange(1), help="Default: the same lifetime as before.")
+@click.option("--revoke-old", is_flag=True, help="Revoke the certificate being replaced.")
+@click.option("--encrypt-key", is_flag=True, help="Encrypt the new private key with a passphrase.")
+@click.pass_context
+def renew(
+    ctx: click.Context, name: str, days: int | None, revoke_old: bool, encrypt_key: bool
+) -> None:
+    """Replace a certificate with a new key and the same names."""
+    ca = _open(ctx, unlock=True)
+    issued = ca.renew(
+        name, days=days, revoke_old=revoke_old, key_passphrase=_key_passphrase(encrypt_key)
+    )
+    _report(issued)
+
+
+@main.command()
+@click.argument("name")
+@click.option("--reason", type=click.Choice(REASONS), default="unspecified", show_default=True)
+@click.option("--serial", help="Revoke an older certificate of this name (hex serial).")
+@click.pass_context
+def revoke(ctx: click.Context, name: str, reason: str, serial: str | None) -> None:
+    """Revoke a certificate and publish the updated CRL."""
+    try:
+        serial_number = int(serial, 16) if serial else None
+    except ValueError as exc:
+        raise click.BadParameter(f"not a hex serial: {serial}", param_hint="--serial") from exc
+    ca = _open(ctx, unlock=True)
+    cert = ca.revoke(name, reason=cast(RevocationReason, reason), serial=serial_number)
+    click.echo(f"Revoked {cert.name!r} (serial {cert.serial:x}); CRL bundle: {ca.crl_bundle_path}")
+
+
+@main.command()
+@click.option("--days", default=DEFAULT_CRL_DAYS, show_default=True, type=click.IntRange(1))
+@click.option(
+    "--with-root", is_flag=True, help="Also refresh the root CRL (needs the root passphrase)."
+)
+@click.option(
+    "--root-days", default=DEFAULT_ROOT_CRL_DAYS, show_default=True, type=click.IntRange(1)
+)
+@click.pass_context
+def crl(ctx: click.Context, days: int, with_root: bool, root_days: int) -> None:
+    """Publish fresh CRLs. Run this on a schedule: servers reject clients once a CRL expires."""
+    ca = _open(ctx, unlock=True)
+    root_pass = _passphrase(ROOT_ENV, "Root passphrase") if with_root else None
+    ca.crl(days=days, root_passphrase=root_pass, root_days=root_days)
+    ca_next, root_next = ca.crl_expiry()
+    click.echo(f"CRL bundle: {ca.crl_bundle_path}")
+    click.echo(f"  intermediate CRL valid until {ca_next:%Y-%m-%d %H:%M} UTC")
+    click.echo(f"  root CRL valid until {root_next:%Y-%m-%d %H:%M} UTC")
+
+
+@main.command()
+@click.argument("name")
+@click.option(
+    "--format", "fmt", type=click.Choice(["pem", "pkcs12"]), default="pem", show_default=True
+)
+@click.option("--out", required=True, type=click.Path(dir_okay=False, path_type=Path))
+@click.option("--encrypt", is_flag=True, help="Protect the exported file with a passphrase.")
+@click.option("--force", is_flag=True, help="Overwrite --out if it exists.")
+@click.pass_context
+def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, force: bool) -> None:
+    """Write key, certificate and intermediate to one file (PEM or PKCS#12)."""
+    if out.exists() and not force:
+        raise click.UsageError(f"{out} exists; pass --force to overwrite it")
+    ca = _open(ctx, unlock=False)
+    export_pass = (
+        _passphrase(EXPORT_ENV, "Passphrase for the exported file", confirm=True)
+        if encrypt
+        else None
+    )
+    fmt_lit = cast(Literal["pem", "pkcs12"], fmt)
+    key_pass = os.environ.get(KEY_ENV) or None
+    try:
+        data = ca.export(name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass)
+    except PassphraseRequiredError:
+        key_pass = _passphrase(KEY_ENV, f"Passphrase of the stored key of {name!r}")
+        data = ca.export(name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass)
+    atomic_write(out, data, private=True)
+    click.echo(f"Wrote {out}")

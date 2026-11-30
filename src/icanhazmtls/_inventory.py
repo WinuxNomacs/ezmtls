@@ -8,6 +8,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from icanhazmtls.errors import IcanhazError
+
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -115,7 +117,11 @@ class Inventory:
                     "INSERT INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
                 )
             elif int(row[0]) != SCHEMA_VERSION:
-                raise sqlite3.DatabaseError(f"unknown inventory schema version {row[0]}")
+                # Not corruption: probably written by a newer version. Never move it aside.
+                raise IcanhazError(
+                    f"{path} uses inventory format {row[0]}; this version of icanhazmtls"
+                    f" understands format {SCHEMA_VERSION}: upgrade icanhazmtls"
+                )
         except BaseException:
             conn.close()
             raise
