@@ -14,9 +14,11 @@
    the review, the user's PyPI/GitHub steps and the history decision.
 
 ### Later
-7. **Client-side automatic renewal** (the server half is in the CA service).
-8. **EST compatibility** for the service, if wanted (see "CA service" below).
-9. **Go client library** - its own repository, not this one.
+7. **ezmtls-server: a simple hardened async mTLS HTTP/TCP server** (requested 2026-11-30; see
+   "ezmtls-server" below). Not yet planned with the user.
+8. **Client-side automatic renewal** (the server half is in the CA service).
+9. **EST compatibility** for the service, if wanted (see "CA service" below).
+10. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -630,6 +632,25 @@ never on disk in the clear; nginx requires and verifies client certificates, che
 the identity headers (tested with the pinned image), never exposes the admin API; compose quoting and
 mounts; passphrases never on command lines or printed; workflow permissions minimal, no injection through
 `github` context, action SHAs match their tags.
+
+## ezmtls-server (requested 2026-11-30, not yet planned)
+Request (new.md): "a simple, yet hardened module known as ezmtls-server that allows for simple setup of
+a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make clear
+that it's only recommended for use behind a properly configured firewall or trusted network where unable
+to use [a reverse proxy] such as nginx."
+
+Builds on: `tls.server_context` / `ReloadableServerContext` (mTLS, CRL reload, no session tickets),
+`peer_identity`, the service runner's hardening (bound sockets, supervised tasks, signals, graceful stop,
+body and header limits; R2-6's connection deadlines once fixed), `service/echo.py` (a raw TCP mTLS
+server) and `_PeerAwareH11` (client certificate into the ASGI scope).
+
+Proposed phases (to plan with the user): (1) the API and a TCP server (handler receives the verified
+identity and streams); (2) HTTP (ASGI app hosting, or a minimal handler API) with the identity in each
+request; (3) docs (when to use it and when not, firewall guidance) and examples.
+
+Open decisions: module inside this package (`ezmtls.server`, an extra) or a separate distribution named
+`ezmtls-server`; HTTP on uvicorn (already in the `server` extra) or a minimal server of our own; the
+handler API shape (ASGI apps vs callbacks); where it goes in the order relative to the review and 0.1.0.
 
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
