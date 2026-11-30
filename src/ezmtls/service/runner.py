@@ -6,8 +6,10 @@ Failure handling (see upcoming-changes.md, "CA service"):
   1) instead of quietly serving a CRL that will expire.
 - SIGINT/SIGTERM (Ctrl+C / Ctrl+Break on Windows) stop both listeners gracefully; open requests
   get `graceful_timeout` seconds, then are cancelled; a second Ctrl+C forces the stop.
-- Slow clients: header size is capped (h11), idle keep-alive connections close after 5 seconds,
-  request bodies have a size limit and a deadline (in the app).
+- Slow clients: header size is capped (h11); a connection must deliver a complete request head
+  within `head_timeout` of opening, and again after each response (so a client that sends nothing,
+  or drips bytes, is closed); request bodies have a size limit and a deadline (in the app);
+  connections are capped at `MAX_CONNECTIONS` (beyond that, requests get 503).
 """
 
 import asyncio
@@ -23,6 +25,7 @@ from dataclasses import dataclass, field
 from types import FrameType
 from typing import Any
 
+import h11
 import uvicorn
 from starlette.applications import Starlette
 from uvicorn.protocols.http.h11_impl import H11Protocol
@@ -41,20 +44,57 @@ from ezmtls.tls import ReloadableServerContext
 log = logging.getLogger(__name__)
 
 MAX_HEADER_BYTES = 16 * 1024
+MAX_CONNECTIONS = 256
 
 
 class _PeerAwareH11(H11Protocol):
-    """uvicorn's HTTP/1.1 protocol, adding the verified client certificate to every request.
+    """uvicorn's HTTP/1.1 protocol, adding the verified client certificate to every request and a
+    deadline for each request head.
 
     uvicorn does not expose the TLS peer certificate to applications, so the DER certificate is
-    copied into the per-connection `state` that uvicorn hands to each request's scope.
+    copied into the per-connection `state` that uvicorn hands to each request's scope. uvicorn also
+    starts no timer before the first request and cancels its keep-alive timer on every byte
+    received, so a client that never completes a request would hold the connection forever.
     """
+
+    head_timeout: float = 10.0
+    _head_deadline: asyncio.TimerHandle | None = None
 
     def connection_made(self, transport: asyncio.Transport) -> None:  # type: ignore[override]
         super().connection_made(transport)
         ssl_object = transport.get_extra_info("ssl_object")
         der = ssl_object.getpeercert(binary_form=True) if ssl_object is not None else None
         self.app_state = {**self.app_state, PEER_CERT_STATE: der}
+        self._arm_head_deadline()
+
+    def handle_events(self) -> None:
+        super().handle_events()
+        # The head has arrived once h11 moved past waiting for it (the body has its own deadline).
+        if self.conn.their_state is not h11.IDLE:
+            self._cancel_head_deadline()
+
+    def on_response_complete(self) -> None:
+        self._arm_head_deadline()  # the next request (keep-alive) gets the same deadline
+        super().on_response_complete()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        self._cancel_head_deadline()
+        super().connection_lost(exc)
+
+    def _arm_head_deadline(self) -> None:
+        self._cancel_head_deadline()
+        self._head_deadline = self.loop.call_later(self.head_timeout, self._head_too_slow)
+
+    def _cancel_head_deadline(self) -> None:
+        if self._head_deadline is not None:
+            self._head_deadline.cancel()
+            self._head_deadline = None
+
+    def _head_too_slow(self) -> None:
+        self._head_deadline = None
+        if not self.transport.is_closing():
+            log.debug("closing %s: no complete request head in time", self.client)
+            self.transport.close()
 
 
 class _Server(uvicorn.Server):
@@ -84,7 +124,9 @@ def bind(host: str, port: int) -> socket.socket:
         raise EzmtlsError(f"cannot listen on {host}:{port}: {exc.strerror or exc}") from exc
 
 
-def _uvicorn_config(listener: Listener, graceful_timeout: float) -> uvicorn.Config:
+def _uvicorn_config(
+    listener: Listener, graceful_timeout: float, head_timeout: float = 10.0
+) -> uvicorn.Config:
     tls = listener.tls
     factory: Callable[[uvicorn.Config, Callable[[], ssl.SSLContext]], ssl.SSLContext] | None = (
         (lambda _config, _default: tls.context) if tls is not None else None
@@ -92,7 +134,8 @@ def _uvicorn_config(listener: Listener, graceful_timeout: float) -> uvicorn.Conf
     return uvicorn.Config(
         listener.app,
         lifespan="off",
-        http=_PeerAwareH11,
+        http=type("_Protocol", (_PeerAwareH11,), {"head_timeout": head_timeout}),
+        limit_concurrency=MAX_CONNECTIONS,
         ssl_context_factory=factory,
         # The client address must be the real TCP peer: trusted-proxy checks depend on it.
         proxy_headers=False,
@@ -115,6 +158,8 @@ class ServiceRunner:
     admin: tuple[str, int] | None = None
     admin_cert: str | None = None
     graceful_timeout: float = 10.0
+    head_timeout: float = 10.0
+    """Seconds a connection gets to deliver a complete request head (also after each response)."""
     ready: threading.Event = field(default_factory=threading.Event)
     ports: dict[str, int] = field(default_factory=lambda: {})
     _servers: list[_Server] = field(default_factory=lambda: [])
@@ -146,7 +191,8 @@ class ServiceRunner:
             for listener in listeners.values():
                 if listener.tls is not None:
                     service.on_crl_change(listener.tls.reload)
-                self._servers.append(_Server(_uvicorn_config(listener, self.graceful_timeout)))
+                config = _uvicorn_config(listener, self.graceful_timeout, self.head_timeout)
+                self._servers.append(_Server(config))
             crl_task = asyncio.create_task(service.crl_loop(), name="crl-refresh")
             failure: list[BaseException] = []
 

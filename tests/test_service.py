@@ -282,6 +282,61 @@ def test_a_body_that_never_arrives_gets_408(service: RunningService):
     assert response.startswith(b"HTTP/1.1 408")
 
 
+def _drip(conn: socket.socket, data: bytes, times: int) -> None:
+    """Send one small piece every 0.25 s; stop early once the server has closed the connection."""
+    for _ in range(times):
+        try:
+            conn.sendall(data)
+        except OSError:
+            return
+        time.sleep(0.25)
+
+
+def _closed_by_server(conn: socket.socket, within: float) -> bool:
+    conn.settimeout(within)
+    try:
+        while conn.recv(1024):
+            pass  # a 4xx answer may come first; then the server closes
+        return True
+    except TimeoutError:
+        return False
+    except OSError:
+        return True
+
+
+def test_connections_that_never_finish_a_request_head_are_closed(ca: CertificateAuthority):
+    with RunningService(make_runner(ca, head_timeout=1.0)) as running:
+        port = running.runner.ports["public"]
+        silent = socket.create_connection(("127.0.0.1", port))
+        partial = socket.create_connection(("127.0.0.1", port))
+        partial.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n")  # the head never ends
+        dripping = socket.create_connection(("127.0.0.1", port))
+        try:
+            started = time.monotonic()
+            _drip(dripping, b"X", times=8)  # never idle, never finished
+            assert _closed_by_server(silent, within=3)
+            assert _closed_by_server(partial, within=3)
+            assert _closed_by_server(dripping, within=3)
+            assert time.monotonic() - started < 6
+        finally:
+            for conn in (silent, partial, dripping):
+                conn.close()
+
+
+def test_a_kept_alive_connection_gets_the_same_deadline_for_its_next_request(
+    ca: CertificateAuthority,
+):
+    with RunningService(make_runner(ca, head_timeout=1.0)) as running:
+        conn = socket.create_connection(("127.0.0.1", running.runner.ports["public"]))
+        try:
+            conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert conn.recv(4096).startswith(b"HTTP/1.1 ")
+            _drip(conn, b"G", times=8)  # busy, but never a complete request
+            assert _closed_by_server(conn, within=3)
+        finally:
+            conn.close()
+
+
 def test_an_unexpected_error_still_gets_an_answer_and_the_service_keeps_going(
     ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ):
