@@ -34,7 +34,7 @@ library and from the CLI.
 - Go: a separate repository later. Python first.
 - Revocation: short-lived certificates by default plus a CRL. Duration is never enforced: the developer decides.
 - bash/ and cfssl/ scripts deleted.
-- Python >= 3.12 (the oldest interpreter available here for testing).
+- Python >= 3.12 supported (oldest available here for testing); development on 3.14 (latest stable; 3.15 only rc1 on 2026-11-30).
 - CLI: click. Build backend: uv_build.
 
 ## Vetting evidence (web search, 2026-11-30; re-check when upgrading)

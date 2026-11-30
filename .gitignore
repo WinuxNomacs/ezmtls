@@ -172,3 +172,6 @@ ignored/
 *.csr
 *.crt
 *.crl
+
+# Personal editor settings
+.vscode/

@@ -5,7 +5,8 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 `upcoming-changes.md`.
 
 ## Environment and commands
-- uv for everything; Python >= 3.12 (`.python-version` pins the dev interpreter).
+- uv for everything. Supports Python >= 3.12; develops on 3.14 (`.python-version`).
+- Oldest supported version check: `uv run --isolated --python 3.12 pytest`.
 - `uv sync` - install; `uv run pytest` - tests; `uv run ruff check .` and `uv run ruff format --check .` - lint.
 - CLI entry point: `icanhazmtls` -> `src/icanhazmtls/cli.py:main`.
 
