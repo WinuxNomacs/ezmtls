@@ -3,16 +3,15 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **CA service** (planned 2026-11-30, ready to build) - Starlette + uvicorn (`icanhazmtls[server]`):
-   public CA certs and CRLs, automatic CRL refresh, enrollment (tokens and CLI), mTLS renewal, `/whoami` test
-   endpoint, loopback-only admin API with admin certificates, raw TCP echo tool.
+1. **nginx + compose generation** and an end-to-end test through nginx in a container. Must also reload
+   nginx when a new CRL is published (nginx reads `ssl_crl` only at configuration load).
 
 ### Then
-2. **nginx + compose generation** and an end-to-end test through nginx in a container.
-3. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+2. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
 
 ### Later
-4. **Client-side automatic renewal** (the server half is in the CA service phase).
+3. **Client-side automatic renewal** (the server half is in the CA service).
+4. **EST compatibility** for the service, if wanted (see "CA service" below).
 5. **Go client library** - its own repository, not this one.
 
 ### Done
@@ -29,6 +28,13 @@
   `probe.py` + `cli.py` (`icanhazmtls connect`). Tests: `tests/test_client_helpers.py` (in-memory),
   `test_http_clients.py` (httpx, aiohttp, requests, asyncio against a loopback server in `tests/servers.py`),
   `test_cli_connect.py`. README has the client quick start.
+- **CA service (phase 4, 2026-11-30)** - `src/icanhazmtls/service/` (`core.py` CA owner and CRL refresh,
+  `app.py` Starlette endpoints, `runner.py` uvicorn listeners and signals, `echo.py`), CA additions in
+  `ca.py` (tokens, `enroll`, `renew_with_csr`, `issue_admin`, `crl_url`), `tls.ReloadableServerContext`,
+  CLI `serve`, `echo`, `token create`, `issue admin`, `init --crl-url`. Tests: `tests/test_enrollment.py`,
+  `test_service.py` (proxy mode), `test_service_tls.py` (direct mTLS, admin API, echo), with
+  `tests/service_harness.py`. Real-process check: `.claude/skills/check-ca-service/`. README has the
+  service quick start.
 
 ## Goal
 A PyPI-worthy Python package so any developer can (1) run a small CA and issue server/client certs, (2) get a
@@ -167,7 +173,40 @@ Design (module `icanhazmtls.tls`, stdlib `ssl` only at runtime):
   servers (127.0.0.1:0) for httpx, aiohttp, requests and `connect`; failures: wrong CA, revoked, expired,
   wrong passphrase for key or p12, missing key, headers from an untrusted peer refused, malformed headers.
 
-## CA service (planned 2026-11-30; build after the client helpers)
+## CA service (built 2026-11-30)
+Learned while building:
+- **uvicorn 0.55.0 has `ssl_context_factory`** (confirmed in the installed code) but **no ASGI TLS
+  extension**: the app cannot see the client certificate. `runner._PeerAwareH11` (a subclass of uvicorn's
+  h11 protocol, passed as `Config(http=...)`) copies the DER certificate into the per-connection state each
+  request scope receives. Relies on uvicorn internals: re-check on every uvicorn upgrade (tests fail if it
+  breaks).
+- **uvicorn rewrites the client address from X-Forwarded-For by default** (`proxy_headers=True`): turned
+  off, or the trusted-proxy check could be bypassed with that header (tested).
+- **Python's ssl loads a CRL once:** `ReloadableServerContext` swaps in a fresh context from the
+  server-name callback, which also runs without SNI (checked by experiment). New CRLs from the service, and
+  from the CLI on the same host (file change), reach direct and admin listeners for new connections.
+- **nginx also reads `ssl_crl` only at load:** the nginx phase must reload it after each CRL publish.
+- **Starlette 1.10 deprecates its test client with httpx** (recommends `httpx2`); tests use real loopback
+  servers instead (warnings fail the suite).
+- **The CA object must stay on its thread:** SQLite connections belong to the opening thread; a lookup
+  made on the event loop failed in tests and now goes through `CAService.call`.
+- **Every request answered:** Starlette re-raises after its 500 and uvicorn then drops the connection;
+  `CatchAllMiddleware` answers with a JSON 500 instead (test failed before the fix).
+- **Supervision:** the runner re-raised the crashed CRL task's error on shutdown instead of exiting with
+  code 1 (test failed before the fix).
+- **Windows curl (Schannel) checks revocation online** and fails for certificates without a CRL URL:
+  `--ssl-no-revoke`, or `init --crl-url`. The optional CRL Distribution Point (decided for this phase)
+  was added: leaves name `<base>/crl.pem`, the intermediate `<base>/root-crl.pem` (new endpoint); openssl's
+  `-crl_check_all` accepts them with our CRLs (tested). Stored in the CA folder's `settings.json`.
+- **EST** (RFC 7030, confirmed by search: `/.well-known/est/cacerts`, `simpleenroll`, `simplereenroll`,
+  base64 PKCS#10 requests; response encoding not confirmed) was the model for `/chain.pem`, `/enroll`,
+  `/renew`, but the service speaks plain PEM, not EST. EST compatibility is listed under Later.
+- Pending enrollment tokens are not on disk outside the inventory, so a rebuilt inventory loses them
+  (fails closed: create new tokens).
+- `uv sync` installs the `server` extra through the dev group (`icanhazmtls[server]`), so a fresh clone
+  can run every test (checked in a fresh worktree).
+
+Planned design (kept for reference):
 Decisions (user, 2026-11-30):
 - **Stack:** Starlette + uvicorn, as the optional extra `icanhazmtls[server]`.
 - **Enrollment of new clients:** both one-time tokens (`icanhazmtls token create alice --profile client`;

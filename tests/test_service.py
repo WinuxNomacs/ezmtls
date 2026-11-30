@@ -1,0 +1,315 @@
+"""The CA service, run for real on loopback ports, in proxy mode (as behind nginx)."""
+
+import asyncio
+import datetime as dt
+import socket
+import time
+from collections.abc import Iterator
+from urllib.parse import quote
+
+import httpx
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+from service_harness import RunningService, make_runner
+
+from icanhazmtls import CertificateAuthority, IssuedCertificate
+from icanhazmtls.ca import CertificateAuthority as CA
+from icanhazmtls.errors import IcanhazError
+from icanhazmtls.service.core import CAService
+
+
+def _csr(key: ec.EllipticCurvePrivateKey | None = None) -> tuple[ec.EllipticCurvePrivateKey, bytes]:
+    key = key or ec.generate_private_key(ec.SECP256R1())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "x")]))
+        .sign(key, hashes.SHA256())
+    )
+    return key, csr.public_bytes(serialization.Encoding.PEM)
+
+
+def _forwarded(cert: IssuedCertificate, verify: str = "SUCCESS") -> dict[str, str]:
+    """The headers nginx sets after verifying the client certificate."""
+    return {
+        "X-SSL-Client-Verify": verify,
+        "X-SSL-Client-Cert": quote(cert.cert_path.read_text()),
+    }
+
+
+@pytest.fixture
+def service(ca: CertificateAuthority) -> Iterator[RunningService]:
+    with RunningService(make_runner(ca)) as running:
+        yield running
+
+
+@pytest.fixture
+def http(service: RunningService) -> Iterator[httpx.Client]:
+    with httpx.Client(base_url=service.public_url, timeout=10) as client:
+        yield client
+
+
+# ----- public files and health -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "file"),
+    [
+        ("/ca.crt", "root/ca.crt"),
+        ("/chain.pem", "intermediate/chain.pem"),
+        ("/crl.pem", "intermediate/crl.pem"),
+        ("/crl-bundle.pem", "crl-bundle.pem"),
+    ],
+)
+def test_ca_certificates_and_crls_are_served_as_published(
+    ca: CertificateAuthority, http: httpx.Client, path: str, file: str
+):
+    response = http.get(path)
+    assert response.status_code == 200
+    assert response.content == (ca.home / file).read_bytes()
+    assert response.headers["content-type"] == "application/x-pem-file"
+
+
+def test_health_reports_the_crl_expiry(http: httpx.Client):
+    response = http.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert dt.datetime.fromisoformat(body["crl_next_update"]) > dt.datetime.now(dt.UTC)
+
+
+def test_unknown_paths_get_404(http: httpx.Client):
+    assert http.get("/nope").status_code == 404
+
+
+# ----- enrollment --------------------------------------------------------------------------------
+
+
+def test_a_device_enrolls_with_a_token_and_keeps_its_key(
+    ca: CertificateAuthority, http: httpx.Client
+):
+    token = ca.create_token("device-7", "client")
+    key, csr = _csr()
+    response = http.post("/enroll", content=csr, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 201, response.text
+    certs = x509.load_pem_x509_certificates(response.content)
+    assert certs[0].public_key() == key.public_key()
+    assert certs[1].subject == ca.ca_cert.subject
+    assert response.headers["x-certificate-name"] == "device-7"
+    replay = http.post("/enroll", content=csr, headers={"Authorization": f"Bearer {token}"})
+    assert replay.status_code == 401
+
+
+@pytest.mark.parametrize("auth", [None, "Basic abc", "Bearer", "Bearer ihm_wrong"])
+def test_enrollment_without_a_valid_token_is_refused(http: httpx.Client, auth: str | None):
+    headers = {"Authorization": auth} if auth else {}
+    response = http.post("/enroll", content=_csr()[1], headers=headers)
+    assert response.status_code == 401
+    assert "error" in response.json()
+
+
+def test_a_malformed_csr_is_a_400(ca: CertificateAuthority, http: httpx.Client):
+    token = ca.create_token("device-7", "client")
+    response = http.post("/enroll", content=b"junk", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 400
+
+
+# ----- identity through the proxy headers --------------------------------------------------------
+
+
+def test_whoami_echoes_the_identity_forwarded_by_the_proxy(
+    ca: CertificateAuthority, http: httpx.Client
+):
+    alice = ca.issue_client("alice")
+    response = http.post("/whoami", content=b"hi", headers=_forwarded(alice))
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["name"], body["role"], body["serial"]) == ("alice", "client", f"{alice.serial:x}")
+    assert (body["method"], body["body_bytes"]) == ("POST", 2)
+
+
+def test_whoami_without_a_verified_client_is_401(ca: CertificateAuthority, http: httpx.Client):
+    alice = ca.issue_client("alice")
+    assert http.get("/whoami").status_code == 401
+    assert http.get("/whoami", headers=_forwarded(alice, "FAILED:revoked")).status_code == 401
+
+
+def test_identity_headers_from_an_untrusted_address_are_refused(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    runner = make_runner(ca, trusted_proxies=("10.0.0.0/8",))
+    with RunningService(runner) as service, httpx.Client(base_url=service.public_url) as http:
+        response = http.get("/whoami", headers=_forwarded(alice))
+    assert response.status_code == 403
+
+
+def test_x_forwarded_for_cannot_make_a_request_look_trusted(ca: CertificateAuthority):
+    """uvicorn's proxy-header rewriting is off: the real TCP peer decides trust."""
+    alice = ca.issue_client("alice")
+    runner = make_runner(ca, trusted_proxies=("10.0.0.0/8",))
+    with RunningService(runner) as service, httpx.Client(base_url=service.public_url) as http:
+        headers = {**_forwarded(alice), "X-Forwarded-For": "10.1.2.3"}
+        assert http.get("/whoami", headers=headers).status_code == 403
+
+
+# ----- renewal -----------------------------------------------------------------------------------
+
+
+def test_a_client_renews_inside_the_window_with_a_new_key(
+    ca: CertificateAuthority, http: httpx.Client
+):
+    alice = ca.issue_client("alice", days=5)
+    key, csr = _csr()
+    response = http.post("/renew", content=csr, headers=_forwarded(alice))
+    assert response.status_code == 201, response.text
+    new = x509.load_pem_x509_certificates(response.content)[0]
+    assert new.public_key() == key.public_key()
+    assert new.serial_number != alice.serial
+
+
+def test_renewal_outside_the_window_is_403_with_the_date_it_opens(
+    ca: CertificateAuthority, http: httpx.Client
+):
+    alice = ca.issue_client("alice", days=30)
+    response = http.post("/renew", content=_csr()[1], headers=_forwarded(alice))
+    assert response.status_code == 403
+    assert "renewal opens" in response.json()["error"]
+
+
+def test_renewal_without_a_client_certificate_is_401(http: httpx.Client):
+    assert http.post("/renew", content=_csr()[1]).status_code == 401
+
+
+# ----- limits and errors -------------------------------------------------------------------------
+
+
+def test_an_oversized_body_is_refused_with_413(ca: CertificateAuthority, http: httpx.Client):
+    token = ca.create_token("big", "client")
+    headers = {"Authorization": f"Bearer {token}"}
+    assert http.post("/enroll", content=b"x" * 70_000, headers=headers).status_code == 413
+
+    def chunks() -> Iterator[bytes]:
+        for _ in range(20):
+            yield b"x" * 8192
+
+    assert http.post("/enroll", content=chunks(), headers=headers).status_code == 413
+    # The token was not used up by the refused requests.
+    assert http.post("/enroll", content=_csr()[1], headers=headers).status_code == 201
+
+
+def test_a_body_that_never_arrives_gets_408(service: RunningService):
+    port = service.runner.ports["public"]
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
+        conn.sendall(
+            b"POST /enroll HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer t\r\n"
+            b"Content-Length: 100\r\n\r\n"
+        )  # and then nothing
+        response = conn.recv(4096)
+    assert response.startswith(b"HTTP/1.1 408")
+
+
+def test_an_unexpected_error_still_gets_an_answer_and_the_service_keeps_going(
+    ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
+):
+    def broken(self: CA, token: str, csr: bytes) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(CA, "enroll", broken)
+    response = http.post("/enroll", content=b"x", headers={"Authorization": "Bearer t"})
+    assert response.status_code == 500
+    monkeypatch.undo()
+    assert http.get("/health").status_code == 200
+
+
+# ----- lifecycle ---------------------------------------------------------------------------------
+
+
+def test_a_port_in_use_is_a_clear_error(ca: CertificateAuthority):
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        runner = make_runner(ca)
+        runner.public = ("127.0.0.1", taken.getsockname()[1])
+        with pytest.raises(IcanhazError, match="cannot listen"):
+            asyncio.run(runner.run())
+
+
+def test_the_admin_api_refuses_to_listen_beyond_loopback(ca: CertificateAuthority):
+    ca.issue_server("admin-api", ["127.0.0.1"])
+    runner = make_runner(ca, admin_cert="admin-api")
+    runner.admin = ("0.0.0.0", 0)  # noqa: S104 - checking that this is refused
+    with pytest.raises(IcanhazError, match="only listens on loopback"):
+        asyncio.run(runner.run())
+
+
+def test_a_stop_request_ends_the_service_cleanly(ca: CertificateAuthority):
+    running = RunningService(make_runner(ca)).__enter__()
+    running.runner.request_stop()
+    assert running.wait_stopped() == 0
+
+
+def _wait_for(condition: object, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():  # type: ignore[operator]
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# ----- CRL refresh -------------------------------------------------------------------------------
+
+
+def _crl_next_update(http: httpx.Client) -> dt.datetime:
+    return dt.datetime.fromisoformat(http.get("/health").json()["crl_next_update"])
+
+
+def test_a_crl_close_to_expiry_is_republished_automatically(
+    ca: CertificateAuthority, http: httpx.Client
+):
+    ca.crl(days=2)  # now due: less than two thirds of the 30-day lifetime left
+    later = dt.datetime.now(dt.UTC) + dt.timedelta(days=20)
+
+    def served_next_update() -> dt.datetime:
+        crl = x509.load_pem_x509_crl(http.get("/crl.pem").content)
+        assert crl.next_update_utc is not None
+        return crl.next_update_utc
+
+    assert _wait_for(lambda: served_next_update() > later)
+    assert _wait_for(lambda: _crl_next_update(http) > later)
+
+
+def test_a_failing_crl_refresh_shows_in_health_and_the_service_keeps_serving(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    ca.crl(days=1)  # expires within a day: due, and "failing" if it cannot be replaced
+
+    def disk_full(self: CA, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(CA, "crl", disk_full)
+    with (
+        RunningService(make_runner(ca)) as service,
+        httpx.Client(base_url=service.public_url) as http,
+    ):
+        assert _wait_for(lambda: http.get("/health").status_code == 503)
+        body = http.get("/health").json()
+        assert body["status"] == "failing"
+        assert "No space left" in body["crl_last_error"]
+        assert http.get("/ca.crt").status_code == 200
+
+
+def test_an_unexpected_crash_of_the_crl_task_stops_the_service(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    real = CAService.refresh_crl_if_due
+    calls = {"n": 0}
+
+    async def crash_after_start(self: CAService) -> bool:
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("bug in the refresh loop")
+        return await real(self)
+
+    monkeypatch.setattr(CAService, "refresh_crl_if_due", crash_after_start)
+    running = RunningService(make_runner(ca)).__enter__()
+    assert running.wait_stopped() == 1

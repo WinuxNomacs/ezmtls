@@ -1,0 +1,184 @@
+"""The service's single owner of the CA: every CA operation runs on one worker thread.
+
+The CA's methods are synchronous (CPU-bound signing, small file writes, SQLite), so they run off the
+event loop, one at a time, on a dedicated thread that also opened the CA (SQLite connections belong
+to the thread that made them). Requests never wait on a lock held by slow work in the loop.
+"""
+
+import asyncio
+import contextlib
+import datetime as dt
+import functools
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TypeVar
+
+from icanhazmtls import _x509
+from icanhazmtls.ca import CertificateAuthority
+from icanhazmtls.errors import IcanhazError
+
+log = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+@dataclass
+class ServiceConfig:
+    home: Path
+    ca_passphrase: str
+    renew_window_days: float = 10.0
+    """Clients may renew within this many days of expiry."""
+    revoke_on_renew: bool = False
+    """Revoke the old certificate when a client renews (default: let it expire)."""
+    crl_days: int = 30
+    """Lifetime of each published intermediate CRL."""
+    crl_check_interval: float = 3600.0
+    """Seconds between checks whether the CRL needs republishing."""
+    max_body_bytes: int = 64 * 1024
+    body_timeout: float = 10.0
+    trusted_proxies: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
+
+
+@dataclass
+class CRLHealth:
+    next_update: dt.datetime | None = None
+    last_published: dt.datetime | None = None
+    last_error: str | None = None
+    consecutive_failures: int = 0
+
+
+@dataclass
+class CAService:
+    """Owns the CA for the lifetime of the service process."""
+
+    config: ServiceConfig
+    crl: CRLHealth = field(default_factory=CRLHealth)
+    _listeners: list[Callable[[], None]] = field(default_factory=lambda: [])
+    _executor: ThreadPoolExecutor = field(
+        default_factory=lambda: ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="icanhazmtls-ca"
+        )
+    )
+    _ca: CertificateAuthority | None = None
+    _crl_mtime: int = 0
+
+    # ----- lifecycle ---------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        """Open the CA (unlocking the intermediate key) and publish a CRL if one is due."""
+        self._ca = await self._run(
+            CertificateAuthority.open, self.config.home, ca_passphrase=self.config.ca_passphrase
+        )
+        if self._ca.inventory_rebuilt:
+            log.warning("the CA inventory was rebuilt from the files on disk at start")
+        self.crl.next_update = (await self._run(self._ca.crl_expiry))[0]
+        self._crl_mtime = self._ca.ca_crl_path.stat().st_mtime_ns
+        try:
+            await self.refresh_crl_if_due()
+        except (OSError, IcanhazError) as exc:
+            # Start anyway while the current CRL is valid; /health shows the problem.
+            log.error("publishing the CRL at start failed (%s); will retry", exc)
+
+    async def stop(self) -> None:
+        if self._ca is not None:
+            ca, self._ca = self._ca, None
+            await self._run(ca.close)
+        self._executor.shutdown(wait=True)
+
+    @property
+    def ca(self) -> CertificateAuthority:
+        if self._ca is None:
+            raise IcanhazError("the CA service is not running")
+        return self._ca
+
+    def on_crl_change(self, callback: Callable[[], None]) -> None:
+        """Call `callback` (in the event loop) after a new CRL is published."""
+        self._listeners.append(callback)
+
+    async def _run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._executor, functools.partial(fn, *args, **kwargs))
+
+    async def call(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Run a CA operation on the CA thread. Listeners are told if the CRL may have changed."""
+        before = self.ca.ca_crl_path.stat().st_mtime_ns
+        try:
+            return await self._run(fn, *args, **kwargs)
+        finally:
+            if self.ca.ca_crl_path.stat().st_mtime_ns != before:
+                self._crl_published()
+
+    # ----- CRL refresh -------------------------------------------------------------------------
+
+    def _crl_due(self) -> bool:
+        next_update, _ = self.ca.crl_expiry()
+        remaining = next_update - _x509.now()
+        # Republish once a third of the lifetime has passed: two thirds stay as a safety margin.
+        return remaining < dt.timedelta(days=self.config.crl_days) * 2 / 3
+
+    async def refresh_crl_if_due(self) -> bool:
+        if not await self._run(self._crl_due):
+            self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]
+            return False
+        await self.publish_crl()
+        return True
+
+    async def publish_crl(self) -> None:
+        try:
+            next_update = await self._run(self.ca.crl, days=self.config.crl_days)
+        except Exception as exc:
+            self.crl.last_error = f"{type(exc).__name__}: {exc}"
+            self.crl.consecutive_failures += 1
+            raise
+        self.crl.next_update = next_update
+        self.crl.last_published = _x509.now()
+        self.crl.last_error = None
+        self.crl.consecutive_failures = 0
+        self._crl_published()
+
+    def _crl_published(self) -> None:
+        with contextlib.suppress(OSError):
+            self._crl_mtime = self.ca.ca_crl_path.stat().st_mtime_ns
+        for callback in self._listeners:
+            try:
+                callback()
+            except Exception:
+                # A listener that cannot reload keeps serving its previous context; say so loudly.
+                log.exception("could not apply the new CRL to a listener")
+
+    async def crl_loop(self) -> None:
+        """Keep the CRL fresh. Errors are recorded (and shown by /health) and retried; anything
+        unexpected escapes so the supervisor stops the service rather than serve a stale CRL."""
+        while True:
+            await asyncio.sleep(self.config.crl_check_interval)
+            try:
+                await self.refresh_crl_if_due()
+                # A CRL published outside the service (the CLI revoking on this host) is picked up.
+                mtime = self.ca.ca_crl_path.stat().st_mtime_ns
+                if mtime != self._crl_mtime:
+                    self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]
+                    self._crl_published()
+            except (OSError, IcanhazError) as exc:
+                log.error("publishing the CRL failed (%s); will retry", exc)
+
+    def health(self) -> tuple[int, dict[str, Any]]:
+        """HTTP status and body for /health: 503 when the CRL is about to expire or failing."""
+        now = _x509.now()
+        next_update = self.crl.next_update
+        body: dict[str, Any] = {
+            "status": "ok",
+            "crl_next_update": next_update.isoformat() if next_update else None,
+            "crl_last_published": self.crl.last_published.isoformat()
+            if self.crl.last_published
+            else None,
+            "crl_last_error": self.crl.last_error,
+        }
+        if next_update is None or next_update - now < dt.timedelta(days=1):
+            body["status"] = "failing"
+            return 503, body
+        if self.crl.last_error:
+            body["status"] = "degraded"
+        return 200, body

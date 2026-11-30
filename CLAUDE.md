@@ -16,7 +16,14 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 
 ## Structure
 - `src/icanhazmtls/` - the package. The CLI is a thin layer over the library API; logic goes in the library.
-- `tests/` - pytest. Tests name behaviours as sentences.
+  `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `service/` (CA service: Starlette +
+  uvicorn, optional extra `server`; the dev group installs it).
+- `tests/` - pytest. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
+  random ports (`tests/service_harness.py`); never bind other interfaces in tests.
+
+## Checks beyond pytest (skills)
+- `.claude/skills/check-ca-service/` - runs the real `icanhazmtls serve` process against a throwaway CA and
+  stops it by PID. Run it after changing the service, runner or `serve` command.
 
 ## Rules specific to this repo
 - **Never commit key material.** Tests generate throwaway CAs and certificates at runtime in temp dirs;
@@ -26,6 +33,11 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   `uv.lock` pins exact versions for development; dev tools are pinned exactly in `pyproject.toml`.
 - **Secure defaults:** ECDSA P-256, TLS 1.3 minimum, strict EKUs (server = serverAuth, client = clientAuth),
   encrypted CA keys, 0600 key files. Durations are the developer's choice; defaults are short.
+- **The service's CA object belongs to one thread:** every CA call in `service/` goes through
+  `CAService.call` (SQLite connections are bound to the thread that opened them).
+- **uvicorn internals are relied on in one place:** `service/runner.py` `_PeerAwareH11` puts the client
+  certificate into the request scope (uvicorn has no ASGI TLS extension). Re-check it whenever uvicorn
+  is upgraded; the direct-mode and admin tests fail if it breaks.
 
 ## What a push publishes
 Nothing yet: there are no GitHub Actions workflows. Publishing to PyPI will be a tag-triggered workflow (added

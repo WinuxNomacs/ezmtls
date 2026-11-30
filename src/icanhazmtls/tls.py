@@ -32,6 +32,7 @@ __all__ = [
     "DEFAULT_TRUSTED_PROXIES",
     "PeerIdentity",
     "PeerNotVerifiedError",
+    "ReloadableServerContext",
     "UntrustedProxyError",
     "client_context",
     "peer_identity",
@@ -50,8 +51,8 @@ CLIENT_CERT_HEADER = "X-SSL-Client-Cert"  # nginx $ssl_client_escaped_cert: URL-
 DEFAULT_TRUSTED_PROXIES = ("127.0.0.1/32", "::1/128")
 
 _PKCS12_SUFFIXES = {".p12", ".pfx"}
-_CLIENT_URN = "urn:icanhazmtls:client:"
-_ADMIN_URN = "urn:icanhazmtls:admin:"
+_CLIENT_URN = _x509.CLIENT_URN_PREFIX
+_ADMIN_URN = _x509.ADMIN_URN_PREFIX
 
 
 class PeerNotVerifiedError(IcanhazError):
@@ -112,6 +113,60 @@ def server_context(
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
     _load_identity(ctx, cert, key, key_passphrase)
     return ctx
+
+
+class ReloadableServerContext:
+    """A server context whose certificate and CRL can be reloaded while the server keeps running.
+
+    Hand `context` to the server once. After a new CRL is published (or the certificate renewed),
+    call `reload()`: new handshakes use the fresh files; open connections are not affected. This
+    works by switching each new connection to the latest context in the TLS server-name callback,
+    which runs for every handshake, with or without SNI.
+    """
+
+    def __init__(
+        self,
+        cert: StrPath,
+        key: StrPath | None = None,
+        *,
+        ca: StrPath,
+        crl: StrPath | None = None,
+        key_passphrase: Passphrase | None = None,
+        require_client_cert: bool = True,
+        minimum_version: ssl.TLSVersion = ssl.TLSVersion.TLSv1_3,
+    ) -> None:
+        self._build_args = (
+            cert,
+            key,
+            ca,
+            crl,
+            key_passphrase,
+            require_client_cert,
+            minimum_version,
+        )
+        self.context = self._build()
+        self._current = self.context
+        self.context.sni_callback = self._select
+
+    def _build(self) -> ssl.SSLContext:
+        cert, key, ca, crl, passphrase, require, minimum = self._build_args
+        return server_context(
+            cert,
+            key,
+            ca=ca,
+            crl=crl,
+            key_passphrase=passphrase,
+            require_client_cert=require,
+            minimum_version=minimum,
+        )
+
+    def reload(self) -> None:
+        """Load the files again. If that fails, the previous context stays in use and the error
+        is raised."""
+        self._current = self._build()
+
+    def _select(self, conn: ssl.SSLObject, server_name: str | None, ctx: ssl.SSLContext) -> None:
+        conn.context = self._current
 
 
 def _load_identity(

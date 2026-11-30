@@ -241,3 +241,35 @@ def test_the_fingerprint_is_the_sha256_of_the_certificate(ca: CertificateAuthori
     identity = tls.peer_identity_from_headers(_headers(alice.cert_path.read_bytes()), "127.0.0.1")
     der = load_cert(alice.cert_path).public_bytes(serialization.Encoding.DER)
     assert identity.fingerprint_sha256 == hashlib.sha256(der).hexdigest()
+
+
+# ----- ReloadableServerContext -------------------------------------------------------------------
+
+
+def test_a_reloaded_server_context_applies_a_new_crl_without_a_restart(ca: CertificateAuthority):
+    server = ca.issue_server("web", ["127.0.0.1"])
+    alice = ca.issue_client("alice")
+    reloadable = tls.ReloadableServerContext(
+        server.fullchain_path, server.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path
+    )
+    client = client_context(ca.root_cert_path, alice)
+    assert handshake(reloadable.context, client, "127.0.0.1").ok  # no SNI for an IP address
+    ca.revoke("alice")
+    assert handshake(reloadable.context, client, "127.0.0.1").ok  # old CRL still loaded
+    reloadable.reload()
+    result = handshake(reloadable.context, client, "127.0.0.1")
+    assert result.server_error is not None and "revoked" in str(result.server_error)
+
+
+def test_a_failed_reload_keeps_the_previous_context(ca: CertificateAuthority, tmp_path: Path):
+    server = ca.issue_server("web", ["localhost"])
+    alice = ca.issue_client("alice")
+    crl = tmp_path / "crl.pem"
+    crl.write_bytes(ca.crl_bundle_path.read_bytes())
+    reloadable = tls.ReloadableServerContext(
+        server.fullchain_path, server.key_path, ca=ca.root_cert_path, crl=crl
+    )
+    crl.write_text("not a crl")
+    with pytest.raises(ssl.SSLError):
+        reloadable.reload()
+    assert handshake(reloadable.context, client_context(ca.root_cert_path, alice)).ok

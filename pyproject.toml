@@ -21,8 +21,15 @@ dependencies = [
 [project.scripts]
 icanhazmtls = "icanhazmtls.cli:main"
 
+[project.optional-dependencies]
+server = [
+    "starlette>=1.10.0",
+    "uvicorn>=0.55.0",
+]
+
 [dependency-groups]
 dev = [
+    "icanhazmtls[server]",
     "aiohttp==3.14.5",
     "httpx==0.29.0",
     "prek==0.5.12",
@@ -48,6 +55,8 @@ select = ["E", "F", "W", "I", "UP", "B", "S"]
 [tool.ruff.lint.per-file-ignores]
 # S105/S106: fixed passphrases protect throwaway keys generated per test run.
 "tests/**" = ["S101", "S105", "S106"]
+# Dev check scripts: asserts report failed steps; they run the CLI and use scratch passphrases.
+".claude/skills/**" = ["S101", "S105", "S603", "S607"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

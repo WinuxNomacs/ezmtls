@@ -124,6 +124,11 @@ def main(home: Path | None) -> None:
 @click.option("--root-days", default=DEFAULT_ROOT_DAYS, show_default=True, type=click.IntRange(1))
 @click.option("--ca-days", default=DEFAULT_CA_DAYS, show_default=True, type=click.IntRange(1))
 @click.option("--crl-days", default=DEFAULT_CRL_DAYS, show_default=True, type=click.IntRange(1))
+@click.option(
+    "--crl-url",
+    help="Base URL where the CRLs are published (e.g. http://ca.internal, the CA service);"
+    " certificates then name it. Fixed for the life of the CA.",
+)
 @click.pass_context
 def init(
     ctx: click.Context,
@@ -134,6 +139,7 @@ def init(
     root_days: int,
     ca_days: int,
     crl_days: int,
+    crl_url: str | None,
 ) -> None:
     """Create a new CA (root and intermediate) in the CA folder."""
     home = _home(ctx)
@@ -152,6 +158,7 @@ def init(
         root_days=root_days,
         ca_days=ca_days,
         crl_days=crl_days,
+        crl_url=crl_url,
     ) as ca:
         click.echo(f"Created CA {name!r} in {ca.home}")
         click.echo(f"  trust anchor (give to clients and servers): {ca.root_cert_path}")
@@ -176,6 +183,17 @@ def issue_server(
     """Issue a certificate for a TLS server."""
     ca = _open(ctx, unlock=True)
     _report(ca.issue_server(name, sans, days=days, key_passphrase=_key_passphrase(encrypt_key)))
+
+
+@issue.command("admin")
+@click.argument("name")
+@click.option("--days", default=DEFAULT_CLIENT_DAYS, show_default=True, type=click.IntRange(1))
+@click.option("--encrypt-key", is_flag=True, help="Encrypt the private key with a passphrase.")
+@click.pass_context
+def issue_admin(ctx: click.Context, name: str, days: int, encrypt_key: bool) -> None:
+    """Issue an admin client certificate for the CA service's loopback admin API."""
+    ca = _open(ctx, unlock=True)
+    _report(ca.issue_admin(name, days=days, key_passphrase=_key_passphrase(encrypt_key)))
 
 
 @issue.command("client")
@@ -391,3 +409,160 @@ def connect(
         click.echo(result.data[:max_body].decode("utf-8", errors="replace"))
         if len(result.data) > max_body:
             click.echo(f"... ({len(result.data) - max_body} more bytes)")
+
+
+@main.group(cls=_Group)
+def token() -> None:
+    """One-time enrollment tokens for the CA service."""
+
+
+@token.command("create")
+@click.argument("name")
+@click.option("--profile", type=click.Choice(["server", "client"]), required=True)
+@click.option("--san", "sans", multiple=True, help="DNS name or IP the certificate will carry.")
+@click.option("--days", type=click.IntRange(1), help="Certificate lifetime (default 90 / 30).")
+@click.option("--valid-hours", default=24.0, show_default=True, type=click.FloatRange(min=0.01))
+@click.pass_context
+def token_create(
+    ctx: click.Context,
+    name: str,
+    profile: str,
+    sans: tuple[str, ...],
+    days: int | None,
+    valid_hours: float,
+) -> None:
+    """Create a single-use token with which NAME can enroll through the service.
+
+    The certificate's names are fixed here. The token is printed once and not stored.
+    """
+    ca = _open(ctx, unlock=False)
+    value = ca.create_token(name, profile, sans=sans, days=days, valid_hours=valid_hours)
+    click.echo(value)
+    click.echo(
+        f"single use, valid for {valid_hours:g} hours: POST a CSR to /enroll with"
+        f" 'Authorization: Bearer <token>'",
+        err=True,
+    )
+
+
+def _address(value: str, what: str) -> tuple[str, int]:
+    host, sep, port = value.rpartition(":")
+    host = host.strip("[]")
+    if not sep or not port.isdigit() or not host:
+        raise click.BadParameter(f"use HOST:PORT (an IP address), not {value!r}", param_hint=what)
+    return host, int(port)
+
+
+def _service_passphrase(passphrase_file: Path | None) -> str:
+    if passphrase_file is not None:
+        value = passphrase_file.read_text(encoding="utf-8").strip()
+        if not value:
+            raise click.UsageError(f"{passphrase_file} is empty")
+        return value
+    return _passphrase(CA_ENV, "CA passphrase")
+
+
+@main.command()
+@click.option("--listen", default="127.0.0.1:8080", show_default=True, help="Public listener.")
+@click.option(
+    "--tls-cert",
+    help="Serve mTLS directly with this server certificate (development; default: plain HTTP"
+    " behind nginx, client identity from its headers).",
+)
+@click.option(
+    "--trusted-proxy",
+    "trusted_proxies",
+    multiple=True,
+    help="Address or CIDR of the proxy whose identity headers are believed (default: loopback).",
+)
+@click.option("--admin-listen", help="Admin API listener, loopback only (e.g. 127.0.0.1:8443).")
+@click.option("--admin-cert", help="Server certificate for the admin listener.")
+@click.option("--renew-window-days", default=10.0, show_default=True, type=click.FloatRange(0))
+@click.option("--revoke-on-renew", is_flag=True, help="Revoke a certificate when it is renewed.")
+@click.option("--crl-days", default=30, show_default=True, type=click.IntRange(2))
+@click.option(
+    "--ca-passphrase-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help=f"Read the CA passphrase from this file (else {CA_ENV}, else a prompt).",
+)
+@click.option(
+    "--log-level",
+    default="info",
+    show_default=True,
+    type=click.Choice(["debug", "info", "warning", "error"]),
+)
+@click.pass_context
+def serve(
+    ctx: click.Context,
+    listen: str,
+    tls_cert: str | None,
+    trusted_proxies: tuple[str, ...],
+    admin_listen: str | None,
+    admin_cert: str | None,
+    renew_window_days: float,
+    revoke_on_renew: bool,
+    crl_days: int,
+    ca_passphrase_file: Path | None,
+    log_level: str,
+) -> None:
+    """Run the CA service (needs: pip install icanhazmtls[server]).
+
+    Serves the CA certificates and CRLs, enrollment with tokens, renewal for clients holding a
+    current certificate, and /whoami. Keeps the CRL fresh by itself.
+    """
+    import asyncio
+    import logging
+
+    try:
+        from icanhazmtls.service.core import ServiceConfig
+        from icanhazmtls.service.runner import ServiceRunner
+    except ImportError as exc:
+        raise click.ClickException(
+            f"the CA service needs extra packages: pip install 'icanhazmtls[server]' ({exc.name})"
+        ) from exc
+    logging.basicConfig(
+        level=log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    if (admin_listen is None) != (admin_cert is None):
+        raise click.UsageError("--admin-listen and --admin-cert go together")
+    config = ServiceConfig(
+        home=_home(ctx),
+        ca_passphrase=_service_passphrase(ca_passphrase_file),
+        renew_window_days=renew_window_days,
+        revoke_on_renew=revoke_on_renew,
+        crl_days=crl_days,
+        trusted_proxies=trusted_proxies or ServiceConfig.trusted_proxies,
+    )
+    runner = ServiceRunner(
+        config,
+        public=_address(listen, "--listen"),
+        public_tls_cert=tls_cert,
+        admin=_address(admin_listen, "--admin-listen") if admin_listen else None,
+        admin_cert=admin_cert,
+    )
+    ctx.exit(asyncio.run(runner.run()))
+
+
+@main.command()
+@click.option("--listen", default="127.0.0.1:9443", show_default=True)
+@click.option("--cert", "cert_name", required=True, help="Server certificate name in the CA.")
+@click.option("--idle-timeout", default=60.0, show_default=True, type=click.FloatRange(1))
+@click.pass_context
+def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -> None:
+    """Raw TCP mTLS echo server for testing non-HTTP clients.
+
+    Sends the verified client identity as one JSON line, then echoes each line back.
+    """
+    import asyncio
+    import logging
+
+    from icanhazmtls.service.echo import EchoServer
+
+    logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    host, port = _address(listen, "--listen")
+    server = EchoServer(_home(ctx), cert_name, idle_timeout=idle_timeout)
+    click.echo(f"echo server on {host}:{port}; Ctrl+C to stop", err=True)
+    try:
+        asyncio.run(server.serve(host, port))
+    except KeyboardInterrupt:
+        pass

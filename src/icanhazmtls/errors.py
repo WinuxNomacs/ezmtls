@@ -35,3 +35,11 @@ class UnknownCertificateError(IcanhazError):
 
 class NameNotPermittedError(IcanhazError):
     """A subject alternative name falls outside the CA's name constraints."""
+
+
+class TokenRejectedError(IcanhazError):
+    """An enrollment token is unknown, already used or expired."""
+
+
+class RenewalRefusedError(IcanhazError):
+    """A renewal request does not meet the renewal policy (window, revocation, key reuse...)."""
