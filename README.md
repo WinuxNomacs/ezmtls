@@ -259,8 +259,8 @@ certificate's key is what keeps them out: keep it private.
 
 ### What the service looks after
 - **CRLs stay fresh:** it republishes the CRL when a third of its lifetime has passed, and revocations made
-  through the service or with the CLI on the same host reach its own TLS listeners at once (new
-  connections). A failure to publish shows in `/health`; it keeps retrying.
+  through the service reach its own TLS listeners at once, and those made with the CLI on the same host
+  within 5 seconds (new connections). A failure to publish shows in `/health`; it keeps retrying.
 - **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
   intermediate key is unlocked.
 - **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and

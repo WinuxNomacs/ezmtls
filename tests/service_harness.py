@@ -19,7 +19,12 @@ def make_runner(
     admin_cert: str | None = None,
     **config: object,
 ) -> ServiceRunner:
-    settings: dict[str, object] = {"crl_check_interval": 0.2, "body_timeout": 2.0, **config}
+    settings: dict[str, object] = {
+        "crl_check_interval": 0.2,
+        "crl_watch_interval": 0.2,
+        "body_timeout": 2.0,
+        **config,
+    }
     service_config = ServiceConfig(home=ca.home, ca_passphrase=CA_PASS, **settings)  # type: ignore[arg-type]
     return ServiceRunner(
         service_config,
