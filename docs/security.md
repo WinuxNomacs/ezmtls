@@ -31,6 +31,14 @@ What ezmtls protects, what it relies on you to protect, and the defaults it choo
 - **Identities are assigned by the CA, never requested.** A signed CSR contributes only DNS names and IP
   addresses; a certificate carrying more than one ezmtls identity is not accepted as anyone.
 
+## Write access to the CA folder
+
+Anyone who can write to the CA folder can delete the inventory and restore old files. A rebuild only
+trusts what the intermediate signed and merges every CRL copy, so planting certificates or restoring one
+old CRL does not work, but replacing *every* CRL copy with an older genuine one cannot be told apart
+from the files alone. Keep the folder writable only by the CA's owner (and the CA service's user), and
+back it up.
+
 ## Revocation
 
 Revocation uses CRLs. A server that checks CRLs rejects **every** client once the CRL is past its expiry,

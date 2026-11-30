@@ -29,6 +29,7 @@ from types import TracebackType
 from typing import Any, Literal, Self, cast
 
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.asymmetric.types import (
     CertificateIssuerPrivateKeyTypes,
@@ -835,17 +836,21 @@ class CertificateAuthority:
     # ----- recovery ----------------------------------------------------------------------------
 
     def _rebuild_inventory(self) -> None:
-        """Recreate the inventory from issued/ and the last intermediate CRL (with revocations)."""
+        """Recreate the inventory from issued/ and the intermediate's CRLs (with revocations).
+
+        Only files signed by the intermediate count: certificates must be issued by it, and CRLs
+        signed by it. Revocations are merged from every copy of the CRL the CA keeps and the CRL
+        number never goes backwards, so restoring one old copy cannot un-revoke a certificate.
+        """
         revocations: dict[int, tuple[dt.datetime, str]] = {}
-        if self.ca_crl_path.is_file():
-            crl = x509.load_pem_x509_crl(self.ca_crl_path.read_bytes())
+        for crl in self._genuine_crls():
             number = crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
             self._inventory.set_crl_number_at_least(number)
             for entry in crl:
                 reason = _reason_of(entry)
-                revocations[entry.serial_number] = (
-                    entry.revocation_date_utc,
-                    reason.name if reason else "unspecified",
+                revocations.setdefault(
+                    entry.serial_number,
+                    (entry.revocation_date_utc, reason.name if reason else "unspecified"),
                 )
         issued = self.home / "issued"
         folders = sorted(p for p in issued.iterdir() if p.is_dir()) if issued.is_dir() else []
@@ -861,7 +866,10 @@ class CertificateAuthority:
                 if not path.is_file():
                     continue
                 cert = x509.load_pem_x509_certificate(path.read_bytes())
-                if cert.issuer != self.ca_cert.subject:
+                try:
+                    cert.verify_directly_issued_by(self.ca_cert)
+                except (ValueError, TypeError, InvalidSignature):
+                    log.warning("skipping %s: not issued by this CA's intermediate", path)
                     continue
                 profile = _profile_of(cert)
                 if profile is None or self._inventory.by_serial(cert.serial_number) is not None:
@@ -880,6 +888,35 @@ class CertificateAuthority:
                     revoked_at=revoked_at,
                     reason=reason,
                 )
+
+    def _genuine_crls(self) -> Sequence[x509.CertificateRevocationList]:
+        """Every intermediate CRL in the CA folder that the intermediate really signed."""
+        sources = [
+            self.ca_crl_path,
+            self.crl_bundle_path,
+            self.public_dir / "crl.pem",
+            self.public_dir / "crl-bundle.pem",
+        ]
+        found: list[x509.CertificateRevocationList] = []
+        for path in sources:
+            if not path.is_file():
+                continue
+            for block in _PEM_CRL.findall(path.read_bytes()):
+                try:
+                    crl = x509.load_pem_x509_crl(block)
+                except ValueError:
+                    log.warning("skipping an unreadable CRL in %s", path)
+                    continue
+                if crl.issuer != self.ca_cert.subject:
+                    continue  # the root's CRL in a bundle
+                if not crl.is_signature_valid(cast(Any, self.ca_cert.public_key())):
+                    log.warning("skipping a CRL in %s: not signed by the intermediate", path)
+                    continue
+                found.append(crl)
+        return found
+
+
+_PEM_CRL = re.compile(rb"-----BEGIN X509 CRL-----.+?-----END X509 CRL-----", re.DOTALL)
 
 
 def _load_settings(home: Path) -> dict[str, Any]:
