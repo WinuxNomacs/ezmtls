@@ -12,13 +12,17 @@ from icanhazmtls.errors import IcanhazError
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+# 1: certificates. 2: + enrollment tokens (created on open; older files are upgraded in place).
+SCHEMA_VERSION = 2
 
-_SCHEMA = """
+_META = """
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+"""
+
+_SCHEMA = """
 CREATE TABLE IF NOT EXISTS certificates (
     serial     TEXT PRIMARY KEY,           -- lower-case hex
     name       TEXT NOT NULL,
@@ -33,6 +37,16 @@ CREATE TABLE IF NOT EXISTS certificates (
     reason     TEXT
 );
 CREATE INDEX IF NOT EXISTS certificates_name ON certificates (name);
+CREATE TABLE IF NOT EXISTS tokens (
+    token_hash TEXT PRIMARY KEY,           -- SHA-256 of the token; the token itself is never stored
+    name       TEXT NOT NULL,
+    profile    TEXT NOT NULL,
+    sans       TEXT NOT NULL,              -- JSON list: the names the certificate will carry
+    days       INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at    TEXT
+);
 """
 
 
@@ -79,6 +93,15 @@ def _record(row: sqlite3.Row) -> Record:
     )
 
 
+@dataclass(frozen=True)
+class TokenRecord:
+    name: str
+    profile: str
+    sans: tuple[str, ...]
+    days: int
+    expires_at: dt.datetime
+
+
 class Inventory:
     """One connection to the inventory database. Each public method is one transaction."""
 
@@ -109,19 +132,21 @@ class Inventory:
             conn.row_factory = sqlite3.Row
             if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise sqlite3.DatabaseError("integrity check failed")
-            conn.executescript(_SCHEMA)
+            conn.executescript(_META)
             with closing(conn.execute("SELECT value FROM meta WHERE key = 'schema'")) as cur:
                 row = cur.fetchone()
-            if row is None:
-                conn.execute(
-                    "INSERT INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA_VERSION),)
-                )
-            elif int(row[0]) != SCHEMA_VERSION:
-                # Not corruption: probably written by a newer version. Never move it aside.
+            if row is not None and int(row[0]) > SCHEMA_VERSION:
+                # Not corruption: written by a newer version. Never move it aside or change it.
                 raise IcanhazError(
                     f"{path} uses inventory format {row[0]}; this version of icanhazmtls"
                     f" understands format {SCHEMA_VERSION}: upgrade icanhazmtls"
                 )
+            conn.executescript(_SCHEMA)
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('schema', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(SCHEMA_VERSION),),
+            )
         except BaseException:
             conn.close()
             raise
@@ -212,6 +237,59 @@ class Inventory:
                 (_ts(at), reason, format(serial, "x")),
             )
             return cur.rowcount == 1
+
+    def add_token(
+        self,
+        *,
+        token_hash: str,
+        name: str,
+        profile: str,
+        sans: list[str],
+        days: int,
+        created_at: dt.datetime,
+        expires_at: dt.datetime,
+    ) -> None:
+        with self._tx():
+            self._conn.execute(
+                "INSERT INTO tokens (token_hash, name, profile, sans, days, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    token_hash,
+                    name,
+                    profile,
+                    json.dumps(sans),
+                    days,
+                    _ts(created_at),
+                    _ts(expires_at),
+                ),
+            )
+
+    def take_token(self, token_hash: str, at: dt.datetime) -> TokenRecord | None:
+        """Mark an unused, unexpired token used and return it, in one transaction (single use)."""
+        with self._tx():
+            row = self._conn.execute(
+                "SELECT * FROM tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+                (token_hash, _ts(at)),
+            ).fetchone()
+            if row is None:
+                return None
+            self._conn.execute(
+                "UPDATE tokens SET used_at = ? WHERE token_hash = ?", (_ts(at), token_hash)
+            )
+            return TokenRecord(
+                name=row["name"],
+                profile=row["profile"],
+                sans=tuple(json.loads(row["sans"])),
+                days=int(row["days"]),
+                expires_at=_from_ts(row["expires_at"]),
+            )
+
+    def open_token_for(self, name: str, at: dt.datetime) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM tokens WHERE name = ? AND used_at IS NULL AND expires_at > ?",
+            (name, _ts(at)),
+        ).fetchone()
+        return row is not None
 
     def next_crl_number(self) -> int:
         """Increment and return the CRL number (RFC 5280 requires it to grow with each CRL)."""

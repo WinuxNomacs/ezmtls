@@ -15,9 +15,11 @@ Layout of a CA home::
 """
 
 import datetime as dt
+import hashlib
 import ipaddress
 import logging
 import re
+import secrets
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +50,8 @@ from icanhazmtls.errors import (
     InvalidNameError,
     NameInUseError,
     PassphraseRequiredError,
+    RenewalRefusedError,
+    TokenRejectedError,
     UnknownCertificateError,
 )
 
@@ -417,17 +421,144 @@ class CertificateAuthority:
                 f"{name!r} was issued from a CSR; renew it by signing a new CSR with replace=True"
             )
         profile = Profile(old.profile)
-        identity = _x509.san_to_str(_x509.client_identity(name))
-        extra = [s for s in old.sans if s != identity]
-        general = [_x509.parse_san(s) for s in extra]
+        general = [_x509.general_name(s) for s in old.sans]
+        issued = self._issue(name, profile, general, days or _lifetime_days(old), key_passphrase)
+        if revoke_old:
+            self._revoke_serial(old.serial, "superseded")
+        return issued
+
+    def issue_admin(
+        self,
+        name: str,
+        *,
+        days: int = DEFAULT_CLIENT_DAYS,
+        key_passphrase: Passphrase | None = None,
+    ) -> IssuedCertificate:
+        """Issue an admin client certificate for the CA service's loopback admin API.
+
+        It carries `urn:icanhazmtls:admin:<name>` instead of the client identity. Admin
+        certificates are only issued and renewed here (the CLI), never through the service.
+        """
+        self._require_new(name)
+        return self._issue(name, Profile.CLIENT, [_x509.admin_identity(name)], days, key_passphrase)
+
+    # ----- enrollment tokens -------------------------------------------------------------------
+
+    def create_token(
+        self,
+        name: str,
+        profile: Profile | str,
+        *,
+        sans: Sequence[str] = (),
+        days: int | None = None,
+        valid_hours: float = 24,
+    ) -> str:
+        """A one-time token with which a new client or server can enroll through the service.
+
+        The certificate's names are fixed here, not taken from the request: a server token must
+        list them in `sans`. Only a hash of the token is stored; the token is shown once.
+        """
+        profile = Profile(profile)
+        self._require_new(name)
+        if self._inventory.open_token_for(name, _x509.now()):
+            raise NameInUseError(f"an unused enrollment token for {name!r} already exists")
+        if profile is Profile.SERVER and not sans:
+            raise IcanhazError("a server enrollment token needs at least one DNS name or IP")
+        if valid_hours <= 0:
+            raise IcanhazError("a token must be valid for some time")
+        names = [_x509.san_to_str(_x509.parse_san(s)) for s in sans]
+        days = days or (DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS)
+        if days < 1:
+            raise IcanhazError("a certificate must be valid for at least 1 day")
+        constraints = _x509.name_constraints_of(self.ca_cert)
+        _x509.check_constraints([_x509.parse_san(s) for s in names], constraints)
+        token = "ihm_" + secrets.token_urlsafe(32)
+        at = _x509.now()
+        self._inventory.add_token(
+            token_hash=_token_hash(token),
+            name=name,
+            profile=profile.value,
+            sans=names,
+            days=days,
+            created_at=at,
+            expires_at=at + dt.timedelta(hours=valid_hours),
+        )
+        return token
+
+    def enroll(self, token: str, csr_pem: bytes) -> IssuedCertificate:
+        """Issue the certificate a token was created for, for the key in the CSR (single use)."""
+        csr = _x509.load_csr(csr_pem)
+        self._signing_key()
+        record = self._inventory.take_token(_token_hash(token.strip()), _x509.now())
+        if record is None:
+            raise TokenRejectedError("the enrollment token is unknown, already used or expired")
+        profile = Profile(record.profile)
+        general = [_x509.parse_san(s) for s in record.sans]
         if profile is Profile.CLIENT:
-            general.insert(0, _x509.client_identity(name))
-        if days is None:
-            days = max(
-                1,
-                round((old.not_after - old.not_before - _x509.CLOCK_SKEW).total_seconds() / 86400),
-            )
-        issued = self._issue(name, profile, general, days, key_passphrase)
+            general.insert(0, _x509.client_identity(record.name))
+        self._require_new(record.name)
+        cert = _x509.build_leaf(
+            csr.public_key(),
+            record.name,
+            profile,
+            general,
+            self.ca_cert,
+            self._signing_key(),
+            record.days,
+            _x509.now(),
+        )
+        return self._store(record.name, profile, cert, key=None, key_passphrase=None, from_csr=True)
+
+    def renew_with_csr(
+        self,
+        serial: int,
+        csr_pem: bytes,
+        *,
+        window_days: float,
+        revoke_old: bool = False,
+    ) -> IssuedCertificate:
+        """Renew the certificate with this serial for a new key, under the renewal policy.
+
+        Used by the service for a client authenticated with its current certificate. Refused unless
+        the certificate is the current one of its name, unrevoked, unexpired, within `window_days`
+        of expiry, not an admin certificate, and the CSR holds a different key. Names and lifetime
+        are kept; the CSR's names are ignored.
+        """
+        csr = _x509.load_csr(csr_pem)
+        self._signing_key()
+        old = self._inventory.by_serial(serial)
+        at = _x509.now()
+        if old is None:
+            raise RenewalRefusedError("this certificate was not issued by this CA")
+        if old.revoked:
+            raise RenewalRefusedError("this certificate is revoked")
+        if not old.current:
+            raise RenewalRefusedError("this certificate has already been replaced")
+        if at >= old.not_after:
+            raise RenewalRefusedError("this certificate has expired")
+        if any(s.startswith(_x509.ADMIN_URN_PREFIX) for s in old.sans):
+            raise RenewalRefusedError("admin certificates are renewed with the CLI only")
+        if old.not_after - at > dt.timedelta(days=window_days):
+            opens = old.not_after - dt.timedelta(days=window_days)
+            raise RenewalRefusedError(f"renewal opens {opens:%Y-%m-%d %H:%M} UTC")
+        current = x509.load_pem_x509_certificate(
+            self._folder(old.name).joinpath("cert.pem").read_bytes()
+        )
+        if current.public_key() == csr.public_key():
+            raise RenewalRefusedError("the renewal request must use a new key")
+        profile = Profile(old.profile)
+        general = [_x509.general_name(s) for s in old.sans]
+        cert = _x509.build_leaf(
+            csr.public_key(),
+            old.name,
+            profile,
+            general,
+            self.ca_cert,
+            self._signing_key(),
+            _lifetime_days(old),
+            at,
+        )
+        issued = self._store(old.name, profile, cert, key=None, key_passphrase=None, from_csr=True)
         if revoke_old:
             self._revoke_serial(old.serial, "superseded")
         return issued
@@ -692,6 +823,15 @@ class CertificateAuthority:
                     revoked_at=revoked_at,
                     reason=reason,
                 )
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _lifetime_days(record: Record) -> int:
+    span = record.not_after - record.not_before - _x509.CLOCK_SKEW
+    return max(1, round(span.total_seconds() / 86400))
 
 
 def _reason_of(entry: x509.RevokedCertificate) -> x509.ReasonFlags | None:

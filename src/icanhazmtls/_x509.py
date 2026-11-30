@@ -249,12 +249,28 @@ def name_constraints_of(ca_cert: x509.Certificate) -> NameConstraints:
     return NameConstraints(dns=dns, ips=tuple(ips))
 
 
+CLIENT_URN_PREFIX = "urn:icanhazmtls:client:"
+ADMIN_URN_PREFIX = "urn:icanhazmtls:admin:"
+
+
+def admin_identity(name: str) -> x509.UniformResourceIdentifier:
+    """The URI SAN of an admin certificate (accepted only by the service's admin API)."""
+    return x509.UniformResourceIdentifier(f"{ADMIN_URN_PREFIX}{name}")
+
+
+def general_name(value: str) -> x509.GeneralName:
+    """Turn a stored SAN string back into a name: URNs/URIs as URIs, else DNS name or IP."""
+    if value.startswith("urn:") or "://" in value:
+        return x509.UniformResourceIdentifier(value)
+    return parse_san(value)
+
+
 def client_identity(name: str) -> x509.UniformResourceIdentifier:
     """The URI SAN every client certificate carries, so servers have a stable identity to read.
 
     Verifiers such as pyca/cryptography's require a SAN on client certificates.
     """
-    return x509.UniformResourceIdentifier(f"urn:icanhazmtls:client:{name}")
+    return x509.UniformResourceIdentifier(f"{CLIENT_URN_PREFIX}{name}")
 
 
 def _dns_permitted(name: str, allowed: str) -> bool:
