@@ -12,8 +12,10 @@ ezmtls serve                              # plain HTTP on 127.0.0.1:8080, behind
 
 In production it runs behind nginx, which handles TLS and checks client certificates, and forwards the
 verified client to the service (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). The service only believes
-those headers from trusted proxy addresses (`--trusted-proxy`, loopback by default).
-[`ezmtls nginx`](nginx.md) generates that setup.
+those headers from trusted proxy addresses (`--trusted-proxy`, loopback by default), when they carry the
+proxy secret nginx sends (`--proxy-secret-file`), and when the forwarded certificate was issued by this
+CA. Without a proxy secret any local process could pose as nginx, and the service warns at start.
+[`ezmtls nginx`](nginx.md) generates that setup, secret included.
 
 For development the service can do mTLS itself:
 

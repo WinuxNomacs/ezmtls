@@ -42,6 +42,8 @@ class ServiceConfig:
     max_body_bytes: int = 64 * 1024
     body_timeout: float = 10.0
     trusted_proxies: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
+    proxy_secret: str | None = None
+    """Proxy mode: the secret nginx sends in X-Ezmtls-Proxy-Secret (None: address only)."""
 
 
 @dataclass

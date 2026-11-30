@@ -553,12 +553,16 @@ def _address(value: str, what: str) -> tuple[str, int]:
     return host, int(port)
 
 
+def _read_secret_file(path: Path) -> str:
+    value = path.read_text(encoding="utf-8").strip()
+    if not value:
+        raise click.UsageError(f"{path} is empty")
+    return value
+
+
 def _service_passphrase(passphrase_file: Path | None) -> str:
     if passphrase_file is not None:
-        value = passphrase_file.read_text(encoding="utf-8").strip()
-        if not value:
-            raise click.UsageError(f"{passphrase_file} is empty")
-        return value
+        return _read_secret_file(passphrase_file)
     return _passphrase(CA_ENV, "CA passphrase")
 
 
@@ -598,6 +602,12 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
     help=f"Read the CA passphrase from this file (else {CA_ENV}, else a prompt).",
 )
 @click.option(
+    "--proxy-secret-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Proxy mode: believe identity headers only with the secret in this file, which nginx"
+    " sends (`ezmtls nginx` generates it). Without it, any local process can pose as nginx.",
+)
+@click.option(
     "--log-level",
     default="info",
     show_default=True,
@@ -616,6 +626,7 @@ def serve(
     revoke_on_renew: bool,
     crl_days: int,
     ca_passphrase_file: Path | None,
+    proxy_secret_file: Path | None,
     log_level: str,
 ) -> None:
     """Run the CA service (needs: pip install "ezmtls[server]").
@@ -645,6 +656,7 @@ def serve(
         revoke_on_renew=revoke_on_renew,
         crl_days=crl_days,
         trusted_proxies=trusted_proxies or ServiceConfig.trusted_proxies,
+        proxy_secret=_read_secret_file(proxy_secret_file) if proxy_secret_file else None,
     )
     runner = ServiceRunner(
         config,
@@ -807,6 +819,12 @@ def nginx(
         written.append(target)
     for path in written:
         click.echo(f"wrote {path}")
+    click.echo(
+        "proxy secrets (new on every run): nginx sends them so the upstreams know a request came"
+        f" through nginx. Your app checks {out / 'nginx-host' / 'secrets' / 'app_proxy_secret'}"
+        " (the compose copy is in compose/secrets/); on a host install copy nginx-host/secrets/*"
+        " to /etc/ezmtls/ (mode 0600, root)."
+    )
     if not no_compose and ca_service_cert:
         click.echo(
             f"next: put the CA passphrase in {out / 'compose' / 'secrets' / 'ca_passphrase'}"

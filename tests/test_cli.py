@@ -261,3 +261,26 @@ def test_serve_checks_its_options_before_starting(home: Path):
     result = run(home, "serve", "--listen", "localhost")
     assert result.exit_code == 2
     assert "HOST:PORT" in result.output
+
+
+def test_serve_hands_the_proxy_secret_from_its_file_to_the_service(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls.service import runner
+
+    seen: list[str | None] = []
+
+    async def fake_run(self: runner.ServiceRunner) -> int:
+        seen.append(self.config.proxy_secret)
+        return 0
+
+    monkeypatch.setattr(runner.ServiceRunner, "run", fake_run)
+    run(home, "init", "Acme")
+    secret = tmp_path / "proxy_secret"
+    secret.write_text("the-secret-value\n")
+    assert run(home, "serve", "--proxy-secret-file", str(secret)).exit_code == 0
+    assert run(home, "serve").exit_code == 0
+    assert seen == ["the-secret-value", None]
+    secret.write_text("  \n")
+    result = run(home, "serve", "--proxy-secret-file", str(secret))
+    assert result.exit_code == 2 and "is empty" in result.output

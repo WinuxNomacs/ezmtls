@@ -103,8 +103,10 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     write_deployment(ca, deployment, out, systemd=False)
     folder = out / "compose"
     shutil.copyfile(wheel, folder / "ca-service" / wheel.name)
-    (folder / "secrets").mkdir()
-    (folder / "secrets" / "ca_passphrase").write_text(CA_PASS)
+    secrets = folder / "secrets"  # written by write_deployment (the proxy secrets)
+    (secrets / "ca_passphrase").write_text(CA_PASS)
+    # The stand-in app is the CA service, which checks the CA's proxy secret: send that one.
+    shutil.copyfile(secrets / "proxy-secret-ca.conf", secrets / "proxy-secret-app.conf")
     project = f"ezmtls-e2e-{os.getpid()}"
     stack = Stack(ca, folder, project, "", "")
     try:
