@@ -12,6 +12,43 @@ tend to be a difficult subject for many admins and engineers alike. This project
 encrypted, mutually authenticated connection as simple to pick up and wield as a dinner fork. And people will
 flock to it. I mean just look at the prevalence of dinner forks!
 
+## Why icanhazmtls
+Setting up mTLS in a Python project usually means stitching together openssl commands, a hand-run CA, PEM files
+copied around, and `ssl` settings that fail with unhelpful errors. icanhazmtls does the whole loop in one Python
+package:
+
+- **Nothing to install outside Python.** No openssl or cfssl binaries, no GnuPG, no Docker, no system
+  certificate stores. The CA, certificates, revocation lists and verification all use
+  [pyca/cryptography](https://cryptography.io).
+- **It ends in an object your code already uses.** `client_context(...)` returns an `ssl.SSLContext` that httpx,
+  aiohttp and asyncio take as is (requests gets a one-line adapter), and `server_context(...)` /
+  `peer_identity(...)` cover the server side.
+- **The whole lifecycle, not just the first certificate.** Create the CA, issue certificates, hand them to
+  clients (a single export file, or enrollment with a one-time token so keys never leave the device), renew,
+  revoke, and check the result with `/whoami` or `icanhazmtls connect`.
+- **Secure by default.** TLS 1.3, strict certificate roles (a server certificate cannot act as a client),
+  encrypted CA keys, and trust in your CA only. That last one takes active care: left alone, requests adds over
+  a hundred public CAs to the trust store.
+- **Errors that say what to fix**, such as "wrong passphrase for the CA key" or "the server rejected the
+  connection after the handshake (is the client certificate issued by the CA the server trusts, unexpired and
+  unrevoked?)".
+- **Revocation that keeps itself working.** The CA service republishes CRLs before they expire, applies them
+  without a restart, and reports trouble in `/health`, so a forgotten cron job cannot lock every client out.
+
+### How it compares
+Other Python packages named for mTLS solve different problems (as of 2026-11-30, from their PyPI pages):
+
+| Package | What it is for | What it needs |
+|---|---|---|
+| icanhazmtls | mTLS between your own programs: a CA, Python client/server helpers and a CA service | Python only |
+| [mtls](https://pypi.org/project/mtls/) + [mtls-server](https://pypi.org/project/mtls-server/) | Short-lived certificates for *people* (browser second factor), approved through a PGP web of trust | GnuPG, OS/Firefox certificate stores, Docker for the server |
+| [mtls-pluggable](https://pypi.org/project/mtls-pluggable/) | "PKI, crypto, and handshake utilities" | Not documented |
+
+If you need short-lived browser certificates for people, mtls and mtls-server are built for that. For an
+organisation-wide PKI with ACME and many kinds of clients, [step-ca](https://smallstep.com/docs/step-ca/) is
+the established choice. icanhazmtls is for the developer who wants mTLS in a Python project without running
+separate infrastructure.
+
 ## What it does
 From Python code or the `icanhazmtls` command line:
 
