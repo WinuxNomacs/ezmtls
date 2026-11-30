@@ -47,5 +47,16 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   is upgraded; the direct-mode and admin tests fail if it breaks.
 
 ## What a push publishes
-Nothing yet: there are no GitHub Actions workflows. Publishing to PyPI will be a tag-triggered workflow (added
-in the release phase); pushing a tag will then publish.
+- Pushing a branch publishes nothing and starts no workflow.
+- Pushing a tag `v*` starts both workflows: `.github/workflows/release.yml` (tests, build, then publishes to
+  PyPI through the `pypi` environment, which waits for the owner's approval) and `docs.yml` (builds the
+  Zensical site and deploys it to GitHub Pages). The tag must equal the package version or the release fails
+  before publishing.
+- Running `release.yml` by hand publishes to TestPyPI (the rehearsal); running `docs.yml` by hand deploys the
+  site from the chosen branch.
+- Actions are pinned by commit SHA; re-vet and update them deliberately.
+
+## Docs site
+- `docs/` + `zensical.toml`; `uv run --group docs zensical serve` previews, `zensical build --strict` checks.
+- `docs/reference/cli.md` and `api.md` are generated: `uv run python scripts/gen_reference.py` after changing
+  CLI help or the public API (a test fails when they are stale). The public API is each module's `__all__`.
