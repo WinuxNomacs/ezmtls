@@ -3,7 +3,8 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
+1. **CLI polish, README rewrite, docs site; release 0.1.0** (PyPI trusted publishing from a tag). Planned
+   2026-11-30: see "Release 0.1.0" below.
 
 ### Later
 2. **Client-side automatic renewal** (the server half is in the CA service).
@@ -367,10 +368,86 @@ Failure points: a missed reference (caught by the search and the full suite, doc
 `icanhazmtls` editable install left in `.venv` shadowing nothing but confusing the editor (step 3 check);
 the repo rename breaking the remote (GitHub redirects; step 6 updates it anyway).
 
+## Release 0.1.0 (planned 2026-11-30)
+The first public release: a CLI that explains itself, a short README for PyPI, a docs site for the rest,
+workflows that publish the package and the site from a tag, and the repository made public.
+
+Decisions (2026-11-30):
+- Docs: a site on GitHub Pages built with **Zensical**; the README becomes a short pitch with an install line,
+  one quick start and links into the site.
+- The repository goes public before the tag (the user flips it after the release branch is merged).
+- `dafuq.md` and `scratch.md` are removed from the repo (history keeps them).
+- The "Accessibility is the Foundation of Adoption" paragraph is tightened: same idea, the fork line kept.
+
+Vetting evidence (2026-11-30, PyPI and GitHub release pages, read by a fetch agent; web search for status):
+- Zensical 0.1.4 (2026-11-27), MIT, Python >= 3.11, Rust core, by the Material for MkDocs team. 0.1.0
+  (2026-11-05) started a three-month beta, "expected to work reliably in production"; releases 0.1.1-0.1.4
+  came weekly. API reference through mkdocstrings-python is "preliminary" (backlinks missing; Zensical says
+  the API reference system will be reworked). Not yet checked: maintainer count, issue response, advisories,
+  what it pulls in: step 1 checks these before it goes into `pyproject.toml`.
+- Rejected: MkDocs 1.x (last release 1.6.1, 2024-08-30; 2.0 only pre-release and config-incompatible) and
+  Material for MkDocs (maintenance mode, end of life 2027-05-05). Sphinx 9.2.0 + myst-parser 5.2.0 +
+  furo 2025.12.19 was the mature alternative (more dependencies; Sphinx needs Python >= 3.13).
+- pypa/gh-action-pypi-publish v1.14.3 (2026-10-20, commit `7245906fb61fa33a13554f9d5fb856fe61758086`),
+  trusted publishing via OIDC, PEP 740 attestations by default. The other actions (checkout, setup-uv,
+  upload-pages-artifact, deploy-pages) are vetted and pinned by commit in step 4.
+
+Steps (branch `phase-release-0.1.0`, then `release/0.1.0`):
+1. **Leftovers and housekeeping.** Token prefix `ihm_` (old name) becomes `ezm_` (`ca.py`, README, tests).
+   `git rm dafuq.md scratch.md`. Vet Zensical and mkdocstrings-python fully (above) and add a `docs`
+   dependency group, pinned exactly (kept out of `dev`, so the 3.12 check is unaffected).
+2. **CLI polish.** Help text for every option that has none (`init --root-days/--ca-days/--crl-days`,
+   `crl --days/--root-days`, `export --format/--out`, `revoke --reason`, `connect --timeout/--max-body`,
+   `serve --renew-window-days/--crl-days/--log-level`, `echo --listen/--idle-timeout`, `nginx --out/
+   --subnet/--watch-interval/--no-compose/--no-systemd`, `token create --valid-hours`). Top-level help:
+   commands listed in workflow order (CA, clients, service, deployment) with a short example epilog.
+   `serve`'s hint quoted (`pip install "ezmtls[server]"`). `nginx --wheel` help and the README stop saying
+   "until it is on PyPI" (without `--wheel` the Dockerfile already installs `ezmtls[server]==<version>`).
+   Tests where behaviour changes (command order, the token prefix); help wording is read, not tested.
+3. **Docs site** (`docs/`, `zensical.toml`): home (pitch), install, getting started (CA -> client -> nginx in
+   ten minutes), guides moved from the README (CA, clients, CA service, enrollment, admin API, nginx/compose/
+   systemd), security notes ("Things to know", trust model, what to protect), API reference
+   (mkdocstrings-python; docstrings are plain prose, which it renders as is), CLI reference generated from
+   click by a small script in the repo (a test fails when the page is out of date), changelog. Strict build;
+   then the rendered pages are looked at in a headless browser.
+4. **Workflows** (only tag and manual triggers, as agreed):
+   - `.github/workflows/release.yml`: on tag `v*`: build with `uv build`, fail unless the tag equals the
+     package version, run the tests on Linux, then publish with trusted publishing from the `pypi`
+     environment. Manual run (`workflow_dispatch`) publishes to TestPyPI only, from the `testpypi`
+     environment: the rehearsal.
+   - `.github/workflows/docs.yml`: on tag `v*` and by hand: Zensical build, deploy to GitHub Pages.
+   - Least privilege: `contents: read` by default; `id-token: write` only on the publish job;
+     `pages: write` + `id-token: write` only on the deploy job.
+5. **README rewrite**: tightened fork paragraph, why, install (`pip install ezmtls`, `ezmtls[server]`), one
+   quick start, link to the site, licence. Absolute links only (PyPI does not resolve relative ones).
+6. **Release branch** `release/0.1.0`: version `0.1.0`, classifier `Development Status :: 3 - Alpha`,
+   `[project.urls]` (Homepage, Documentation, Source, Changelog, Issues), `CHANGELOG.md`, `uv lock`. Checks:
+   full suite on 3.14 and 3.12, ruff, pyright, `-m docker`, check-ca-service, `uv build` and a look inside the
+   wheel and sdist (no notes files, no tests key material, README renders: `uvx twine check` or equivalent).
+   Merge into `main`.
+
+What the user does (Claude cannot):
+- On pypi.org and test.pypi.org: add a pending trusted publisher (project `ezmtls`, owner `WinuxNomacs`,
+  repo `ezmtls`, workflow `release.yml`, environments `pypi` / `testpypi`).
+- On GitHub: create the `pypi` environment with yourself as required reviewer (a gate before anything
+  publishes), the `testpypi` environment, set Pages to "GitHub Actions"; make the repo public.
+- Before going public: Claude scans the whole history for key material and secret-like strings and reports
+  what it finds (the dev keys removed in phase 1 are still in history: that was decided while private).
+- Run the TestPyPI rehearsal by hand, then push the tag `v0.1.0`.
+
+After the release: install from PyPI in a throwaway venv (`uv run --with ezmtls==0.1.0 --isolated`) and run
+the quick start; run the docker test with the PyPI-installing Dockerfile (no `--wheel`).
+
+Failure points: PyPI refusing the name at first upload (the TestPyPI rehearsal finds most publisher problems,
+not this one; a refusal means choosing a new name before tagging again); tag and version disagreeing
+(checked in the workflow before publishing); the docs deploy failing (independent of publishing, re-run by
+hand); Zensical's beta changing config between releases (pinned exactly); a relative link broken on PyPI.
+
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
 - CA key protection beyond a passphrase (OS keyring, PKCS#11/HSM) - later, if wanted.
-- `dafuq.md` and `scratch.md`: old personal notes on openssl/WSL; keep, move to memory, or delete.
+- Purging the phase 1 dev keys from history before the repo goes public: decided after the history scan
+  (release step "Before going public").
