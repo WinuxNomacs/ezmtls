@@ -1,0 +1,45 @@
+[project]
+name = "icanhazmtls"
+version = "0.1.0.dev0"
+description = "Set up mutual TLS for your Python app: a small CA, server and client certificates, client SSL contexts, nginx config and a test server."
+readme = "README.md"
+authors = [
+    { name = "Winux Nomacs", email = "WinuxNomacs@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security :: Cryptography",
+]
+dependencies = [
+    "click>=8.5.1",
+    "cryptography>=50.0.2",
+]
+
+[project.scripts]
+icanhazmtls = "icanhazmtls.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
