@@ -548,8 +548,9 @@ class MTLSAdapter(ssl_context: ssl.SSLContext, **kwargs: Any)
 
 An HTTPAdapter whose connections use the given SSL context for every request.
 
-The context's trust store is used as is: requests' own CA bundle (certifi) and its `verify`
-and `cert` arguments do not apply to connections made through this adapter.
+The context decides everything: trust (only its CAs; requests' certifi bundle, `verify=` and
+`REQUESTS_CA_BUNDLE` are ignored, and `verify=False` cannot turn verification off) and the
+client certificate (`cert=` is refused rather than silently ignored).
 
 ## `ezmtls.probe`
 
