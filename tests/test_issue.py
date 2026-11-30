@@ -1,9 +1,12 @@
 import datetime as dt
+import hashlib
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519, rsa
 from cryptography.x509 import verification
 from cryptography.x509.oid import NameOID
 from helpers import load_cert, verify_client, verify_server
@@ -202,6 +205,59 @@ def test_a_certificate_with_two_ezmtls_identities_is_not_accepted_as_anyone(
     )
     with pytest.raises(PeerNotVerifiedError, match="more than one ezmtls identity"):
         PeerIdentity.from_certificate(cert)
+
+
+def _csr_for(key: Any) -> bytes:
+    builder = x509.CertificateSigningRequestBuilder().subject_name(
+        x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "requester")])
+    )
+    builder = builder.add_extension(
+        x509.SubjectAlternativeName([x509.DNSName("dev.internal")]), critical=False
+    )
+    algorithm = None if isinstance(key, ed25519.Ed25519PrivateKey) else hashes.SHA256()
+    return builder.sign(key, algorithm).public_bytes(serialization.Encoding.PEM)
+
+
+_WEAK_KEYS = {
+    "rsa-1024": lambda: rsa.generate_private_key(65537, 1024),  # noqa: S505 (must be refused)
+    "dsa-2048": lambda: dsa.generate_private_key(2048),
+    "ec-secp192r1": lambda: ec.generate_private_key(ec.SECP192R1()),
+    "ec-secp256k1": lambda: ec.generate_private_key(ec.SECP256K1()),
+}
+_GOOD_KEYS = {
+    "ec-p256": lambda: ec.generate_private_key(ec.SECP256R1()),
+    "ec-p384": lambda: ec.generate_private_key(ec.SECP384R1()),
+    "rsa-2048": lambda: rsa.generate_private_key(65537, 2048),
+    "ed25519": lambda: ed25519.Ed25519PrivateKey.generate(),
+}
+
+
+@pytest.mark.parametrize("make_key", _WEAK_KEYS.values(), ids=_WEAK_KEYS.keys())
+def test_csrs_with_weak_or_unusual_keys_are_refused_on_every_path(
+    ca: CertificateAuthority, make_key: Callable[[], Any]
+):
+    csr = _csr_for(make_key())
+    with pytest.raises(EzmtlsError, match="key"):
+        ca.sign_csr("dev", csr, "server")
+    token = ca.create_token("dev", "server", sans=["dev.internal"])
+    with pytest.raises(EzmtlsError, match="key"):
+        ca.enroll(token, csr)
+    current = ca.issue_client("renewing", days=5)
+    der = load_cert(current.cert_path).public_bytes(serialization.Encoding.DER)
+    with pytest.raises(EzmtlsError, match="key"):
+        ca.renew_with_csr(
+            current.serial,
+            csr,
+            fingerprint_sha256=hashlib.sha256(der).hexdigest(),
+            window_days=10,
+        )
+
+
+@pytest.mark.parametrize("make_key", _GOOD_KEYS.values(), ids=_GOOD_KEYS.keys())
+def test_csrs_with_strong_keys_are_signed(ca: CertificateAuthority, make_key: Callable[[], Any]):
+    key = make_key()
+    issued = ca.sign_csr("dev", _csr_for(key), "server")
+    assert load_cert(issued.cert_path).public_key() == key.public_key()
 
 
 def test_a_tampered_csr_is_refused(ca: CertificateAuthority):
