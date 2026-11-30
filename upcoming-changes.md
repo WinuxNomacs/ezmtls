@@ -3,13 +3,15 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag). Open
-   decisions: licence, PyPI name check.
+1. **Rename to ezmtls, add the MIT licence** (details: "Rename to ezmtls" below).
+
+### Then
+2. **CLI polish, README rewrite, docs; release 0.1.0** (PyPI trusted publishing from a tag).
 
 ### Later
-2. **Client-side automatic renewal** (the server half is in the CA service).
-3. **EST compatibility** for the service, if wanted (see "CA service" below).
-4. **Go client library** - its own repository, not this one.
+3. **Client-side automatic renewal** (the server half is in the CA service).
+4. **EST compatibility** for the service, if wanted (see "CA service" below).
+5. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -307,12 +309,66 @@ Design:
 - Learn from EST (RFC 7030 `simpleenroll`/`simplereenroll`; from training knowledge, verify the spec) and
   ACME before fixing the endpoint shapes.
 
+## Rename to ezmtls (planned 2026-11-30)
+The project, package, module, CLI and repository become `ezmtls` (said "easy mTLS"). Nothing is released, so
+there are no compatibility shims or aliases: every old name goes.
+
+Decisions (2026-11-30):
+- Name: `ezmtls`. Checked 2026-11-30 (HTTP lookups): `pypi.org/pypi/<name>/json` returns 404 for `ezmtls`,
+  `ez-mtls`, `ezmtl`, `easymtls`, `easy-mtls`; `github.com/WinuxNomacs/ezmtls` returns 404. A 404 does not
+  guarantee PyPI accepts the name at first upload (PyPI can refuse names it considers confusable); the release
+  phase finds out.
+- Licence: MIT, `Copyright (c) 2026 Winux Nomacs`. `LICENSE` file plus `license = "MIT"` and
+  `license-files = ["LICENSE"]` in `pyproject.toml` (PEP 639), and the licence classifier left out (PEP 639
+  replaces it).
+- Claude renames the GitHub repository with `gh repo rename ezmtls` after the branch is merged and pushed,
+  then points `origin` at `git@github.com:WinuxNomacs/ezmtls.git`. GitHub redirects the old URL.
+- Git history is kept as is (no rewrite); old commit messages keep the old name.
+
+What changes (from a search of the tree, 2026-11-30: 41 files):
+- Package: `src/icanhazmtls/` -> `src/ezmtls/` (`git mv`, history follows); `pyproject.toml` name, script
+  entry point `ezmtls = "ezmtls.cli:main"`, dev group `ezmtls[server]`; `uv.lock` regenerated.
+- Public API: `IcanhazError` -> `EzmtlsError` (base of every error); internal `_icanhaz_error` likewise.
+- Environment variables: `ICANHAZMTLS_*` -> `EZMTLS_*` (HOME, ROOT/CA/KEY/EXPORT_PASSPHRASE, WATCH_INTERVAL,
+  UID, GID).
+- Certificate identities: `urn:icanhazmtls:client:` / `urn:icanhazmtls:admin:` -> `urn:ezmtls:client:` /
+  `urn:ezmtls:admin:`. A CA made before the rename issues identities the new code does not recognise:
+  any local test CA must be re-created (none is in the repo).
+- Generated deployment: container paths `/etc/ezmtls`, `/var/lib/ezmtls`; files `ezmtls.conf`,
+  `ezmtls-ca.service`, `ezmtls-nginx-reload.{service,path,timer}`; log lines `ezmtls: reloaded nginx`;
+  scope key `ezmtls.peer_cert_der`; the docker test's compose project name.
+- Docs and tooling: README (title, Why section, every example), `CLAUDE.md`, this file (the Done entries'
+  paths too), both skills under `.claude/skills/`, tests.
+- After the edit, a search for `icanhaz` (any case) finds only this section and history notes.
+
+Steps:
+1. Branch `phase-rename-ezmtls`. `git mv` the package, then one scripted replacement over tracked text files
+   (`icanhazmtls` -> `ezmtls`, `ICANHAZMTLS` -> `EZMTLS`, `IcanhazError` -> `EzmtlsError`, `_icanhaz_error`
+   -> `_ezmtls_error`) that asserts the expected counts before writing; then the search above, and a hand
+   read of the README and the Why section (sentences, not only identifiers).
+2. `LICENSE` and the licence metadata.
+3. `uv lock`, `uv sync` (the old editable install is removed with it); check that `.venv` no longer has an
+   `icanhazmtls` package or script.
+4. Checks: `uv run pytest` on 3.14 and `uv run --isolated --python 3.12 pytest`, pyright, ruff, prek;
+   `uv run pytest -m docker` (images, paths and units renamed); the check-ca-service skill;
+   `uv build` and look inside the wheel and sdist (only `ezmtls/`, `LICENSE` included, metadata says MIT).
+5. Commit, merge `--no-ff` into `main`, push (allowed until the first release).
+6. `gh repo rename ezmtls`; `git remote set-url origin git@github.com:WinuxNomacs/ezmtls.git`;
+   `git fetch` to confirm.
+7. Local folder `d:\gitRepos\python\icanhazmtls` -> `...\ezmtls`: done by the user with VS Code closed (this
+   session runs inside it). `.vscode/settings.json` uses `${workspaceFolder}`, so it needs no change. After
+   the move: `uv sync --reinstall` (venv scripts hold absolute paths), reopen VS Code, check the interpreter
+   and the pyright plugin. Claude's memory for this project lives under a folder named after the old path:
+   copy it to the new project's memory folder and update its old names.
+
+Failure points: a missed reference (caught by the search and the full suite, docker included); a stale
+`icanhazmtls` editable install left in `.venv` shadowing nothing but confusing the editor (step 3 check);
+the repo rename breaking the remote (GitHub redirects; step 6 updates it anyway).
+
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
-- **Licence** for the PyPI package (none chosen yet; required before release).
-- **PyPI name availability** for `icanhazmtls` (not checked: would send the name to an external service).
 - CA key protection beyond a passphrase (OS keyring, PKCS#11/HSM) - later, if wanted.
 - `dafuq.md` and `scratch.md`: old personal notes on openssl/WSL; keep, move to memory, or delete.
