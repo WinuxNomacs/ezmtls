@@ -3,13 +3,20 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **CLI polish, README rewrite, docs site; release 0.1.0** (PyPI trusted publishing from a tag). Planned
-   2026-11-30: see "Release 0.1.0" below.
+1. **Code review R1: dependencies and automated baseline** (see "Code review before going public").
+2. **Code review R2: security, by trust boundary.**
+3. **Code review R3: correctness and unattended robustness.**
+4. **Code review R4: errors that reach the user.**
+5. **Code review R5: code quality, tests and docs against behaviour.**
+
+### Then
+6. **Release 0.1.0: going public and the tag** - built and merged (see "Release 0.1.0" below); waits for
+   the review, the user's PyPI/GitHub steps and the history decision.
 
 ### Later
-2. **Client-side automatic renewal** (the server half is in the CA service).
-3. **EST compatibility** for the service, if wanted (see "CA service" below).
-4. **Go client library** - its own repository, not this one.
+7. **Client-side automatic renewal** (the server half is in the CA service).
+8. **EST compatibility** for the service, if wanted (see "CA service" below).
+9. **Go client library** - its own repository, not this one.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -469,6 +476,77 @@ Failure points: PyPI refusing the name at first upload (the TestPyPI rehearsal f
 not this one; a refusal means choosing a new name before tagging again); tag and version disagreeing
 (checked in the workflow before publishing); the docs deploy failing (independent of publishing, re-run by
 hand); Zensical's beta changing config between releases (pinned exactly); a relative link broken on PyPI.
+
+## Code review before going public (planned 2026-11-30)
+A complete review of the package before the repo goes public: dependencies, security, bugs, unattended
+failure handling, errors that reach users, and code quality. Scope: `src/ezmtls/` (16 modules, about
+4,600 lines; branch coverage 92% on 2026-11-30, lowest `probe.py` 81%, `runner.py` 86%, `deploy.py`
+89%), the generated deployment files, the workflows, the scripts and the tests.
+
+Decisions (2026-11-30):
+- Readers: Claude reviews every area; for R2 and R3 also 2-3 fresh subagents per phase read the code
+  without Claude's conclusions. Their findings count only once Claude confirms them.
+- Report first, then decide: each phase only reports. The user picks what to fix (and in what order)
+  before any change; fixes then follow as their own branches.
+- Dependabot: alerts and security updates (PRs for vulnerable versions only, no routine version bumps).
+  The user enables both in Settings > Code security (Claude's gh login lacks the admin scope).
+  Dependabot PRs start no workflow (no pull-request triggers), so they cost no Actions minutes.
+
+How every phase works:
+- Findings go into a table in this section: id (R2-3), severity (critical / high / medium / low / note),
+  where, what happens, how it was confirmed. A finding is confirmed by a failing test, a reproduction
+  or a cited line, never by reading alone; unconfirmed suspicions are listed as such.
+- The phase ends with its report (findings table merged into this file). Fixes the user picks are each a
+  branch of its own with a test seen failing first.
+- Checks before each merge: full suite on 3.14 and 3.12, ruff, pyright, and the skills (check-ca-service,
+  `-m docker`) when the service or nginx-facing code changed.
+
+R1 - dependencies and automated baseline:
+- Dependabot alerts on GitHub (the user enables them; they are off on 2026-11-30) and a local audit of
+  `uv.lock` (runtime and dev) against the OSV/PyPI advisory databases. Each runtime dependency's lower
+  bound checked: no bound that allows a version with a known advisory (cryptography above all).
+- The pinned container images in `deploy.py` (nginx, python) and the workflow actions checked for
+  advisories and newer digests.
+- A one-off ruff run with every rule enabled, triaged (findings, not a config change), and the coverage
+  report's untested lines read as a map of unexercised behaviour.
+
+R2 - security, by trust boundary (the attacker's view of each input):
+- CA service public endpoints (`service/app.py`): enroll, renew, whoami, CRL/CA downloads, health; body
+  limits, header trust (`X-SSL-Client-*` from proxies only), token handling (timing, single use, races),
+  CSR validation (key types and sizes, signature, extensions the CA must ignore).
+- Admin API: loopback binding and peer re-check, admin identity, input validation, `_PeerAwareH11` (the
+  uvicorn internals it relies on).
+- Certificate issuance (`ca.py`, `_x509.py`): EKUs, basic constraints, name constraints enforcement,
+  serial numbers, validity, CRL contents, the root/intermediate key handling and encryption.
+- Files (`_files.py`, CA folder): name validation and path traversal, permissions (POSIX and Windows),
+  atomic writes, the `.gitignore`, temporary files (`.p12` loading), symlinks.
+- Generated deployment (`deploy.py`): injection into nginx, compose and systemd files from every option,
+  secrets in generated files, container privileges, published ports.
+- Client side (`tls.py`, `probe.py`, `requests_adapter.py`): verification can't be silently weakened,
+  hostname checks, TLS versions, what `connect` prints from an untrusted server.
+- Also `security-review` and `code-review` (high) over the whole tree as a second reading.
+
+R3 - correctness and unattended robustness:
+- Bugs: logic, edge cases (empty and huge inputs, unusual names, clocks, IPv6, Windows paths), races.
+- The service's failure list (disk full, CA folder unreadable, SQLite locked or damaged, CRL write
+  failing, client vanishing mid-request, signals during work, restart): each one injected by a test,
+  with the behaviour checked against CLAUDE.md's rules (supervised loops, deadlines, health shows it).
+- CA ownership on one thread, SQLite across the CLI and the service at once, inventory rebuild.
+
+R4 - errors that reach the user:
+- Every way an exception can leave the CLI, the library API and the service: list the raise sites and
+  the exceptions third-party code can raise (cryptography, sqlite3, OSError, click, uvicorn, ssl), and
+  provoke each kind. Target: the CLI never shows a traceback for a user's mistake or the environment
+  (missing file, wrong passphrase, port in use, permissions, corrupt files); messages say what failed
+  and what to do; the service answers JSON errors without internals; the library raises `EzmtlsError`
+  subclasses for expected failures.
+
+R5 - code quality, tests and docs against behaviour:
+- Public API consistency (names, argument order, keyword-only arguments, return types), dead code,
+  duplicated logic, comments that no longer match, typing escapes (`cast`, `Any`, `type: ignore`).
+- Tests: names as sentences, each test asserting behaviour, failure tests for every unattended path,
+  flaky timing, leftover skips.
+- Docs site, README and help texts checked against what the code does.
 
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
