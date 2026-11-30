@@ -75,12 +75,18 @@ def identity_from_tls(request: Request) -> PeerIdentity:
     return PeerIdentity.from_certificate(x509.load_der_x509_certificate(der))
 
 
-def identity_from_proxy(trusted_proxies: tuple[str, ...]) -> IdentitySource:
-    """The client certificate verified by nginx in front, read from its forwarded headers."""
+def identity_from_proxy(trusted_proxies: tuple[str, ...], chain: Path) -> IdentitySource:
+    """The client certificate verified by nginx in front, read from its forwarded headers.
+
+    The forwarded certificate must also chain to this CA (`chain`: the intermediate and root), so
+    a forged header cannot carry a certificate this CA never issued.
+    """
 
     def source(request: Request) -> PeerIdentity:
         peer = request.client.host if request.client else ""
-        return peer_identity_from_headers(request.headers, peer, trusted_proxies=trusted_proxies)
+        return peer_identity_from_headers(
+            request.headers, peer, trusted_proxies=trusted_proxies, ca=chain
+        )
 
     return source
 
@@ -256,6 +262,7 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
             service.ca.renew_with_csr,
             who.serial,
             csr,
+            fingerprint_sha256=who.fingerprint_sha256,
             window_days=service.config.renew_window_days,
             revoke_old=service.config.revoke_on_renew,
         )

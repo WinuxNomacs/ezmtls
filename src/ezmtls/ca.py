@@ -16,6 +16,7 @@ Layout of a CA home::
 
 import datetime as dt
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -550,15 +551,17 @@ class CertificateAuthority:
         serial: int,
         csr_pem: bytes,
         *,
+        fingerprint_sha256: str,
         window_days: float,
         revoke_old: bool = False,
     ) -> IssuedCertificate:
         """Renew the certificate with this serial for a new key, under the renewal policy.
 
-        Used by the service for a client authenticated with its current certificate. Refused unless
-        the certificate is the current one of its name, unrevoked, unexpired, within `window_days`
-        of expiry, not an admin certificate, and the CSR holds a different key. Names and lifetime
-        are kept; the CSR's names are ignored.
+        Used by the service for a client authenticated with its current certificate, whose SHA-256
+        fingerprint (of the DER) must match the stored certificate: a serial alone is not proof.
+        Refused unless the certificate is the current one of its name, unrevoked, unexpired, within
+        `window_days` of expiry, not an admin certificate, and the CSR holds a different key. Names
+        and lifetime are kept; the CSR's names are ignored.
         """
         csr = _x509.load_csr(csr_pem)
         self._signing_key()
@@ -580,6 +583,9 @@ class CertificateAuthority:
         current = x509.load_pem_x509_certificate(
             self._folder(old.name).joinpath("cert.pem").read_bytes()
         )
+        stored = hashlib.sha256(current.public_bytes(Encoding.DER)).hexdigest()
+        if not hmac.compare_digest(stored, fingerprint_sha256.lower()):
+            raise RenewalRefusedError("the presented certificate is not the current certificate")
         if current.public_key() == csr.public_key():
             raise RenewalRefusedError("the renewal request must use a new key")
         profile = Profile(old.profile)
