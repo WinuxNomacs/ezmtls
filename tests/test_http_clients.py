@@ -106,6 +106,37 @@ def test_the_requests_adapter_does_not_fall_back_to_public_cas(
             session.get(impostor.url, timeout=10, verify=True)
 
 
+def test_neither_verify_nor_requests_ca_bundle_widens_the_adapters_trust(
+    ca: CertificateAuthority, other_ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    alice = ca.issue_client("alice")
+    ctx = _client_ctx(ca, alice)
+    with IdentityServer(_server_ctx(other_ca)) as impostor:
+        with requests.Session() as session:
+            session.mount("https://", MTLSAdapter(ctx))
+            with pytest.raises(requests.exceptions.SSLError):
+                session.get(impostor.url, timeout=10, verify=str(other_ca.root_cert_path))
+            with pytest.raises(requests.exceptions.SSLError):
+                session.get(impostor.url, timeout=10, verify=False)
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(other_ca.root_cert_path))
+        with requests.Session() as session:
+            session.mount("https://", MTLSAdapter(ctx))
+            with pytest.raises(requests.exceptions.SSLError):
+                session.get(impostor.url, timeout=10)
+    assert ctx.cert_store_stats()["x509_ca"] == 1
+
+
+def test_the_adapter_refuses_a_cert_argument_instead_of_switching_identity(
+    ca: CertificateAuthority, server: IdentityServer
+):
+    alice, bob = ca.issue_client("alice"), ca.issue_client("bob")
+    with requests.Session() as session:
+        session.mount("https://", MTLSAdapter(_client_ctx(ca, alice)))
+        with pytest.raises(ValueError, match="client certificate comes from the SSL context"):
+            session.get(server.url, timeout=10, cert=(str(bob.fullchain_path), str(bob.key_path)))
+        assert session.get(server.url, timeout=10).json()["name"] == "alice"
+
+
 def test_a_client_without_a_certificate_is_turned_away(
     ca: CertificateAuthority, server: IdentityServer
 ):

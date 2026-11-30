@@ -14,6 +14,7 @@ Importing this module imports requests; ezmtls itself does not depend on it::
 import ssl
 from typing import Any
 
+from requests import PreparedRequest
 from requests.adapters import HTTPAdapter
 
 __all__ = ["MTLSAdapter"]
@@ -22,8 +23,9 @@ __all__ = ["MTLSAdapter"]
 class MTLSAdapter(HTTPAdapter):
     """An HTTPAdapter whose connections use the given SSL context for every request.
 
-    The context's trust store is used as is: requests' own CA bundle (certifi) and its `verify`
-    and `cert` arguments do not apply to connections made through this adapter.
+    The context decides everything: trust (only its CAs; requests' certifi bundle, `verify=` and
+    `REQUESTS_CA_BUNDLE` are ignored, and `verify=False` cannot turn verification off) and the
+    client certificate (`cert=` is refused rather than silently ignored).
     """
 
     def __init__(self, ssl_context: ssl.SSLContext, **kwargs: Any) -> None:
@@ -37,6 +39,22 @@ class MTLSAdapter(HTTPAdapter):
     def proxy_manager_for(self, proxy: str, **proxy_kwargs: Any) -> Any:
         proxy_kwargs["ssl_context"] = self._ssl_context
         return super().proxy_manager_for(proxy, **proxy_kwargs)
+
+    def build_connection_pool_key_attributes(
+        self,
+        request: PreparedRequest,
+        verify: bool | str,
+        cert: str | tuple[str, str] | None = None,
+    ) -> tuple[Any, Any]:
+        # requests turns `verify` and `cert` into urllib3 pool settings (ca_certs, cert_file, ...),
+        # which urllib3 then loads into the shared context: another CA would become trusted for
+        # every later request. Hand urllib3 only the request's address and "verify".
+        if cert is not None:
+            raise ValueError(
+                "MTLSAdapter: the client certificate comes from the SSL context; do not pass `cert`"
+            )
+        host_params, _ = super().build_connection_pool_key_attributes(request, True, None)
+        return host_params, {"ssl_context": self._ssl_context}
 
     def cert_verify(self, conn: Any, url: str, verify: bool | str, cert: Any) -> None:
         # requests would load certifi's public CAs into the connection here; keep our context's
