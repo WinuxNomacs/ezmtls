@@ -508,6 +508,9 @@ With `crl` (the CA's `crl-bundle.pem`), revocation is checked for every certific
 client's chain, as nginx does with `ssl_crl`. An expired CRL makes every handshake fail, so keep
 it fresh.
 
+Session tickets are off: a resumed session skips certificate and CRL checks, so a client
+revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
+
 ## `ezmtls.requests_adapter`
 
 mTLS for the requests library, which cannot take an `ssl.SSLContext` directly.
