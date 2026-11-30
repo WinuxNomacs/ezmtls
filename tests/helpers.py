@@ -7,7 +7,7 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.x509 import verification
 
-from icanhazmtls import CertificateAuthority, IssuedCertificate
+from icanhazmtls import CertificateAuthority, IssuedCertificate, tls
 
 ROOT_PASS = "root passphrase for tests"
 CA_PASS = "ca passphrase for tests"
@@ -43,32 +43,44 @@ def verify_client(
 def server_context(
     ca: CertificateAuthority, server: IssuedCertificate, *, check_crl: bool = True
 ) -> ssl.SSLContext:
-    """Configured like nginx with ssl_verify_client on and ssl_crl set."""
-    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    ctx.load_cert_chain(server.fullchain_path, server.key_path)
-    ctx.verify_mode = ssl.CERT_REQUIRED
-    ctx.load_verify_locations(cafile=ca.root_cert_path)
-    if check_crl:
-        ctx.load_verify_locations(cafile=ca.crl_bundle_path)
-        ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
-    return ctx
+    """The public helper, configured like nginx with ssl_verify_client on and ssl_crl set."""
+    return tls.server_context(
+        server.fullchain_path,
+        server.key_path,
+        ca=ca.root_cert_path,
+        crl=ca.crl_bundle_path if check_crl else None,
+    )
 
 
 def client_context(
     trust_root: Path, client: IssuedCertificate | None, *, key_password: str | None = None
 ) -> ssl.SSLContext:
-    ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=trust_root)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    if client is not None:
-        ctx.load_cert_chain(client.fullchain_path, client.key_path, password=key_password)
-    return ctx
+    """The public helper; with no client certificate, a plain context trusting `trust_root`."""
+    if client is None:
+        ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=trust_root)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        return ctx
+    return tls.client_context(
+        client.fullchain_path, client.key_path, ca=trust_root, key_passphrase=key_password
+    )
 
 
 class HandshakeResult:
-    def __init__(self, server_error: Exception | None, client_error: Exception | None) -> None:
+    def __init__(
+        self,
+        server_error: Exception | None,
+        client_error: Exception | None,
+        server_side: ssl.SSLObject | None = None,
+    ) -> None:
         self.server_error = server_error
         self.client_error = client_error
+        self.server_identity: tls.PeerIdentity | None = None
+        self.server_identity_error: Exception | None = None
+        if server_side is not None and self.ok:
+            try:
+                self.server_identity = tls.peer_identity(server_side)
+            except tls.PeerNotVerifiedError as exc:
+                self.server_identity_error = exc
 
     @property
     def ok(self) -> bool:
@@ -131,4 +143,4 @@ def handshake(
             client.read(4)
         except ssl.SSLError as exc:
             errors["client"] = exc
-    return HandshakeResult(errors["server"], errors["client"])
+    return HandshakeResult(errors["server"], errors["client"], server)

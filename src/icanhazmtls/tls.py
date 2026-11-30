@@ -1,0 +1,280 @@
+"""Ready-made mTLS contexts for clients and servers, and reading who the peer is.
+
+Everything here uses the standard library `ssl` module, so the contexts work with httpx
+(`verify=ctx`), aiohttp (`ssl=ctx`), asyncio streams (`ssl=ctx`) and anything else that accepts an
+`ssl.SSLContext`. For requests, see `icanhazmtls.requests_adapter`.
+"""
+
+import contextlib
+import datetime as dt
+import hashlib
+import ipaddress
+import os
+import secrets
+import ssl
+import tempfile
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import unquote
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.x509 import verification
+
+from icanhazmtls import _x509
+from icanhazmtls.errors import BadPassphraseError, IcanhazError, PassphraseRequiredError
+
+__all__ = [
+    "CLIENT_CERT_HEADER",
+    "CLIENT_VERIFY_HEADER",
+    "DEFAULT_TRUSTED_PROXIES",
+    "PeerIdentity",
+    "PeerNotVerifiedError",
+    "UntrustedProxyError",
+    "client_context",
+    "peer_identity",
+    "peer_identity_from_headers",
+    "server_context",
+]
+
+StrPath = str | os.PathLike[str]
+Passphrase = str | bytes
+
+#: Headers the generated nginx config sets for the application behind it.
+CLIENT_VERIFY_HEADER = "X-SSL-Client-Verify"  # nginx $ssl_client_verify: "SUCCESS" when verified
+CLIENT_CERT_HEADER = "X-SSL-Client-Cert"  # nginx $ssl_client_escaped_cert: URL-encoded PEM
+
+#: Proxies whose forwarded identity headers are believed when none are given.
+DEFAULT_TRUSTED_PROXIES = ("127.0.0.1/32", "::1/128")
+
+_PKCS12_SUFFIXES = {".p12", ".pfx"}
+_CLIENT_URN = "urn:icanhazmtls:client:"
+_ADMIN_URN = "urn:icanhazmtls:admin:"
+
+
+class PeerNotVerifiedError(IcanhazError):
+    """The peer did not present a verified client certificate."""
+
+
+class UntrustedProxyError(IcanhazError):
+    """Identity headers came from an address that is not a trusted proxy (could be forged)."""
+
+
+# ----- contexts ----------------------------------------------------------------------------------
+
+
+def client_context(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    key_passphrase: Passphrase | None = None,
+    minimum_version: ssl.TLSVersion = ssl.TLSVersion.TLSv1_3,
+) -> ssl.SSLContext:
+    """An SSL context that presents a client certificate and trusts only `ca`.
+
+    `cert` may be:
+    - the single file written by `icanhazmtls export` (private key, certificate and intermediate),
+    - a certificate chain (`fullchain.pem`) with its private key in `key`,
+    - a PKCS#12 file (`.p12` / `.pfx`), unlocked with `key_passphrase`.
+
+    Server hostnames are checked; only certificates issued under `ca` are accepted.
+    """
+    ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=os.fspath(ca))
+    ctx.minimum_version = minimum_version
+    _load_identity(ctx, cert, key, key_passphrase)
+    return ctx
+
+
+def server_context(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    crl: StrPath | None = None,
+    key_passphrase: Passphrase | None = None,
+    require_client_cert: bool = True,
+    minimum_version: ssl.TLSVersion = ssl.TLSVersion.TLSv1_3,
+) -> ssl.SSLContext:
+    """An SSL context for a server that requires client certificates issued under `ca`.
+
+    With `crl` (the CA's `crl-bundle.pem`), revocation is checked for every certificate in the
+    client's chain, as nginx does with `ssl_crl`. An expired CRL makes every handshake fail, so keep
+    it fresh.
+    """
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=os.fspath(ca))
+    ctx.minimum_version = minimum_version
+    ctx.verify_mode = ssl.CERT_REQUIRED if require_client_cert else ssl.CERT_OPTIONAL
+    if crl is not None:
+        ctx.load_verify_locations(cafile=os.fspath(crl))
+        ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
+    _load_identity(ctx, cert, key, key_passphrase)
+    return ctx
+
+
+def _load_identity(
+    ctx: ssl.SSLContext, cert: StrPath, key: StrPath | None, passphrase: Passphrase | None
+) -> None:
+    cert_path = Path(cert)
+    if cert_path.suffix.lower() in _PKCS12_SUFFIXES:
+        if key is not None:
+            raise IcanhazError("a PKCS#12 file holds its own key: do not pass `key`")
+        _load_pkcs12(ctx, cert_path, passphrase)
+        return
+    key_path = Path(key) if key is not None else cert_path
+    # Read the key with cryptography first: ssl's errors do not say what went wrong.
+    _x509.load_key(_key_block(key_path), passphrase, f"private key in {key_path}")
+    password = _x509.to_passphrase(passphrase)
+    try:
+        ctx.load_cert_chain(cert_path, key_path, password=password)
+    except ssl.SSLError as exc:
+        raise IcanhazError(f"{cert_path} and {key_path} do not form a usable pair: {exc}") from exc
+
+
+def _key_block(path: Path) -> bytes:
+    data = path.read_bytes()
+    for begin in (b"-----BEGIN ENCRYPTED PRIVATE KEY-----", b"-----BEGIN PRIVATE KEY-----"):
+        start = data.find(begin)
+        if start != -1:
+            end_marker = begin.replace(b"BEGIN", b"END")
+            end = data.find(end_marker, start)
+            if end != -1:
+                return data[start : end + len(end_marker)] + b"\n"
+    if b"PRIVATE KEY-----" in data:
+        return data  # another PEM key type: let cryptography parse it
+    raise IcanhazError(f"no private key found in {path}: pass the key file with `key`")
+
+
+def _load_pkcs12(ctx: ssl.SSLContext, path: Path, passphrase: Passphrase | None) -> None:
+    password = _x509.to_passphrase(passphrase)
+    try:
+        key, cert, extra = pkcs12.load_key_and_certificates(path.read_bytes(), password)
+    except ValueError as exc:
+        if password is None:
+            raise PassphraseRequiredError(f"{path} could not be opened: {exc}") from exc
+        raise BadPassphraseError(f"wrong passphrase for {path}, or not a PKCS#12 file") from exc
+    if key is None or cert is None:
+        raise IcanhazError(f"{path} does not contain both a private key and a certificate")
+    # ssl only loads files. The key is written re-encrypted under a random one-time password to a
+    # private temporary file, so it is never on disk in the clear, and the file is removed at once.
+    one_time = secrets.token_urlsafe(32).encode()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(one_time),
+    )
+    pem += cert.public_bytes(serialization.Encoding.PEM)
+    pem += b"".join(c.public_bytes(serialization.Encoding.PEM) for c in extra)
+    fd, tmp = tempfile.mkstemp(prefix="icanhazmtls-", suffix=".pem")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(pem)
+        ctx.load_cert_chain(tmp, password=one_time)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            Path(tmp).unlink()
+
+
+# ----- peer identity -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PeerIdentity:
+    """Who is on the other end, from their verified certificate."""
+
+    name: str | None
+    """The icanhazmtls client (or admin) name from the certificate's URI SAN, if it has one."""
+    role: str | None
+    """"client" or "admin" for icanhazmtls certificates, else None."""
+    subject: str
+    serial: int
+    sans: tuple[str, ...]
+    not_after: dt.datetime
+    fingerprint_sha256: str
+
+    @classmethod
+    def from_certificate(cls, cert: x509.Certificate) -> "PeerIdentity":
+        sans = tuple(_x509.san_to_str(s) for s in _x509.sans_of(cert))
+        name: str | None = None
+        role: str | None = None
+        for san in sans:
+            for prefix, kind in ((_CLIENT_URN, "client"), (_ADMIN_URN, "admin")):
+                if san.startswith(prefix) and name is None:
+                    name, role = san.removeprefix(prefix), kind
+        return cls(
+            name=name,
+            role=role,
+            subject=cert.subject.rfc4514_string(),
+            serial=cert.serial_number,
+            sans=sans,
+            not_after=cert.not_valid_after_utc,
+            fingerprint_sha256=hashlib.sha256(
+                cert.public_bytes(serialization.Encoding.DER)
+            ).hexdigest(),
+        )
+
+
+def peer_identity(conn: ssl.SSLSocket | ssl.SSLObject) -> PeerIdentity:
+    """The verified peer of a TLS connection made with `server_context` (or `client_context`)."""
+    der = conn.getpeercert(binary_form=True)
+    if not der:
+        raise PeerNotVerifiedError("the peer did not present a certificate")
+    if conn.context.verify_mode == ssl.CERT_NONE:
+        raise PeerNotVerifiedError("the connection does not verify peer certificates")
+    return PeerIdentity.from_certificate(x509.load_der_x509_certificate(der))
+
+
+def peer_identity_from_headers(
+    headers: Mapping[str, str],
+    peer_address: str,
+    *,
+    trusted_proxies: Iterable[str] = DEFAULT_TRUSTED_PROXIES,
+    ca: StrPath | None = None,
+) -> PeerIdentity:
+    """The client identity forwarded by nginx in front of this application.
+
+    The headers are only believed when the connection comes from a trusted proxy address
+    (loopback by default): anyone reaching the application directly could forge them. With `ca`
+    (the CA's `intermediate/chain.pem`), the forwarded certificate must also chain to that CA
+    (defence in depth; revocation is left to nginx).
+    """
+    try:
+        address = ipaddress.ip_address(peer_address)
+        networks = [ipaddress.ip_network(n, strict=False) for n in trusted_proxies]
+    except ValueError as exc:
+        raise UntrustedProxyError(f"cannot check peer address {peer_address!r}: {exc}") from exc
+    if not any(address.version == n.version and address in n for n in networks):
+        raise UntrustedProxyError(
+            f"identity headers from {peer_address} ignored: not a trusted proxy"
+        )
+    lowered = {k.lower(): v for k, v in headers.items()}
+    verified = lowered.get(CLIENT_VERIFY_HEADER.lower(), "")
+    if verified != "SUCCESS":
+        detail = verified or "header missing"
+        raise PeerNotVerifiedError(f"the proxy did not verify a client certificate ({detail})")
+    escaped = lowered.get(CLIENT_CERT_HEADER.lower())
+    if not escaped:
+        raise PeerNotVerifiedError(f"{CLIENT_CERT_HEADER} header missing")
+    try:
+        cert = x509.load_pem_x509_certificate(unquote(escaped).encode())
+    except ValueError as exc:
+        raise PeerNotVerifiedError(f"{CLIENT_CERT_HEADER} is not a PEM certificate") from exc
+    if ca is not None:
+        _verify_chain(cert, Path(ca))
+    return PeerIdentity.from_certificate(cert)
+
+
+def _verify_chain(cert: x509.Certificate, ca: Path) -> None:
+    # nginx forwards only the leaf, so `ca` should hold the intermediate too (the CA's
+    # intermediate/chain.pem); every certificate in it is offered as a possible issuer.
+    anchors = x509.load_pem_x509_certificates(ca.read_bytes())
+    store = verification.Store(anchors)
+    verifier = verification.PolicyBuilder().store(store).build_client_verifier()
+    try:
+        verifier.verify(cert, anchors)
+    except verification.VerificationError as exc:
+        raise PeerNotVerifiedError(
+            f"the forwarded certificate is not issued by this CA: {exc}"
+        ) from exc
