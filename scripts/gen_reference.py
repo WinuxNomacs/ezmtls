@@ -39,7 +39,7 @@ def cli_page() -> str:
     from ezmtls.cli import SECTIONS, main
 
     out = [HEADER, "# CLI reference\n\n"]
-    root = click.Context(main, info_name="ezmtls", terminal_width=100, max_content_width=100)
+    root = click.Context(main, info_name="ezmtls", terminal_width=80, max_content_width=80)
     out.append(_command_block("ezmtls", main, root))
     for title, names in SECTIONS:
         out.append(f"## {title}\n\n")
@@ -106,7 +106,9 @@ def _class(name: str, cls: type[Any]) -> str:
         text = f"### `{name}`\n\n```python\nclass {name}\n```\n\n{_doc(cls)}"
     else:
         text = f"### `{name}`\n\n{_code('class', name, cls)}{_doc(cls)}"
-    members = {a: v for a, v in vars(cls).items() if not a.startswith("_")}
+    # Overrides of a base class method belong to the base class's API (requests' adapter hooks).
+    inherited = {a for base in cls.__mro__[1:] if base is not object for a in vars(base)}
+    members = {a: v for a, v in vars(cls).items() if not a.startswith("_") and a not in inherited}
     props = {a: v for a, v in members.items() if isinstance(v, property)}
     if props:
         text += "| Property | Type | What it is |\n|---|---|---|\n"
@@ -118,7 +120,7 @@ def _class(name: str, cls: type[Any]) -> str:
             text += f"| `{attr}` | {kind} | {what} |\n"
         text += "\n"
     for attr, value in members.items():
-        heading = f"#### `{name}.{attr}`\n\n"
+        heading = f"#### `{attr}`\n\n"
         if isinstance(value, property):
             continue
         elif isinstance(value, classmethod | staticmethod):

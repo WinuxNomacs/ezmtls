@@ -1,0 +1,54 @@
+# nginx in front of your app
+
+In production, nginx terminates TLS, requires a valid client certificate from your CA, and passes the
+verified identity to your application. `ezmtls nginx` generates that configuration, plus a compose project
+and systemd units.
+
+```
+ezmtls issue server web --san api.internal
+ezmtls issue server ca-service --san ca.internal          # optional: the CA service behind nginx
+ezmtls nginx --out deploy \
+    --app-cert web --app-name api.internal --app-upstream http://127.0.0.1:8000 \
+    --ca-service-cert ca-service --ca-name ca.internal
+```
+
+It writes:
+
+| Folder | For | What |
+|---|---|---|
+| `deploy/nginx-host/` | nginx installed on the host | Server blocks reading the CA folder directly; include from `nginx.conf`. |
+| `deploy/compose/` | Docker | `compose.yaml` with nginx and the CA service, the nginx config, the CRL watcher, the CA service `Dockerfile`. |
+| `deploy/systemd/` | hosts without Docker | `ezmtls-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
+
+## What the generated nginx does
+
+- **Your app** (`--app-port`, 443): TLS 1.3, a valid client certificate from your CA is required (others
+  get 400), CRLs of both CAs are checked, and the verified identity is passed to your app as
+  `X-SSL-Client-Verify` / `X-SSL-Client-Cert`, always overwritten so a client cannot forge them. Read it
+  with [`peer_identity_from_headers`](clients.md#checking-clients-in-a-python-server).
+- **The CA service** (`--ca-port`, 8443, optional): client certificates optional, so devices can enroll
+  with a token; renew and whoami still see the client's certificate. The admin API is never exposed.
+- **Fresh CRLs:** nginx only reads CRLs when it reloads. In compose, a watcher in the nginx container
+  reloads it when the CRL or its certificate changes (after `nginx -t` passes); with systemd, a path unit
+  does the same, plus an hourly safety net. If the CRL ever expires, nginx refuses every client (tested),
+  so keep the CA service running.
+
+## Running the compose project
+
+```
+cd deploy/compose
+# The CA passphrase, readable only by you (compose hands it to the service as a secret):
+printf '%s' "$EZMTLS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secrets/ca_passphrase
+docker compose up -d --build
+```
+
+- Ports are published on 127.0.0.1 only unless you pass `--publish-all`. An app running on the host is
+  `http://host.docker.internal:8000` from inside compose.
+- nginx gets read-only access to the CA's `public/` folder and its own certificate folders only. The CA
+  service gets the CA folder, with the root key hidden behind an empty file; it trusts identity headers
+  only from the nginx container's fixed address.
+- The CA service image installs the same ezmtls version from PyPI. To test unreleased code, build a wheel
+  (`uv build`) and pass it with `--wheel`.
+- On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the
+  host while the service runs worked in testing, but SQLite over shared folders is less proven than on
+  Linux: prefer one writer at a time.

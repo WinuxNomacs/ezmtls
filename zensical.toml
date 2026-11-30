@@ -1,0 +1,75 @@
+# Docs site: uv run --group docs zensical serve   (build: zensical build --strict)
+# The reference pages are generated: uv run python scripts/gen_reference.py
+
+[project]
+site_name = "ezmtls"
+site_description = "Mutual TLS for your Python application, without the PKI homework."
+site_url = "https://winuxnomacs.github.io/ezmtls/"
+repo_url = "https://github.com/WinuxNomacs/ezmtls"
+repo_name = "WinuxNomacs/ezmtls"
+copyright = "Copyright &copy; 2026 Winux Nomacs. MIT licence."
+nav = [
+  { "Home" = "index.md" },
+  { "Install" = "install.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Guides" = [
+    { "The CA" = "guides/ca.md" },
+    { "Clients" = "guides/clients.md" },
+    { "The CA service" = "guides/service.md" },
+    { "nginx in front of your app" = "guides/nginx.md" },
+  ] },
+  { "mTLS in a nutshell" = "concepts.md" },
+  { "Security notes" = "security.md" },
+  { "Reference" = [
+    { "CLI" = "reference/cli.md" },
+    { "API" = "reference/api.md" },
+  ] },
+  { "Changelog" = "changelog.md" },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

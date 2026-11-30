@@ -1,0 +1,91 @@
+# The CA service
+
+`ezmtls serve` publishes the CA certificates and CRLs over HTTP, keeps the CRL fresh, enrolls new devices
+with one-time tokens, renews certificates for clients that hold a current one, and shows the client
+identity that reached it on `/whoami`. It needs the optional extra: `pip install "ezmtls[server]"`.
+
+```
+export EZMTLS_HOME=~/my-ca
+export EZMTLS_CA_PASSPHRASE=...           # or --ca-passphrase-file; the root key is never needed
+ezmtls serve                              # plain HTTP on 127.0.0.1:8080, behind nginx
+```
+
+In production it runs behind nginx, which handles TLS and checks client certificates, and forwards the
+verified client to the service (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). The service only believes
+those headers from trusted proxy addresses (`--trusted-proxy`, loopback by default).
+[`ezmtls nginx`](nginx.md) generates that setup.
+
+For development the service can do mTLS itself:
+
+```
+ezmtls issue server ca-service --san 127.0.0.1 --san localhost
+ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
+```
+
+## Endpoints
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /ca.crt`, `/chain.pem` | anyone | The root certificate; the intermediate and root. |
+| `GET /crl.pem`, `/root-crl.pem`, `/crl-bundle.pem` | anyone | Each CRL; both, nearest first (nginx `ssl_crl`). |
+| `GET /health` | anyone | CRL freshness. 503 when the CRL expires within a day. |
+| `POST /enroll` | holder of a token | Body: a PEM CSR; header `Authorization: Bearer <token>`. Returns the certificate and intermediate (PEM). |
+| `POST /renew` | client certificate | Body: a PEM CSR with a **new** key. Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
+| `GET/POST /whoami` | client certificate | JSON describing the client identity that reached the application. |
+
+## Enrolling a new device
+
+```
+# On the CA host: a single-use token, valid 24 hours; the certificate's names are fixed here.
+ezmtls token create device-7 --profile client
+# On the device: make a key and CSR (it never leaves the device), then send the CSR with the token.
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout device.key \
+    -subj /CN=device-7 -out device.csr
+curl --cacert ca.crt -H "Authorization: Bearer ezm_..." --data-binary @device.csr \
+    https://ca.internal/enroll -o device.pem
+```
+
+Any tool that makes a PEM CSR works (openssl is only an example). Only a hash of each token is stored.
+Tokens are lost if the inventory ever has to be rebuilt (create new ones).
+
+Windows' built-in curl checks revocation online and fails ("the revocation status is unknown") for
+certificates that do not say where their CRL is: add `--ssl-no-revoke`, or create the CA with
+`--crl-url`.
+
+## The admin API
+
+Issue, revoke, list, renew, create tokens and publish CRLs over HTTPS, from processes on the CA host only:
+
+```
+ezmtls issue server admin-api --san 127.0.0.1
+ezmtls issue admin ops
+ezmtls serve --admin-listen 127.0.0.1:8444 --admin-cert admin-api
+```
+
+The admin listener refuses to bind anything but loopback, re-checks the peer address on every request,
+never goes through nginx, and requires a certificate issued with `issue admin` (`urn:ezmtls:admin:<name>`).
+On a shared host any local user can reach the port, so the admin certificate's key is what keeps them out:
+keep it private.
+
+| Endpoint | What |
+|---|---|
+| `GET /admin/certificates[?all=1]` | List certificates. |
+| `POST /admin/certificates` | `{"name", "profile", "sans", "days", "csr"?}`: issue (returns the key too unless a CSR is given). |
+| `POST /admin/certificates/{name}/revoke` | `{"reason"?, "serial"?}` |
+| `POST /admin/certificates/{name}/renew` | `{"days"?, "revoke_old"?}` |
+| `POST /admin/tokens` | `{"name", "profile", "sans"?, "days"?, "valid_hours"?}`: returns the token. |
+| `POST /admin/crl` | Publish a fresh CRL now. |
+
+## What the service looks after
+
+- **CRLs stay fresh:** it republishes the CRL when a third of its lifetime has passed. Revocations made
+  through the service reach its own TLS listeners at once, and those made with the CLI on the same host
+  within 5 seconds (new connections). A failure to publish shows in `/health`; it keeps retrying.
+- **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
+  intermediate key is unlocked.
+- **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and
+  unexpected errors a logged 500.
+- **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds
+  for open requests.
+- nginx reads `ssl_crl` only when it (re)loads its configuration; the [generated deployment](nginx.md)
+  reloads it when a new CRL is published.

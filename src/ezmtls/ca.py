@@ -331,6 +331,7 @@ class CertificateAuthority:
     """True when `open` rebuilt a missing or unreadable inventory from the files on disk."""
 
     def close(self) -> None:
+        """Close the inventory database. A `with` block calls this for you."""
         self._inventory.close()
 
     def __enter__(self) -> Self:

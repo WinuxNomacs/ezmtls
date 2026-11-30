@@ -7,8 +7,9 @@ Usage: ezmtls [OPTIONS] COMMAND [ARGS]...
 
   Set up and manage a small CA and mTLS certificates.
 
-  Passphrases are read from EZMTLS_ROOT_PASSPHRASE, EZMTLS_CA_PASSPHRASE, EZMTLS_KEY_PASSPHRASE and
-  EZMTLS_EXPORT_PASSPHRASE when set, otherwise prompted for.
+  Passphrases are read from EZMTLS_ROOT_PASSPHRASE, EZMTLS_CA_PASSPHRASE,
+  EZMTLS_KEY_PASSPHRASE and EZMTLS_EXPORT_PASSPHRASE when set, otherwise
+  prompted for.
 
 Options:
   --version         Show the version and exit.
@@ -60,13 +61,15 @@ Options:
   --org TEXT                 Organization name in the CA certificates.
   --permit-dns TEXT          Only issue for this domain and its subdomains.
   --permit-ip TEXT           Only issue for IPs in this range (CIDR).
-  --root-days INTEGER RANGE  Lifetime of the root certificate.  [default: 3650; x>=1]
-  --ca-days INTEGER RANGE    Lifetime of the intermediate (issuing) CA certificate.  [default: 1825;
+  --root-days INTEGER RANGE  Lifetime of the root certificate.  [default: 3650;
                              x>=1]
-  --crl-days INTEGER RANGE   How long the first CRL is valid; publish a new one before then.
-                             [default: 30; x>=1]
-  --crl-url TEXT             Base URL where the CRLs are published (e.g. http://ca.internal, the CA
-                             service); certificates then name it. Fixed for the life of the CA.
+  --ca-days INTEGER RANGE    Lifetime of the intermediate (issuing) CA
+                             certificate.  [default: 1825; x>=1]
+  --crl-days INTEGER RANGE   How long the first CRL is valid; publish a new one
+                             before then.  [default: 30; x>=1]
+  --crl-url TEXT             Base URL where the CRLs are published (e.g.
+                             http://ca.internal, the CA service); certificates
+                             then name it. Fixed for the life of the CA.
   --help                     Show this message and exit.
 ```
 
@@ -81,7 +84,7 @@ Options:
   --help  Show this message and exit.
 
 Commands:
-  admin   Issue an admin client certificate for the CA service's loopback admin API.
+  admin   Issue an admin client certificate for the CA service's loopback...
   client  Issue a certificate for a TLS client.
   server  Issue a certificate for a TLS server.
 ```
@@ -177,8 +180,10 @@ Usage: ezmtls revoke [OPTIONS] NAME
 
 Options:
   --reason [unspecified|key_compromise|affiliation_changed|superseded|cessation_of_operation|privilege_withdrawn]
-                                  Reason recorded in the CRL.  [default: unspecified]
-  --serial TEXT                   Revoke an older certificate of this name (hex serial).
+                                  Reason recorded in the CRL.  [default:
+                                  unspecified]
+  --serial TEXT                   Revoke an older certificate of this name (hex
+                                  serial).
   --help                          Show this message and exit.
 ```
 
@@ -187,12 +192,16 @@ Options:
 ```text
 Usage: ezmtls crl [OPTIONS]
 
-  Publish fresh CRLs. Run this on a schedule: servers reject clients once a CRL expires.
+  Publish fresh CRLs. Run this on a schedule: servers reject clients once a CRL
+  expires.
 
 Options:
-  --days INTEGER RANGE       How long the intermediate CRL is valid.  [default: 30; x>=1]
-  --with-root                Also refresh the root CRL (needs the root passphrase).
-  --root-days INTEGER RANGE  With --with-root: how long the root CRL is valid.  [default: 365; x>=1]
+  --days INTEGER RANGE       How long the intermediate CRL is valid.  [default:
+                             30; x>=1]
+  --with-root                Also refresh the root CRL (needs the root
+                             passphrase).
+  --root-days INTEGER RANGE  With --with-root: how long the root CRL is valid.
+                             [default: 365; x>=1]
   --help                     Show this message and exit.
 ```
 
@@ -204,8 +213,8 @@ Usage: ezmtls export [OPTIONS] NAME
   Write key, certificate and intermediate to one file (PEM or PKCS#12).
 
 Options:
-  --format [pem|pkcs12]  pem: one text file; pkcs12: a .p12 for browsers, Windows and Java.
-                         [default: pem]
+  --format [pem|pkcs12]  pem: one text file; pkcs12: a .p12 for browsers,
+                         Windows and Java.  [default: pem]
   --out FILE             File to write (owner-only permissions).  [required]
   --encrypt              Protect the exported file with a passphrase.
   --force                Overwrite --out if it exists.
@@ -219,21 +228,26 @@ Options:
 ```text
 Usage: ezmtls connect [OPTIONS] TARGET
 
-  Connect to TARGET (https://host:port/path or host:port) with a client certificate.
+  Connect to TARGET (https://host:port/path or host:port) with a client
+  certificate.
 
-  Shows the server certificate, TLS version and cipher, and for https:// the response. Exits with
-  status 1 and the reason if the connection, the handshake or the server's check of the client
-  certificate fails. A key passphrase is read from EZMTLS_KEY_PASSPHRASE or prompted for.
+  Shows the server certificate, TLS version and cipher, and for https:// the
+  response. Exits with status 1 and the reason if the connection, the handshake
+  or the server's check of the client certificate fails. A key passphrase is
+  read from EZMTLS_KEY_PASSPHRASE or prompted for.
 
 Options:
-  --cert FILE               Client certificate: the file from `export`, a fullchain.pem (with --key)
-                            or a .p12.  [required]
+  --cert FILE               Client certificate: the file from `export`, a
+                            fullchain.pem (with --key) or a .p12.  [required]
   --key FILE                Private key file.
-  --ca FILE                 The CA certificate to trust (the CA's root/ca.crt).  [required]
-  --server-name TEXT        Name to verify the server against (default: the target host).
-  --timeout FLOAT RANGE     Seconds to wait for the connection, the handshake and the response.
-                            [default: 10.0; x>=0.1]
-  --max-body INTEGER RANGE  Bytes of the response to print (0: none).  [default: 2048; x>=0]
+  --ca FILE                 The CA certificate to trust (the CA's root/ca.crt).
+                            [required]
+  --server-name TEXT        Name to verify the server against (default: the
+                            target host).
+  --timeout FLOAT RANGE     Seconds to wait for the connection, the handshake
+                            and the response.  [default: 10.0; x>=0.1]
+  --max-body INTEGER RANGE  Bytes of the response to print (0: none).  [default:
+                            2048; x>=0]
   --help                    Show this message and exit.
 ```
 
@@ -250,7 +264,7 @@ Options:
   --help  Show this message and exit.
 
 Commands:
-  create  Create a single-use token with which NAME can enroll through the service.
+  create  Create a single-use token with which NAME can enroll through the...
 ```
 
 ### `ezmtls token create`
@@ -260,13 +274,15 @@ Usage: ezmtls token create [OPTIONS] NAME
 
   Create a single-use token with which NAME can enroll through the service.
 
-  The certificate's names are fixed here. The token is printed once and not stored.
+  The certificate's names are fixed here. The token is printed once and not
+  stored.
 
 Options:
   --profile [server|client]  [required]
   --san TEXT                 DNS name or IP the certificate will carry.
   --days INTEGER RANGE       Certificate lifetime (default 90 / 30).  [x>=1]
-  --valid-hours FLOAT RANGE  How long the token can be used.  [default: 24.0; x>=0.01]
+  --valid-hours FLOAT RANGE  How long the token can be used.  [default: 24.0;
+                             x>=0.01]
   --help                     Show this message and exit.
 ```
 
@@ -277,28 +293,34 @@ Usage: ezmtls serve [OPTIONS]
 
   Run the CA service (needs: pip install "ezmtls[server]").
 
-  Serves the CA certificates and CRLs, enrollment with tokens, renewal for clients holding a current
-  certificate, and /whoami. Keeps the CRL fresh by itself.
+  Serves the CA certificates and CRLs, enrollment with tokens, renewal for
+  clients holding a current certificate, and /whoami. Keeps the CRL fresh by
+  itself.
 
 Options:
   --listen TEXT                   Public listener.  [default: 127.0.0.1:8080]
-  --tls-cert TEXT                 Serve mTLS directly with this server certificate (development;
-                                  default: plain HTTP behind nginx, client identity from its
+  --tls-cert TEXT                 Serve mTLS directly with this server
+                                  certificate (development; default: plain HTTP
+                                  behind nginx, client identity from its
                                   headers).
-  --trusted-proxy TEXT            Address or CIDR of the proxy whose identity headers are believed
-                                  (default: loopback).
-  --admin-listen TEXT             Admin API listener, loopback only (e.g. 127.0.0.1:8443).
+  --trusted-proxy TEXT            Address or CIDR of the proxy whose identity
+                                  headers are believed (default: loopback).
+  --admin-listen TEXT             Admin API listener, loopback only (e.g.
+                                  127.0.0.1:8443).
   --admin-cert TEXT               Server certificate for the admin listener.
   --renew-window-days FLOAT RANGE
-                                  Clients may renew through /renew this many days before their
-                                  certificate expires.  [default: 10.0; x>=0]
+                                  Clients may renew through /renew this many
+                                  days before their certificate expires.
+                                  [default: 10.0; x>=0]
   --revoke-on-renew               Revoke a certificate when it is renewed.
-  --crl-days INTEGER RANGE        Lifetime of each CRL the service publishes (renewed after a third
-                                  of it).  [default: 30; x>=2]
-  --ca-passphrase-file FILE       Read the CA passphrase from this file (else EZMTLS_CA_PASSPHRASE,
-                                  else a prompt).
+  --crl-days INTEGER RANGE        Lifetime of each CRL the service publishes
+                                  (renewed after a third of it).  [default: 30;
+                                  x>=2]
+  --ca-passphrase-file FILE       Read the CA passphrase from this file (else
+                                  EZMTLS_CA_PASSPHRASE, else a prompt).
   --log-level [debug|info|warning|error]
-                                  Lowest level of log messages printed.  [default: info]
+                                  Lowest level of log messages printed.
+                                  [default: info]
   --help                          Show this message and exit.
 ```
 
@@ -309,13 +331,15 @@ Usage: ezmtls echo [OPTIONS]
 
   Raw TCP mTLS echo server for testing non-HTTP clients.
 
-  Sends the verified client identity as one JSON line, then echoes each line back.
+  Sends the verified client identity as one JSON line, then echoes each line
+  back.
 
 Options:
-  --listen TEXT               Address and port to listen on.  [default: 127.0.0.1:9443]
+  --listen TEXT               Address and port to listen on.  [default:
+                              127.0.0.1:9443]
   --cert TEXT                 Server certificate name in the CA.  [required]
-  --idle-timeout FLOAT RANGE  Close a connection after this many seconds without data.  [default:
-                              60.0; x>=1]
+  --idle-timeout FLOAT RANGE  Close a connection after this many seconds without
+                              data.  [default: 60.0; x>=1]
   --help                      Show this message and exit.
 ```
 
@@ -328,31 +352,40 @@ Usage: ezmtls nginx [OPTIONS]
 
   Generate nginx server blocks, a compose project and systemd units for this CA.
 
-  nginx requires a valid, unrevoked client certificate for your app and forwards the verified
-  identity to it; an optional second server block fronts the CA service.
+  nginx requires a valid, unrevoked client certificate for your app and forwards
+  the verified identity to it; an optional second server block fronts the CA
+  service.
 
 Options:
-  --out DIRECTORY                 Folder to write into (created if missing).  [required]
-  --app-cert TEXT                 Server certificate nginx presents for your app.  [required]
-  --app-name TEXT                 Host name of your app (nginx server_name).  [required]
-  --app-upstream TEXT             Where nginx forwards requests, e.g. http://127.0.0.1:8000 (in
-                                  compose, an app on the host is http://host.docker.internal:8000).
+  --out DIRECTORY                 Folder to write into (created if missing).
+                                  [required]
+  --app-cert TEXT                 Server certificate nginx presents for your
+                                  app.  [required]
+  --app-name TEXT                 Host name of your app (nginx server_name).
+                                  [required]
+  --app-upstream TEXT             Where nginx forwards requests, e.g.
+                                  http://127.0.0.1:8000 (in compose, an app on
+                                  the host is http://host.docker.internal:8000).
                                   [required]
   --app-port INTEGER RANGE        [default: 443; 1<=x<=65535]
-  --ca-service-cert TEXT          Server certificate for the CA service's own server block.
-  --ca-name TEXT                  Host name of the CA service (nginx server_name).
+  --ca-service-cert TEXT          Server certificate for the CA service's own
+                                  server block.
+  --ca-name TEXT                  Host name of the CA service (nginx
+                                  server_name).
   --ca-port INTEGER RANGE         [default: 8443; 1<=x<=65535]
-  --service-listen TEXT           Host installs: where `ezmtls serve` listens.  [default:
-                                  127.0.0.1:8080]
+  --service-listen TEXT           Host installs: where `ezmtls serve` listens.
+                                  [default: 127.0.0.1:8080]
   --host-app-port INTEGER RANGE   compose: host port for the app.  [0<=x<=65535]
   --host-ca-port INTEGER RANGE    compose: host port for the CA.  [0<=x<=65535]
-  --publish-all                   compose: publish on all interfaces, not 127.0.0.1.
-  --subnet TEXT                   compose: network subnet (nginx gets a fixed address in it).
-                                  [default: 10.89.0.0/29]
-  --watch-interval INTEGER RANGE  compose: seconds between checks for a new CRL or certificate.
-                                  [default: 30; 1<=x<=3600]
-  --wheel FILE                    compose: install the CA service image from this wheel (default:
-                                  ezmtls from PyPI, this version).
+  --publish-all                   compose: publish on all interfaces, not
+                                  127.0.0.1.
+  --subnet TEXT                   compose: network subnet (nginx gets a fixed
+                                  address in it).  [default: 10.89.0.0/29]
+  --watch-interval INTEGER RANGE  compose: seconds between checks for a new CRL
+                                  or certificate.  [default: 30; 1<=x<=3600]
+  --wheel FILE                    compose: install the CA service image from
+                                  this wheel (default: ezmtls from PyPI, this
+                                  version).
   --executable TEXT               systemd: absolute path of the ezmtls command.
   --no-compose                    Do not write the compose project.
   --no-systemd                    Do not write the systemd units.

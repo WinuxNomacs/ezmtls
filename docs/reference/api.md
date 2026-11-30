@@ -44,7 +44,7 @@ CRLs. The root passphrase is only needed by `init` and to refresh the root CRL.
 | `public_dir` | `Path` | ca.crt, chain.pem and the CRLs, kept current: safe to share and to mount read-only. |
 | `inventory_path` | `Path` | The SQLite inventory of every certificate; rebuilt from the files if lost. |
 
-#### `CertificateAuthority.init`
+#### `init`
 
 ```python
 @classmethod
@@ -71,7 +71,7 @@ With `crl_url` (a base URL such as http://ca.internal, normally the CA service),
 certificate names where its CRL is published: leaves `<crl_url>/crl.pem`, the intermediate
 `<crl_url>/root-crl.pem`. It is fixed for the life of the CA.
 
-#### `CertificateAuthority.open`
+#### `open`
 
 ```python
 @classmethod
@@ -80,13 +80,15 @@ def open(home: str | Path, *, ca_passphrase: Passphrase | None = None) -> Self
 
 Open an existing CA. Without a CA passphrase it can list and export but not issue.
 
-#### `CertificateAuthority.close`
+#### `close`
 
 ```python
 def close() -> None
 ```
 
-#### `CertificateAuthority.issue_server`
+Close the inventory database. A `with` block calls this for you.
+
+#### `issue_server`
 
 ```python
 def issue_server(
@@ -100,7 +102,7 @@ def issue_server(
 
 Issue a server certificate (TLS server use only) for the given DNS names and IPs.
 
-#### `CertificateAuthority.issue_client`
+#### `issue_client`
 
 ```python
 def issue_client(
@@ -117,7 +119,7 @@ Issue a client certificate (TLS client use only).
 It always carries the URI `urn:ezmtls:client:<name>` as its identity, plus any DNS
 names or IPs given.
 
-#### `CertificateAuthority.sign_csr`
+#### `sign_csr`
 
 ```python
 def sign_csr(
@@ -135,7 +137,7 @@ Issue a certificate for a key the requester keeps. SANs come from the CSR.
 
 With `replace=True` an existing certificate of that name is superseded (a renewal).
 
-#### `CertificateAuthority.renew`
+#### `renew`
 
 ```python
 def renew(
@@ -153,7 +155,7 @@ The old certificate stays valid until it expires (so deployments can switch over
 `revoke_old` is set. Certificates issued from a CSR are renewed with
 `sign_csr(replace=True)`.
 
-#### `CertificateAuthority.issue_admin`
+#### `issue_admin`
 
 ```python
 def issue_admin(
@@ -169,7 +171,7 @@ Issue an admin client certificate for the CA service's loopback admin API.
 It carries `urn:ezmtls:admin:<name>` instead of the client identity. Admin
 certificates are only issued and renewed here (the CLI), never through the service.
 
-#### `CertificateAuthority.create_token`
+#### `create_token`
 
 ```python
 def create_token(
@@ -187,7 +189,7 @@ A one-time token with which a new client or server can enroll through the servic
 The certificate's names are fixed here, not taken from the request: a server token must
 list them in `sans`. Only a hash of the token is stored; the token is shown once.
 
-#### `CertificateAuthority.enroll`
+#### `enroll`
 
 ```python
 def enroll(token: str, csr_pem: bytes) -> IssuedCertificate
@@ -195,7 +197,7 @@ def enroll(token: str, csr_pem: bytes) -> IssuedCertificate
 
 Issue the certificate a token was created for, for the key in the CSR (single use).
 
-#### `CertificateAuthority.renew_with_csr`
+#### `renew_with_csr`
 
 ```python
 def renew_with_csr(
@@ -214,7 +216,7 @@ the certificate is the current one of its name, unrevoked, unexpired, within `wi
 of expiry, not an admin certificate, and the CSR holds a different key. Names and lifetime
 are kept; the CSR's names are ignored.
 
-#### `CertificateAuthority.get`
+#### `get`
 
 ```python
 def get(name: str) -> IssuedCertificate
@@ -222,7 +224,7 @@ def get(name: str) -> IssuedCertificate
 
 The current certificate of that name.
 
-#### `CertificateAuthority.list`
+#### `list`
 
 ```python
 def list(*, include_superseded: bool = False) -> list[IssuedCertificate]
@@ -230,7 +232,7 @@ def list(*, include_superseded: bool = False) -> list[IssuedCertificate]
 
 Certificates in the inventory, oldest first within each name.
 
-#### `CertificateAuthority.revoke`
+#### `revoke`
 
 ```python
 def revoke(
@@ -245,7 +247,7 @@ Revoke the current certificate of `name` (or one of its older ones, by serial).
 
 The intermediate CRL and the CRL bundle are rewritten straight away.
 
-#### `CertificateAuthority.crl`
+#### `crl`
 
 ```python
 def crl(
@@ -261,7 +263,7 @@ Publish a fresh intermediate CRL (and root CRL, when the root passphrase is give
 Peers that check CRLs reject connections once a CRL is past its next-update time, so run
 this on a schedule well inside `days`. Returns when the intermediate CRL expires.
 
-#### `CertificateAuthority.crl_expiry`
+#### `crl_expiry`
 
 ```python
 def crl_expiry() -> tuple[dt.datetime, dt.datetime]
@@ -269,7 +271,7 @@ def crl_expiry() -> tuple[dt.datetime, dt.datetime]
 
 Next-update times of the intermediate and root CRLs.
 
-#### `CertificateAuthority.export`
+#### `export`
 
 ```python
 def export(
@@ -313,7 +315,7 @@ A certificate the CA issued, as recorded in its inventory.
 | `chain_path` | `Path` | The intermediate CA certificate, which peers need to build the chain. |
 | `fullchain_path` | `Path` | This certificate followed by the intermediate: what a TLS endpoint presents. |
 
-#### `IssuedCertificate.expired`
+#### `expired`
 
 ```python
 def expired(at: dt.datetime | None = None) -> bool
@@ -382,7 +384,7 @@ class PeerIdentity(
 
 Who is on the other end, from their verified certificate.
 
-#### `PeerIdentity.from_certificate`
+#### `from_certificate`
 
 ```python
 @classmethod
@@ -419,7 +421,7 @@ call `reload()`: new handshakes use the fresh files; open connections are not af
 works by switching each new connection to the latest context in the TLS server-name callback,
 which runs for every handshake, with or without SNI.
 
-#### `ReloadableServerContext.reload`
+#### `reload`
 
 ```python
 def reload() -> None
@@ -530,57 +532,6 @@ An HTTPAdapter whose connections use the given SSL context for every request.
 
 The context's trust store is used as is: requests' own CA bundle (certifi) and its `verify`
 and `cert` arguments do not apply to connections made through this adapter.
-
-#### `MTLSAdapter.init_poolmanager`
-
-```python
-def init_poolmanager(*args: Any, **kwargs: Any) -> None
-```
-
-Initializes a urllib3 PoolManager.
-
-This method should not be called from user code, and is only
-exposed for use when subclassing the
-:class:`HTTPAdapter <requests.adapters.HTTPAdapter>`.
-
-:param connections: The number of urllib3 connection pools to cache.
-:param maxsize: The maximum number of connections to save in the pool.
-:param block: Block when no free connections are available.
-:param pool_kwargs: Extra keyword arguments used to initialize the Pool Manager.
-
-#### `MTLSAdapter.proxy_manager_for`
-
-```python
-def proxy_manager_for(proxy: str, **proxy_kwargs: Any) -> Any
-```
-
-Return urllib3 ProxyManager for the given proxy.
-
-This method should not be called from user code, and is only
-exposed for use when subclassing the
-:class:`HTTPAdapter <requests.adapters.HTTPAdapter>`.
-
-:param proxy: The proxy to return a urllib3 ProxyManager for.
-:param proxy_kwargs: Extra keyword arguments used to configure the Proxy Manager.
-:returns: ProxyManager
-:rtype: urllib3.ProxyManager
-
-#### `MTLSAdapter.cert_verify`
-
-```python
-def cert_verify(conn: Any, url: str, verify: bool | str, cert: Any) -> None
-```
-
-Verify a SSL certificate. This method should not be called from user
-code, and is only exposed for use when subclassing the
-:class:`HTTPAdapter <requests.adapters.HTTPAdapter>`.
-
-:param conn: The urllib3 connection object associated with the cert.
-:param url: The requested URL.
-:param verify: Either a boolean, in which case it controls whether we verify
-    the server's TLS certificate, or a string, in which case it must be a path
-    to a CA bundle to use
-:param cert: The SSL certificate to verify.
 
 ## `ezmtls.probe`
 

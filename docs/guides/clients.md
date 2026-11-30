@@ -1,0 +1,62 @@
+# Clients
+
+A client needs two files from the CA: its own certificate bundle and the CA certificate it trusts.
+
+```
+ezmtls export alice --out alice.pem      # key + certificate + intermediate, one file
+cp ~/my-ca/root/ca.crt ca.crt            # the trust anchor
+```
+
+## Check an endpoint from the command line
+
+```
+ezmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
+ezmtls connect db.internal:5432 --cert alice.pem --ca ca.crt      # any TLS service
+```
+
+It prints the server's certificate, the TLS version and cipher, and the HTTP response. If anything fails
+(the server's certificate, or the server refusing yours) it says which and exits with status 1.
+
+## In Python
+
+```python
+from ezmtls.tls import client_context
+
+ctx = client_context("alice.pem", ca="ca.crt")  # or ("fullchain.pem", "key.pem", ca=...), or a .p12
+```
+
+| Library | How to use the context |
+|---|---|
+| httpx | `httpx.Client(verify=ctx)` |
+| aiohttp | `session.get(url, ssl=ctx)` |
+| asyncio | `asyncio.open_connection(host, port, ssl=ctx)` |
+| requests | `session.mount("https://", MTLSAdapter(ctx))` with `from ezmtls.requests_adapter import MTLSAdapter` |
+
+The context trusts only your CA (not the public CAs), checks the server's name, and requires TLS 1.3 (pass
+`minimum_version=` to change it). Encrypted keys take `key_passphrase=`.
+
+A `.p12` file works too. Python's `ssl` module can only load keys from files, so the key is briefly
+written to a private temporary file, re-encrypted with a random one-time password (never in the clear),
+and deleted at once.
+
+## Checking clients in a Python server
+
+```python
+from ezmtls.tls import peer_identity, server_context
+
+ctx = server_context("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+# ... after the TLS handshake on a connection made with ctx:
+who = peer_identity(ssl_socket)  # who.name == "alice", who.serial, who.subject, ...
+```
+
+The server context requires a client certificate from your CA and checks it against the CRLs.
+
+Behind nginx, `peer_identity_from_headers(request.headers, peer_address)` reads the identity nginx
+forwards (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). It only believes those headers from trusted proxy
+addresses (loopback by default), because anyone reaching the application directly could forge them. See
+[nginx in front of your app](nginx.md).
+
+## Testing non-HTTP clients
+
+`ezmtls echo --cert <server cert name> --listen 127.0.0.1:9443` is a raw TCP mTLS server: it sends the
+verified client identity as one JSON line, then echoes each line back.
