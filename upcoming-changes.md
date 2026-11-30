@@ -579,6 +579,58 @@ Checked:
 | R1-3 | note | `service/echo.py` `_watch_crl` | Suspicion, for R3: the watcher catches only `OSError` and `ssl.SSLError`; if `reload()` raises anything else the task may end silently and `echo` keeps the old CRL. | Read only (unconfirmed) |
 | R1-4 | note | tooling | `uv audit` is experimental in uv 0.12.3, so Dependabot stays the second source. Docker Scout would add image CVE tracking but needs a Docker login. | - |
 
+Decided 2026-11-30: R1-1 and R1-2 deferred (re-check the image digests and the lower bounds before the
+release).
+
+### R2 report (2026-11-30)
+
+Readers: Claude, plus three fresh subagents (CA service; CA core, files and client side; deployment, CLI
+and workflows), none told Claude's conclusions. R2-1 was found by Claude and by two readers on their
+own. Every finding below was reproduced by Claude against throwaway CAs on 127.0.0.1, unless the last
+column says "read". Versions: cryptography 50.0.2, uvicorn 0.55.0, starlette 1.10.0, OpenSSL 3.5.7.
+
+| Id | Severity | Where | What happens | Confirmed by |
+|---|---|---|---|---|
+| R2-1 | high | `ca.py` `sign_csr` (417-419), `tls.py` `PeerIdentity.from_certificate` (257-260) | `sign_csr` copies every SAN type from the CSR and adds the client URN only when it is missing; the identity is the first ezmtls URN found. A CSR with `urn:ezmtls:admin:x, urn:ezmtls:client:<name>` signed by the operator (`ezmtls sign-csr`, or the admin API with `csr`) yields role admin: full admin API access (issued a certificate with its key, created tokens). `urn:ezmtls:client:alice` first impersonates alice. Email, DirectoryName, OtherName (Microsoft UPN) SANs are copied too. | Reproduced end to end against the real admin listener |
+| R2-2 | high | `service/app.py` 78-85, 252-263; `tls.py` 284-321; `ca.py` `renew_with_csr`; `deploy.py` systemd unit | In proxy mode (the host install: plain HTTP on 127.0.0.1:8080, trusting loopback) any local process (or SSRF on the host) can skip nginx and send `X-SSL-Client-Verify: SUCCESS` with any certificate. The chain is never checked (no `ca=`) and `renew_with_csr` matches only the serial: a self-signed certificate carrying the victim's serial got a real certificate for the victim with the attacker's key (inside the renewal window). `/whoami`, and apps using `peer_identity_from_headers` with default trust, accept the same forgery. Compose is not affected (trusts only nginx's fixed IP). | Reproduced (201, victim's name, attacker's key) |
+| R2-3 | high | `tls.py` `server_context` / `ReloadableServerContext` | TLS 1.3 session tickets (7200 s) survive `reload()`; a resumed session skips chain and CRL checks. A revoked client (or admin) with a ticket from before the revocation gets in for up to 2 hours: direct-mode public listener, admin listener, `echo`, and any library user's server. Reader verified `ctx.num_tickets = 0` closes it. | Reproduced: full handshake refused, resumed session 200 |
+| R2-4 | medium | `requests_adapter.py` 33-44 | requests still hands `verify=<bundle>`, `REQUESTS_CA_BUNDLE`/`CURL_CA_BUNDLE` and `cert=` to urllib3, which loads them into the shared context: another CA (even public ones) becomes trusted for every later request, and `cert=` swaps the identity. Contradicts docs/security.md ("your CA only"). | Reproduced: server from another CA accepted, context grew from 1 to 2 CA certificates |
+| R2-5 | medium | `ca.py` inventory rebuild (828-873) | The rebuild (automatic when the inventory is missing or unreadable) trusts files without signature checks: an older `crl.pem` restored by someone with write access to the CA folder un-revokes certificates, and the next CRL is signed with the real key without them; certificates are matched to the CA by issuer name only. | Reproduced: revoked certificate valid after rebuild |
+| R2-6 | medium | `service/runner.py` 87-104 (uvicorn config) | No deadline for receiving a request head and no connection limit: half-sent requests hold sockets indefinitely (slowloris) on the public listener (direct mode, or local users in proxy mode) and the admin listener. | Reproduced: 30 of 30 held after 20 s |
+| R2-7 | medium | `_x509.py` `load_csr`; `ca.py` `sign_csr`, `enroll`, `renew_with_csr` | Any CSR key is certified: RSA-1024, DSA-1024, secp192r1, secp256k1, Ed25519. Against the stated secure defaults. | Reproduced (sign_csr and enroll) |
+| R2-8 | medium | `deploy.py` 398, `cli.py` `_address` | `--service-listen` is only checked when the CA service is fronted (and never in the library's `systemd_files`): a newline adds directives to `ezmtls-ca.service`, including `ExecStartPre=+...` (runs as root); without a newline, extra arguments such as `--trusted-proxy 0.0.0.0/0`. Needs an attacker-influenced option value (scripts passing outside input). | Reproduced |
+| R2-9 | medium | `_x509.py` `key_to_pem` (69-79) | CA and leaf keys are PKCS#8 with PBKDF2-HMAC-SHA256 at 2048 iterations (cryptography's fixed `BestAvailableEncryption`); no passphrase strength is required. A copied `ca.key` is cheap to attack offline with a weak passphrase. | Reproduced (iteration count read from `intermediate/ca.key`) |
+| R2-10 | low | `ca.py` names and folders | Names differing only in case (`bob`/`Bob`) share a folder on Windows and macOS: the second overwrites the first's key and certificate while the inventory keeps both (export would hand out the wrong key). A trailing dot maps to the same folder; Windows device names (`nul`) fail with an OS error. | Reproduced (case) |
+| R2-11 | low | `_x509.py` `build_leaf` | A leaf can outlive its intermediate (days=100000 gave 2300 vs 2031). | Reproduced |
+| R2-12 | low | `service/core.py` 77, 117, 124, 175-192 | `/health` watches only the intermediate CRL; an expiring root CRL (renewable only with the root key) breaks every CRL-checking server while `/health` says ok. | Read |
+| R2-13 | low | `service/core.py` 133, 185 | Unauthenticated `/health` returns raw exception text (OS errors with absolute CA paths). | Read |
+| R2-14 | low | `deploy.py` 381-426 | `%` is not escaped in systemd units: systemd expands specifiers (`%h`, `%u`) in the CA path and `--executable`. | Reproduced |
+| R2-15 | low | `deploy.py` 322-323 | With the root key offline (as recommended), the compose overmount makes Docker create an empty `root/ca.key` in the host CA folder. | Read (reader reproduced with Docker) |
+| R2-16 | low | `deploy.py` 156-158 | The CRL watcher records a change as handled even when `nginx -s reload` fails (never retried); the watcher is unsupervised, so if it dies revocations stop applying unnoticed. | Read |
+| R2-17 | low | `deploy.py` templates, `cli.py` 782 | Hardening: nginx container runs as root without `cap_drop`/`no-new-privileges`/`read_only`; ca-service lacks `no-new-privileges`/`cap_drop`; the systemd unit lacks most sandboxing options and `UMask=0077`; default `--executable` is the developer's (user-writable) venv binary, run as the service user holding the CA key. | Read |
+| R2-18 | low | `.github/workflows/` | Any `v*` tag on any commit publishes (only the version is checked); a manual Docs run from any branch deploys Pages; the environments do not exist yet (no protection); setup-uv installs the latest uv; the build backend is a range. | Read (`gh api` environments: none) |
+| R2-19 | note | `ca.py` `enroll` 525-532 | The token is used up before the name and constraints checks: a failed enrollment burns it. | Read (reader reproduced) |
+| R2-20 | note | `service/app.py` 242-250 | Unauthenticated `/enroll` parses the CSR and verifies its signature on the single CA thread before checking the token: a flood delays renewals and admin work (cost not measured). | Read |
+| R2-21 | note | `cli.py` 498-503, `probe.py` | `connect` prints server bytes raw (terminal escape sequences pass; the server must hold a CA certificate) and has no overall deadline (each read gets the full timeout). | Read |
+| R2-22 | note | `ca.py` `_write_root_crl` | The root CRL can never list anything: there is no way to revoke the intermediate. | Read |
+| R2-23 | note | various | Smaller points: nginx passes the client's `X-Forwarded-For` chain; `https://` upstreams are not verified (`proxy_ssl_verify`); only the two `X-SSL-*` headers are overwritten (docs should say apps must not read other names); `export` without `--encrypt` writes a stored-encrypted key in the clear without a warning; `--ca-passphrase-file` permissions are not checked; `nginx --wheel` overwrites an existing wheel without `--force`; the Dockerfile installs without hashes; the compose CA service holds every leaf key (document); `server_context(crl=None)` (the default) checks no revocation; passphrases are not Unicode-normalised; POSIX folders and the inventory follow the umask. | Read |
+| R2-24 | note | `service/app.py` 319, 376-383 | Admin API answers an invalid `profile` or huge `days`/`valid_hours` with 500 (R4). | Read |
+| R2-25 | note | generated nginx | Revoked clients resuming TLS sessions in nginx: probably closed (no session cache by default; ticket keys renewed on each reload, which the watcher triggers). | Unconfirmed |
+
+Checked and sound (summary of all four readings): trusted-proxy address from the real socket peer,
+IPv4-mapped peers fail closed, `SUCCESS` matched exactly; admin listener loopback-only at bind and per
+request, `CERT_REQUIRED` with CRL; strict roles enforced by OpenSSL (`unsuitable certificate purpose`);
+CSR proof of possession, CSR extensions ignored, `enroll`/`renew_with_csr` take names from the token or
+inventory; tokens 256-bit, SHA-256 stored, taken atomically (`BEGIN IMMEDIATE`); renewal policy enforced;
+body size and time limits, 16 KiB headers; generic 5xx bodies; `_PeerAwareH11` per-connection state;
+certificate profiles (basic constraints, path lengths, key usage, one EKU, SKI/AKI, name constraints on
+every issuance path); 159-bit random serials; all SQL parameterised; atomic 0600 key writes, `.gitignore`,
+no path traversal in names; client contexts trust only the CA, check hostnames, TLS 1.3; PKCS#12 keys
+never on disk in the clear; nginx requires and verifies client certificates, checks both CRLs, overwrites
+the identity headers (tested with the pinned image), never exposes the admin API; compose quoting and
+mounts; passphrases never on command lines or printed; workflow permissions minimal, no injection through
+`github` context, action SHAs match their tags.
+
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
