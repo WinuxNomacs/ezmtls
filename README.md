@@ -2,9 +2,8 @@
 
 Mutual TLS for your Python application, without the PKI homework.
 
-> **Status: pre-alpha, under construction.** The CA and the client helpers (below) work; the CA service,
-> nginx config and test endpoint are being built phase by phase (see
-> [upcoming-changes.md](upcoming-changes.md)). Nothing is on PyPI yet.
+> **Status: pre-alpha, under construction.** The CA, the client helpers and the CA service (below) work;
+> nginx config generation is next (see [upcoming-changes.md](upcoming-changes.md)). Nothing is on PyPI yet.
 
 ## Accessibility is the Foundation of Adoption
 You can have the most powerful API and functionality in the world and it will be utterly useless to the masses
@@ -24,10 +23,11 @@ From Python code or the `icanhazmtls` command line:
 - **Check clients in Python servers:** a server `ssl.SSLContext` that requires client certificates and
   checks revocation, and `peer_identity` to see who connected.
 
-Coming next:
+- **Run the CA as a service:** CA certificates and CRLs over HTTP, automatic CRL refresh, enrollment
+  with one-time tokens, renewal for clients holding a current certificate, a `/whoami` endpoint that
+  shows the identity reaching your application, and a loopback-only admin API.
 
-- **Run the CA as a service:** CA certificates and CRLs over HTTP, automatic CRL refresh, enrollment and
-  renewal of client certificates.
+Coming next:
 - **Configure the server side:** generate an nginx config that requires client certificates and passes the
   verified client identity to your application, plus a `compose.yaml` to run it.
 - **Prove it end to end:** a test receiving server that runs behind nginx (or terminates mTLS itself) and echoes
@@ -95,6 +95,10 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
   `icanhazmtls crl --with-root`.
 - **Name constraints:** `init --permit-dns example.com --permit-ip 10.0.0.0/8` limits which names the CA can
   ever issue for.
+- **CRL URL:** `init --crl-url http://ca.internal` makes every certificate name where its CRL is published
+  (`/crl.pem` for leaves, `/root-crl.pem` for the intermediate), so verifiers that fetch CRLs themselves
+  can. Use the CA service's address, preferably plain `http://` (CRLs are signed, and fetching them must not
+  depend on TLS that needs them). It is fixed for the life of the CA.
 - **Windows:** key files are created owner-only on Linux and macOS. On Windows they inherit the folder's
   permissions, so keep the CA folder somewhere only you can read.
 
@@ -148,6 +152,91 @@ who = peer_identity(ssl_socket)  # who.name == "alice", who.serial, who.subject,
 Behind nginx, `peer_identity_from_headers(request.headers, peer_address)` reads the identity nginx forwards
 (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). It only believes those headers from trusted proxy addresses
 (loopback by default), because anyone reaching the application directly could forge them.
+
+## Quick start: the CA service
+
+The service needs the optional extra: `pip install "icanhazmtls[server]"`.
+
+```
+export ICANHAZMTLS_HOME=~/my-ca
+export ICANHAZMTLS_CA_PASSPHRASE=...           # or --ca-passphrase-file; the root key is never needed
+icanhazmtls serve                               # plain HTTP on 127.0.0.1:8080, behind nginx
+```
+
+In production it runs behind nginx, which handles TLS and checks client certificates, and forwards the
+verified client to the service (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). The service only believes those
+headers from trusted proxy addresses (`--trusted-proxy`, loopback by default). Generating that nginx
+configuration is the next phase of this project.
+
+For development the service can do mTLS itself:
+```
+icanhazmtls issue server ca-service --san 127.0.0.1 --san localhost
+icanhazmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
+```
+
+### Endpoints
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /ca.crt`, `/chain.pem` | anyone | The root certificate; the intermediate and root. |
+| `GET /crl.pem`, `/root-crl.pem`, `/crl-bundle.pem` | anyone | Each CRL; both, nearest first (nginx `ssl_crl`). |
+| `GET /health` | anyone | CRL freshness. 503 when the CRL expires within a day. |
+| `POST /enroll` | holder of a token | Body: a PEM CSR; header `Authorization: Bearer <token>`. Returns the certificate and intermediate (PEM). |
+| `POST /renew` | client certificate | Body: a PEM CSR with a **new** key. Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
+| `GET/POST /whoami` | client certificate | JSON describing the client identity that reached the application. |
+
+### Enrolling a new device
+```
+# On the CA host: a single-use token, valid 24 hours; the certificate's names are fixed here.
+icanhazmtls token create device-7 --profile client
+# On the device: make a key and CSR (it never leaves the device), then send the CSR with the token.
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout device.key \
+    -subj /CN=device-7 -out device.csr
+curl --cacert ca.crt -H "Authorization: Bearer ihm_..." --data-binary @device.csr \
+    https://ca.internal/enroll -o device.pem
+```
+Only a hash of each token is stored. Tokens are lost if the inventory ever has to be rebuilt (create new
+ones).
+
+Windows' built-in curl checks revocation online and fails ("the revocation status is unknown") for
+certificates that do not say where their CRL is: add `--ssl-no-revoke`, or create the CA with `--crl-url`.
+
+### The admin API
+Issue, revoke, list, renew, create tokens and publish CRLs over HTTPS, from processes on the CA host only:
+```
+icanhazmtls issue server admin-api --san 127.0.0.1
+icanhazmtls issue admin ops
+icanhazmtls serve --admin-listen 127.0.0.1:8444 --admin-cert admin-api
+```
+The admin listener refuses to bind anything but loopback, re-checks the peer address on every request,
+never goes through nginx, and requires a certificate issued with `issue admin`
+(`urn:icanhazmtls:admin:<name>`). On a shared host any local user can reach the port, so the admin
+certificate's key is what keeps them out: keep it private.
+
+| Endpoint | What |
+|---|---|
+| `GET /admin/certificates[?all=1]` | List certificates. |
+| `POST /admin/certificates` | `{"name", "profile", "sans", "days", "csr"?}`: issue (returns the key too unless a CSR is given). |
+| `POST /admin/certificates/{name}/revoke` | `{"reason"?, "serial"?}` |
+| `POST /admin/certificates/{name}/renew` | `{"days"?, "revoke_old"?}` |
+| `POST /admin/tokens` | `{"name", "profile", "sans"?, "days"?, "valid_hours"?}`: returns the token. |
+| `POST /admin/crl` | Publish a fresh CRL now. |
+
+### What the service looks after
+- **CRLs stay fresh:** it republishes the CRL when a third of its lifetime has passed, and revocations made
+  through the service or with the CLI on the same host reach its own TLS listeners at once (new
+  connections). A failure to publish shows in `/health`; it keeps retrying.
+- **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
+  intermediate key is unlocked.
+- **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and
+  unexpected errors a logged 500.
+- **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds
+  for open requests.
+- nginx reads `ssl_crl` only when it (re)loads its configuration: until the nginx phase automates it,
+  reload nginx after a new CRL is published.
+
+### Testing non-HTTP clients
+`icanhazmtls echo --cert <server cert name> --listen 127.0.0.1:9443` is a raw TCP mTLS server: it sends the
+verified client identity as one JSON line, then echoes each line back.
 
 ## mTLS in a nutshell
 There are 4 basic ingredients in an mTLS setup:
