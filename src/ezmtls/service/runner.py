@@ -17,7 +17,6 @@ import contextlib
 import ipaddress
 import logging
 import signal
-import socket
 import ssl
 import threading
 from collections.abc import Callable, Generator
@@ -32,6 +31,7 @@ from starlette.applications import Starlette
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from ezmtls.errors import EzmtlsError
+from ezmtls.service._net import bind
 from ezmtls.service.app import (
     PEER_CERT_STATE,
     create_admin_app,
@@ -116,17 +116,6 @@ class Listener:
     """The certificate and key files the TLS context reloads when they change."""
 
 
-def bind(host: str, port: int) -> socket.socket:
-    try:
-        family = socket.AF_INET6 if ipaddress.ip_address(host).version == 6 else socket.AF_INET
-    except ValueError as exc:
-        raise EzmtlsError(f"listen address must be an IP address, not {host!r}") from exc
-    try:
-        return socket.create_server((host, port), family=family, backlog=128)
-    except OSError as exc:
-        raise EzmtlsError(f"cannot listen on {host}:{port}: {exc.strerror or exc}") from exc
-
-
 def _uvicorn_config(
     listener: Listener, graceful_timeout: float, head_timeout: float = 10.0
 ) -> uvicorn.Config:
@@ -198,7 +187,11 @@ class ServiceRunner:
         self._loop = asyncio.get_running_loop()
         if self.admin is not None:
             host = self.admin[0]
-            if not ipaddress.ip_address(host).is_loopback:
+            try:
+                loopback = ipaddress.ip_address(host).is_loopback
+            except ValueError:
+                loopback = False
+            if not loopback:
                 raise EzmtlsError(f"the admin API only listens on loopback, not {host}")
             if self.admin_cert is None:
                 raise EzmtlsError("the admin listener needs a server certificate (admin_cert)")

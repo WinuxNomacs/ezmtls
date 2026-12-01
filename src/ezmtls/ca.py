@@ -188,8 +188,8 @@ class CertificateAuthority:
         self._inventory = inventory
         self._ca_passphrase = ca_passphrase
         self._lock = CALock(home)
-        self.root_cert = x509.load_pem_x509_certificate(self.root_cert_path.read_bytes())
-        self.ca_cert = x509.load_pem_x509_certificate(self.ca_cert_path.read_bytes())
+        self.root_cert = _load_ca_cert(self.root_cert_path)
+        self.ca_cert = _load_ca_cert(self.ca_cert_path)
         self._ca_key: CertificateIssuerPrivateKeyTypes | None = None
         self.crl_base_url = _load_settings(home).get("crl_base_url")
         if ca_passphrase is not None:
@@ -1038,6 +1038,13 @@ class CertificateAuthority:
 
 
 _PEM_CRL = re.compile(rb"-----BEGIN X509 CRL-----.+?-----END X509 CRL-----", re.DOTALL)
+
+
+def _load_ca_cert(path: Path) -> x509.Certificate:
+    try:
+        return x509.load_pem_x509_certificate(path.read_bytes())
+    except ValueError as exc:
+        raise EzmtlsError(f"{path} is not a PEM certificate: the file is damaged") from exc
 
 
 def _load_settings(home: Path) -> dict[str, Any]:

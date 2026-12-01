@@ -133,7 +133,10 @@ def issuer_key(
         try:
             key = pkcs12.load_key_and_certificates(data, password)[0]
         except ValueError as exc:
-            raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
+            # PKCS#12 cannot tell a wrong passphrase from a damaged file.
+            raise BadPassphraseError(
+                f"wrong passphrase for the {what} (or the file is damaged)"
+            ) from exc
     if not isinstance(key, ec.EllipticCurvePrivateKey):
         raise EzmtlsError(f"the {what} is not an ECDSA key")
     return key

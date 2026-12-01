@@ -87,7 +87,7 @@ def client_context(
 
     Server hostnames are checked; only certificates issued under `ca` are accepted.
     """
-    ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=os.fspath(ca))
+    ctx = _trusting(ssl.Purpose.SERVER_AUTH, ca)
     ctx.minimum_version = minimum_version
     _load_identity(ctx, cert, key, key_passphrase)
     return ctx
@@ -112,16 +112,30 @@ def server_context(
     Session tickets are off: a resumed session skips certificate and CRL checks, so a client
     revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
     """
-    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=os.fspath(ca))
+    ctx = _trusting(ssl.Purpose.CLIENT_AUTH, ca)
     ctx.minimum_version = minimum_version
     ctx.num_tickets = 0  # TLS 1.3
     ctx.options |= ssl.OP_NO_TICKET  # TLS 1.2, when the minimum version is lowered
     ctx.verify_mode = ssl.CERT_REQUIRED if require_client_cert else ssl.CERT_OPTIONAL
     if crl is not None:
-        ctx.load_verify_locations(cafile=os.fspath(crl))
+        try:
+            ctx.load_verify_locations(cafile=os.fspath(crl))
+        except (ssl.SSLError, OSError) as exc:
+            raise EzmtlsError(
+                f"{crl} holds no usable CRL: {getattr(exc, 'reason', None) or exc}"
+            ) from exc
         ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
     _load_identity(ctx, cert, key, key_passphrase)
     return ctx
+
+
+def _trusting(purpose: ssl.Purpose, ca: StrPath) -> ssl.SSLContext:
+    """A default context trusting only the certificates in `ca` (a clear error if none load)."""
+    try:
+        return ssl.create_default_context(purpose, cafile=os.fspath(ca))
+    except (ssl.SSLError, OSError) as exc:
+        detail = getattr(exc, "reason", None) or getattr(exc, "strerror", None) or exc
+        raise EzmtlsError(f"{ca} holds no usable CA certificate ({detail})") from exc
 
 
 class ReloadableServerContext:

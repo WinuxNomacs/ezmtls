@@ -3,7 +3,7 @@
 import socket
 import ssl
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from cryptography import x509
 
@@ -130,6 +130,10 @@ def _read_until_closed(conn: ssl.SSLSocket, limit: int) -> tuple[bytes, bool]:
             if chunks:
                 break
             raise ProbeError(f"{_REJECTED_HINT}: {exc}") from exc
+        except TimeoutError:
+            if chunks:  # a complete response from a server that keeps the connection open
+                break
+            raise ProbeError(f"no response within {conn.gettimeout():g} s") from None
         if not chunk:
             return b"".join(chunks), True
         chunks.append(chunk)
@@ -140,7 +144,13 @@ def _read_until_closed(conn: ssl.SSLSocket, limit: int) -> tuple[bytes, bool]:
 def _http_get(
     conn: ssl.SSLSocket, host: str, port: int, path: str, limit: int
 ) -> tuple[str, bytes, bool]:
-    host_header = f"[{host}]" if ":" in host else host
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ProbeError(f"not a valid host name: {host!r}") from exc
+    host_header = f"[{host}]" if ":" in host else ascii_host
+    # Request lines are ASCII: percent-encode anything else (and spaces), keeping what is encoded.
+    path = quote(path, safe="/?&=%:@!$'()*+,;~-._")
     if port != 443:
         host_header += f":{port}"
     request = (

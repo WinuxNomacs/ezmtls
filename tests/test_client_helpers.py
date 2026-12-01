@@ -270,6 +270,6 @@ def test_a_failed_reload_keeps_the_previous_context(ca: CertificateAuthority, tm
         server.fullchain_path, server.key_path, ca=ca.root_cert_path, crl=crl
     )
     crl.write_text("not a crl")
-    with pytest.raises(ssl.SSLError):
+    with pytest.raises(EzmtlsError, match="no usable CRL"):
         reloadable.reload()
     assert handshake(reloadable.context, client_context(ca.root_cert_path, alice)).ok
