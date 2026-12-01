@@ -104,6 +104,15 @@ _WINDOWS_DEVICES = frozenset(
 )
 
 
+def _names(sans: Sequence[str]) -> Sequence[str]:
+    """`sans` as given, refusing a single string (which would be split into its characters)."""
+    if isinstance(sans, str | bytes):
+        raise EzmtlsError(
+            f"sans must be a list of DNS names or IP addresses, not a single string: [{sans!r}]"
+        )
+    return sans
+
+
 def parse_profile(value: "Profile | str") -> "Profile":
     """`value` as a Profile, or an EzmtlsError naming the two that exist."""
     try:
@@ -299,6 +308,11 @@ class CertificateAuthority:
         home = Path(home)
         if home.exists() and (not home.is_dir() or any(home.iterdir())):
             raise CAExistsError(f"{home} already exists and is not an empty folder")
+        _check_ca_name(name)
+        for days in (root_days, ca_days):
+            _x509.check_lifetime(days)
+        for domain in permitted_dns:
+            _check_permitted_dns(domain)
         if (
             _x509.to_passphrase(root_passphrase) is None
             or _x509.to_passphrase(ca_passphrase) is None
@@ -446,7 +460,7 @@ class CertificateAuthority:
     ) -> IssuedCertificate:
         """Issue a server certificate (TLS server use only) for the given DNS names and IPs."""
         self._require_new(name)
-        general = [_x509.parse_san(s) for s in sans]
+        general = [_x509.parse_san(s) for s in _names(sans)]
         return self._issue(name, Profile.SERVER, general, days, key_passphrase)
 
     @_locked
@@ -464,7 +478,7 @@ class CertificateAuthority:
         names or IPs given.
         """
         self._require_new(name)
-        general = [_x509.client_identity(name), *(_x509.parse_san(s) for s in sans)]
+        general = [_x509.client_identity(name), *(_x509.parse_san(s) for s in _names(sans))]
         return self._issue(name, Profile.CLIENT, general, days, key_passphrase)
 
     @_locked
@@ -584,7 +598,7 @@ class CertificateAuthority:
             raise EzmtlsError(
                 f"a token's validity must be more than 0 and at most {MAX_TOKEN_HOURS} hours"
             )
-        names = [_x509.san_to_str(_x509.parse_san(s)) for s in sans]
+        names = [_x509.san_to_str(_x509.parse_san(s)) for s in _names(sans)]
         days = days or (DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS)
         if days < 1:
             raise EzmtlsError("a certificate must be valid for at least 1 day")
@@ -1085,6 +1099,32 @@ class CertificateAuthority:
 
 
 _PEM_CRL = re.compile(rb"-----BEGIN X509 CRL-----.+?-----END X509 CRL-----", re.DOTALL)
+
+
+# The subjects are "<name> Root CA" and "<name> Intermediate CA", at most 64 characters (X.509).
+_MAX_CA_NAME = 64 - len(" Intermediate CA")
+
+
+def _check_ca_name(name: str) -> None:
+    if not name.strip():
+        raise EzmtlsError("the CA needs a name (it appears in its certificates)")
+    if len(name) > _MAX_CA_NAME:
+        raise EzmtlsError(f"the CA name must be at most {_MAX_CA_NAME} characters, not {len(name)}")
+
+
+def _check_permitted_dns(domain: str) -> None:
+    value = domain.strip()
+    if not value:
+        raise EzmtlsError("a permitted DNS name must not be empty (it would permit everything)")
+    if "*" in value:
+        raise EzmtlsError(
+            f"a permitted DNS name has no wildcard: {value!r} (example.com already covers"
+            " its subdomains)"
+        )
+    if not value.isascii():
+        raise EzmtlsError(
+            f"permitted DNS names are written as A-labels (punycode, xn--...): {value!r}"
+        )
 
 
 def _load_ca_cert(path: Path) -> x509.Certificate:
