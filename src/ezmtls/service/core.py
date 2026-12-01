@@ -46,9 +46,15 @@ class ServiceConfig:
     """Proxy mode: the secret nginx sends in X-Ezmtls-Proxy-Secret (None: address only)."""
 
 
+#: /health turns "degraded" this long before the root CRL expires (only the root key can renew it).
+ROOT_CRL_WARNING = dt.timedelta(days=30)
+
+
 @dataclass
 class CRLHealth:
     next_update: dt.datetime | None = None
+    root_next_update: dt.datetime | None = None
+    """The root CRL: the service cannot renew it (no root key); someone must, in time."""
     last_published: dt.datetime | None = None
     last_error: str | None = None
     consecutive_failures: int = 0
@@ -76,7 +82,7 @@ class CAService:
         )
         if self._ca.inventory_rebuilt:
             log.warning("the CA inventory was rebuilt from the files on disk at start")
-        self.crl.next_update = (await self._run(self._ca.crl_expiry))[0]
+        self.crl.next_update, self.crl.root_next_update = await self._run(self._ca.crl_expiry)
         self._crl_mtime = self._ca.ca_crl_path.stat().st_mtime_ns
         try:
             await self.refresh_crl_if_due()
@@ -123,7 +129,7 @@ class CAService:
 
     async def refresh_crl_if_due(self) -> bool:
         if not await self._run(self._crl_due):
-            self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]
+            self.crl.next_update, self.crl.root_next_update = await self._run(self.ca.crl_expiry)
             return False
         await self.publish_crl()
         return True
@@ -173,15 +179,19 @@ class CAService:
                     await self.publish_crl()
                 mtime = self.ca.ca_crl_path.stat().st_mtime_ns
                 if mtime != self._crl_mtime:
-                    self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]
+                    self.crl.next_update, self.crl.root_next_update = await self._run(
+                        self.ca.crl_expiry
+                    )
                     self._crl_published()
             except (OSError, EzmtlsError) as exc:
                 log.error("publishing the CRL failed (%s); will retry", exc)
 
     def health(self) -> tuple[int, dict[str, Any]]:
-        """HTTP status and body for /health: 503 when the CRL is about to expire or failing."""
+        """HTTP status and body for /health: 503 when either CRL expires within a day; degraded
+        while publishing fails or the root CRL expires within `ROOT_CRL_WARNING`."""
         now = _x509.now()
         next_update = self.crl.next_update
+        root = self.crl.root_next_update
         body: dict[str, Any] = {
             "status": "ok",
             "crl_next_update": next_update.isoformat() if next_update else None,
@@ -189,10 +199,19 @@ class CAService:
             if self.crl.last_published
             else None,
             "crl_last_error": self.crl.last_error,
+            "root_crl_next_update": root.isoformat() if root else None,
         }
+        if root is not None and root - now < ROOT_CRL_WARNING:
+            body["root_crl_hint"] = (
+                f"the root CRL expires {root:%Y-%m-%d %H:%M} UTC; every client is refused after"
+                " that. Refresh it where the root key is: ezmtls crl --with-root"
+            )
         if next_update is None or next_update - now < dt.timedelta(days=1):
             body["status"] = "failing"
             return 503, body
-        if self.crl.last_error:
+        if root is not None and root - now < dt.timedelta(days=1):
+            body["status"] = "failing"
+            return 503, body
+        if self.crl.last_error or "root_crl_hint" in body:
             body["status"] = "degraded"
         return 200, body
