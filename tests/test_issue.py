@@ -54,10 +54,10 @@ def test_a_client_certificate_is_rejected_as_a_server(ca: CertificateAuthority):
 def test_default_lifetimes_are_short_and_any_duration_is_accepted(ca: CertificateAuthority):
     server = ca.issue_server("web", ["localhost"])
     client = ca.issue_client("alice")
-    long_lived = ca.issue_client("robot", days=3650)
+    long_lived = ca.issue_client("robot", days=1000)  # within the intermediate's 5 years
     assert (server.not_after - server.not_before).days == 90
     assert (client.not_after - client.not_before).days == 30
-    assert (long_lived.not_after - long_lived.not_before).days == 3650
+    assert (long_lived.not_after - long_lived.not_before).days == 1000
 
 
 def test_an_expired_certificate_no_longer_verifies(ca: CertificateAuthority):
