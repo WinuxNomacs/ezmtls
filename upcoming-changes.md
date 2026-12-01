@@ -700,6 +700,37 @@ checked the cited code and the reader reproduced it. Severity is Claude's (some 
 | R3-29 | note | various | Behaviour to decide: duplicate SANs kept (`a.example`/`A.EXAMPLE`); unusual DNS names accepted (trailing dot, `*`, `a..b`, 300-character labels); a `urn:` server SAN changes type on renew; scoped IPv6 loses its scope; `sign_csr(replace=True)` on an admin name downgrades it; `ca_days > root_days` accepted; `crl_base_url` from `settings.json` not re-validated; no directory fsync after rename (POSIX durability); `settings.json` that does not read is fatal at start (right: it holds the CRL URL); Windows console close gives about 5 s, less than the 10 s graceful stop; `timeout_graceful_shutdown=int(...)` truncates; chunked bodies printed raw by `connect`; a garbage `.p12` prompts for a passphrase first; `peer_identity_from_headers` refuses `::ffff:127.0.0.1` (fails closed; matters for dual-stack apps). | Read |
 | R3-30 | note | tests | The flaky failure seen once during R2 did not recur in eleven full runs (2026-11-30); left for R5. | Eleven runs |
 
+Fixed (2026-11-30, the user chose: the highs, then the mediums; each with tests seen failing first,
+merged into `main`):
+- R3-1, R3-2: a failed COMMIT rolls back; only SQLite corruption codes (or a failed integrity check) set
+  the inventory aside; locked, read-only and disk-full are clear errors (`BUSY_TIMEOUT`).
+- R3-3, R3-4: the inventory carries a completion mark (init, end of a rebuild); a missing mark triggers a
+  rebuild, which is one transaction and skips unreadable files; `crl()` keeps every entry of the genuine
+  CRLs already published, so a lost row never un-revokes.
+- R3-5: `ezmtls._lock`: an OS file lock on `.ezmtls.lock`, reentrant per CA object, 30 s deadline, around
+  every changing operation; `ca.locked()`. Verified on Linux (fcntl) in the pinned container.
+- R3-6: `atomic_write` and the service's downloads retry a Windows `PermissionError` for up to 1 s;
+  `revoke` reports a recorded-but-unpublished revocation; the service republishes whenever the published
+  CRL lacks recorded revocations.
+- R3-7: `/health` degraded within 30 days of the root CRL's expiry (hint: `ezmtls crl --with-root`),
+  failing within a day.
+- R3-8, R3-9 (+ R2-10): only the documented revocation reasons; names ending in '.', Windows device names
+  and names differing only in case are refused.
+- R3-10, R3-11: a missing or damaged CRL is republished (start and mid-run); temporary SQLite errors in
+  the CRL loop are retried and shown in `/health`.
+- R3-12: listeners reload when their certificate files change; reload failures show in `/health`.
+- R3-13: CA calls wait at most `ca_call_timeout` (60 s) then 503 (`CABusyError`); a forced stop cancels
+  requests, waits for the CA thread at most `stop_timeout` (10 s), and `serve` then exits at once.
+- R3-14 (+ R3-25): echo's watcher logs and retries unexpected errors; its writes share the idle timeout.
+- R3-15, R3-16: connect handles read timeouts and non-ASCII paths; unusable `--ca`/CRL files, bad listen
+  addresses, ports in use and damaged CA files give one-line errors.
+- R3-17: a failed enrollment gives its token back; tokens that could never enroll are refused.
+- Found on the way: the forced stop also cancelled the abandoned CA's queued close (an intermittent
+  ResourceWarning in later tests); fixed.
+
+Still open: the lows R3-18 to R3-24, R3-26 to R3-28 and notes R3-29/R3-30, with the R2 lows, for the user
+to pick after R4.
+
 Checked and sound (summary): every service CA call runs on the one executor; `/health` does no CA work; the
 CRL loop is supervised; port-in-use is a clear error for `serve`; signal handlers are main-thread only and
 restored; the head deadline and body limits; `CatchAllMiddleware`; CRL due maths and thresholds; monotonic
