@@ -391,7 +391,9 @@ Options:
   --wheel FILE                    compose: install the CA service image from
                                   this wheel (default: ezmtls from PyPI, this
                                   version).
-  --executable TEXT               systemd: absolute path of the ezmtls command.
+  --executable TEXT               systemd: absolute path of the ezmtls command;
+                                  it and its environment must be writable only
+                                  by root.  [default: /usr/local/bin/ezmtls]
   --no-compose                    Do not write the compose project.
   --no-systemd                    Do not write the systemd units.
   --force                         Overwrite existing files in --out.

@@ -29,6 +29,8 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   changing `deploy.py`, the `nginx` command, the CA service or anything nginx-facing, before merging.
 - `.claude/skills/check-ca-service/` - runs the real `ezmtls serve` process against a throwaway CA and
   stops it by PID. Run it after changing the service, runner or `serve` command.
+- `.claude/skills/check-systemd-unit/` - boots systemd in a throwaway container and runs the generated
+  `ezmtls-ca.service` (sandboxing, credentials, enrollment). Run it after changing the systemd units.
 
 ## Rules specific to this repo
 - **Every operation that changes a CA holds the CA folder lock** (`CALock`, via the `_locked` decorator in

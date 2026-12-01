@@ -118,6 +118,16 @@ def _open(ctx: click.Context, *, unlock: bool) -> CertificateAuthority:
     return ca
 
 
+def _changeable_by_others_than_root(path: Path) -> bool:
+    """Whether a user other than root could replace `path` or its folder (following a symlink).
+    Only checked on POSIX, when `path` exists here (the units may be generated elsewhere)."""
+    if os.name != "posix" or not path.exists():
+        return False
+    real = path.resolve()
+    stats = [p.stat() for p in (real, real.parent)]
+    return any(s.st_uid != 0 or s.st_mode & 0o022 for s in stats)
+
+
 def _with_key_passphrase[T](load: Callable[[str | None], T], prompt: str) -> T:
     """Load a key with EZMTLS_KEY_PASSPHRASE when set, prompting when the key needs one.
 
@@ -813,7 +823,13 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
     help="compose: install the CA service image from this wheel (default: ezmtls from PyPI,"
     " this version).",
 )
-@click.option("--executable", help="systemd: absolute path of the ezmtls command.")
+@click.option(
+    "--executable",
+    default="/usr/local/bin/ezmtls",
+    show_default=True,
+    help="systemd: absolute path of the ezmtls command; it and its environment must be writable"
+    " only by root.",
+)
 @click.option("--no-compose", is_flag=True, help="Do not write the compose project.")
 @click.option("--no-systemd", is_flag=True, help="Do not write the systemd units.")
 @click.option("--force", is_flag=True, help="Overwrite existing files in --out.")
@@ -835,7 +851,7 @@ def nginx(
     subnet: str,
     watch_interval: int,
     wheel: Path | None,
-    executable: str | None,
+    executable: str,
     no_compose: bool,
     no_systemd: bool,
     force: bool,
@@ -860,7 +876,6 @@ def nginx(
         wheel_target = out / "compose" / "ca-service" / wheel.name
         if wheel_target.exists() and not force:
             raise click.ClickException(f"{wheel_target} exists; pass --force to overwrite it")
-    exe = executable or shutil.which("ezmtls") or "/usr/local/bin/ezmtls"
     deployment = Deployment(
         app_cert=app_cert,
         app_server_name=app_name,
@@ -876,7 +891,7 @@ def nginx(
         subnet=subnet,
         watch_interval=watch_interval,
         wheel=wheel.name if wheel else None,
-        executable=exe.replace("\\", "/"),
+        executable=executable.replace("\\", "/"),
     )
     ca = _open(ctx, unlock=False)
     written = write_deployment(
@@ -887,6 +902,12 @@ def nginx(
         written.append(wheel_target)
     for path in written:
         click.echo(f"wrote {path}")
+    if not no_systemd and _changeable_by_others_than_root(Path(executable)):
+        click.echo(
+            f"warning: users other than root can change {executable}, and the systemd unit runs it"
+            " with the CA key: install ezmtls where only root can write (see --executable)",
+            err=True,
+        )
     click.echo(
         "proxy secrets (new on every run): nginx sends them so the upstreams know a request came"
         f" through nginx. Your app checks {out / 'nginx-host' / 'secrets' / 'app_proxy_secret'}"

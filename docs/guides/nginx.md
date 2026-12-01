@@ -52,6 +52,8 @@ docker compose up -d --build
 
 - Ports are published on 127.0.0.1 only unless you pass `--publish-all`. An app running on the host is
   `http://host.docker.internal:8000` from inside compose.
+- Both containers run with `no-new-privileges` and a read-only filesystem; the CA service has no Linux
+  capabilities, and nginx only those its root master process needs.
 - nginx gets read-only access to the CA's `public/` folder and its own certificate folders only. The CA
   service gets the CA folder, with the root key hidden behind an empty file; it trusts identity headers
   only from the nginx container's fixed address.
@@ -60,3 +62,19 @@ docker compose up -d --build
 - On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the
   host while the service runs worked in testing, but SQLite over shared folders is less proven than on
   Linux: prefer one writer at a time.
+
+## Running on a host with systemd
+
+The CA service unit runs as the user `ezmtls`, holding the CA key, so the program it runs must be
+writable only by root. Install ezmtls into a root-owned environment and point `/usr/local/bin/ezmtls` at it
+(or pass that path with `--executable`):
+
+```
+sudo python3 -m venv /opt/ezmtls
+sudo /opt/ezmtls/bin/pip install "ezmtls[server]"
+sudo ln -s /opt/ezmtls/bin/ezmtls /usr/local/bin/ezmtls
+```
+
+`ezmtls nginx` warns when the executable it writes into the unit is one you could change (such as your own
+virtual environment). The unit is sandboxed: no capabilities, a read-only system, write access to the CA
+folder only, files created owner-only (`UMask=0077`), and the usual systemd protections.

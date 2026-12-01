@@ -331,6 +331,24 @@ services:
     # Start the CRL watcher (it backgrounds itself), then nginx. Run with sh so it does not depend on
     # the script's executable bit, which bind mounts from some hosts drop.
     command: ["sh", "-c", "sh /etc/ezmtls/crl-watch.sh && exec nginx -g 'daemon off;'"]
+    # The nginx master runs as root (workers as "nginx"); it keeps only what it needs: reading the
+    # owner-only key files (DAC_READ_SEARCH), switching workers to their user, creating its cache
+    # folders and binding low ports.
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
     ports:
 {port_lines}    environment:
       EZMTLS_WATCH_INTERVAL: {_q(str(d.watch_interval))}
@@ -347,6 +365,13 @@ services:
     build: ./ca-service
     restart: unless-stopped
     user: "${{EZMTLS_UID:-1000}}:${{EZMTLS_GID:-1000}}"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     command:
       - "--home"
       - {_q(C_HOME)}
@@ -442,6 +467,8 @@ Wants=network-online.target
 
 [Service]
 User=ezmtls
+# The ezmtls executable and its Python environment must be writable only by root: this service runs
+# them holding the CA key.
 # Put the CA passphrase in this file (mode 0600, owned by root); systemd hands it over privately.
 LoadCredential=ca_passphrase:/etc/ezmtls/ca_passphrase
 # The secret nginx sends (nginx-host/secrets/ca_proxy_secret, copied here, mode 0600, root).
@@ -450,11 +477,29 @@ ExecStart={exe} --home {home} serve --listen {d.service_listen} --ca-passphrase-
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
+UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths={home}
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 
 [Install]
 WantedBy=multi-user.target

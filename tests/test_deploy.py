@@ -1,5 +1,6 @@
 """The generated nginx, compose and systemd files: content and safety (the docker test runs it)."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -272,3 +273,59 @@ def test_the_wheel_copy_is_not_overwritten_without_force(
     result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
     assert result.exit_code != 0
     assert target.read_bytes() == b"old"
+
+
+def test_both_containers_run_without_extra_privileges_on_a_read_only_filesystem(
+    ca: CertificateAuthority, deployment: Deployment
+):
+    compose = compose_files(ca, deployment)["compose.yaml"]
+    nginx, service = compose.split("\n  ca-service:\n")
+    for block in (nginx, service):
+        assert '"no-new-privileges:true"' in block
+        assert "cap_drop:\n      - ALL" in block
+        assert "read_only: true\n" in block
+    assert "cap_add" not in service
+
+
+def test_the_systemd_unit_sandboxes_the_ca_service(
+    ca: CertificateAuthority, deployment: Deployment
+):
+    unit = systemd_files(ca, deployment)["ezmtls-ca.service"]
+    for line in (
+        "UMask=0077",
+        "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=\n",
+        "PrivateDevices=yes",
+    ):
+        assert line in unit
+
+
+def _nginx_args(ca: CertificateAuthority, out: Path, *extra: str) -> list[str]:
+    return [
+        "--home", str(ca.home), "nginx", "--out", str(out), "--no-compose",
+        "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
+        *extra,
+    ]  # fmt: skip
+
+
+def test_the_systemd_unit_runs_a_root_installed_ezmtls_unless_told_otherwise(
+    ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
+):
+    out = tmp_path / "deploy"
+    result = CliRunner().invoke(main, _nginx_args(ca, out))  # an ezmtls is on PATH: the dev's own
+    assert result.exit_code == 0, result.output
+    unit = (out / "systemd" / "ezmtls-ca.service").read_text()
+    assert "ExecStart=/usr/local/bin/ezmtls " in unit
+
+
+@pytest.mark.skipif(os.name != "posix", reason="systemd units need POSIX paths")
+def test_an_executable_users_other_than_root_can_change_is_warned_about(
+    ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
+):
+    exe = tmp_path / "venv" / "bin" / "ezmtls"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")  # the developer's own environment: owned by them
+    args = _nginx_args(ca, tmp_path / "deploy", "--executable", exe.as_posix())
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert "other than root" in result.output
