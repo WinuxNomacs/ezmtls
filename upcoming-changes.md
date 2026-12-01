@@ -3,27 +3,34 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **S2: ezmtls-server core and raw TLS handlers** (see "ezmtls-server and EST").
+1. **S3: ezmtls-server HTTPS handlers (asyncio + h11).** (see "ezmtls-server and EST")
 
 ### Then
-2. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
-3. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
+2. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
    serverkeygen; TLS 1.2 opt-in; estclient interop test).
-4. **E2: EST client in ezmtls.**
-5. **Client-side CRL checking in ezmtls.**
-6. **Docs for the three packages, ezmtls-server and EST.**
-7. **API review for 1.0** (all three packages).
-8. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+3. **E2: EST client in ezmtls.**
+4. **Client-side CRL checking in ezmtls.**
+5. **Docs for the three packages, ezmtls-server and EST.**
+6. **API review for 1.0** (all three packages).
+7. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-9. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+8. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-10. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
-    to this one, approached only once the Python release is feature complete. How to manage the repos and
-    sessions is to be discussed then.
+9. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+   to this one, approached only once the Python release is feature complete. How to manage the repos and
+   sessions is to be discussed then.
 
 ### Done
+- **S2: ezmtls-server core and raw TLS handlers (2026-12-01)** - `packages/ezmtls-server/src/ezmtls_server/`:
+  `_base.py` (`ServerBase`: listener, handshake deadline, connection cap, reloads, CRL expiry warnings,
+  graceful then forced stop, signals), `tls.py` (`TLSServer`, `Connection`), `errors.py`
+  (`IdleTimeoutError`, `LineTooLongError`), `echo.py` rebuilt on `TLSServer` (encrypted keys: closes
+  R3-19 for `echo`). Tests: `tests/test_tls_server.py`, one per failure-list item (three checked to fail
+  with their protection removed; the stop tests failed before the fix for lingering TLS shutdowns).
+  Guide: `docs/guides/server.md`. The reference generator now shows `async def`, aliases as written,
+  and members inherited from private bases.
 - **Windows: securing private files, documented (2026-12-01)** - `docs/security.md` "Securing files on
   Windows" (icacls: make the CA folder private, reset its contents to inherit, single files, a service
   account, SYSTEM and backups), with pointers from install, getting started, the CA guide and the nginx
@@ -945,9 +952,14 @@ not where the CA API lives: the CA service stays behind nginx, a firewall, or on
 - **Tests:** server tests live in `packages/ezmtls-server/tests/`, and `uv run pytest` at the root runs
   everything.
 
+**S2 decisions (user, 2026-12-01):** two classes, `TLSServer` (raw TLS, S2) and `HTTPSServer` (S3), with
+the same options and `run()`/`serve()`. Raw TLS handlers are `async def` only; HTTPS handlers may also be
+plain functions, run in a worker thread. Claude's calls: the constructor takes files only (cert, key, CA,
+CRL), no CA-folder shortcut, so ezmtls-server stays independent of ezcerts' layout; `key_passphrase=` for
+encrypted server keys (closes R3-19 for `echo`); `echo` is rebuilt on `TLSServer`.
+
 **ezmtls-server: core (shared by TLS and HTTP)**
-- `Server(cert=, key=None, ca=, crl=None, ...)`. It can also take a CA folder plus a certificate name, as
-  `echo` does.
+- `TLSServer(cert, key=None, *, ca, crl=None, key_passphrase=None, ...)`.
   - `server.run(listen="127.0.0.1:8443")` blocks and handles signals.
   - `await server.serve(...)` is for use inside an existing event loop.
   - The default listen address is loopback. Binding anything else must be explicit, and the docs say why.
@@ -963,7 +975,7 @@ not where the CA API lives: the CA service stays behind nginx, a firewall, or on
   - a warning in the log before the CRL expires.
 
 **ezmtls-server: raw TLS**
-- `@server.tls async def handle(conn)`, where `conn.peer` is a `PeerIdentity`.
+- `@server.handler async def handle(conn)`, where `conn.peer` is a `PeerIdentity`.
 - `conn` offers `read`, `readline` (with size limits), `write` and `close`.
 
 **ezmtls-server: HTTPS**

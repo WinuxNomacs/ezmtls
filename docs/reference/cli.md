@@ -449,8 +449,9 @@ Options:
                               127.0.0.1:9443]
   --cert FILE                 Server certificate chain (fullchain.pem).
                               [required]
-  --key FILE                  Its private key (unencrypted), unless --cert holds
-                              it.
+  --key FILE                  Its private key, unless --cert holds it. If
+                              encrypted, the passphrase comes from
+                              EZMTLS_KEY_PASSPHRASE or is prompted for.
   --ca FILE                   CA certificate that issues the clients.
                               [required]
   --crl FILE                  CRL bundle; reloaded when it changes.

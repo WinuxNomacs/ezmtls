@@ -4,7 +4,7 @@ from pathlib import Path
 
 import click
 
-from ezmtls._cli import SectionedGroup, address
+from ezmtls._cli import SectionedGroup, address, with_key_passphrase
 from ezmtls_server import __version__
 
 
@@ -39,7 +39,12 @@ def main() -> None:
     "--listen", default="127.0.0.1:9443", show_default=True, help="Address and port to listen on."
 )
 @click.option("--cert", required=True, type=_FILE, help="Server certificate chain (fullchain.pem).")
-@click.option("--key", type=_FILE, help="Its private key (unencrypted), unless --cert holds it.")
+@click.option(
+    "--key",
+    type=_FILE,
+    help="Its private key, unless --cert holds it. If encrypted, the passphrase comes from"
+    " EZMTLS_KEY_PASSPHRASE or is prompted for.",
+)
 @click.option("--ca", required=True, type=_FILE, help="CA certificate that issues the clients.")
 @click.option("--crl", type=_FILE, help="CRL bundle; reloaded when it changes.")
 @click.option(
@@ -56,20 +61,22 @@ def echo(
 
     Sends the verified client identity as one JSON line, then echoes each line back.
     """
-    import asyncio
     import logging
 
     from ezmtls._net import bind
-    from ezmtls_server.echo import EchoServer
+    from ezmtls_server.echo import echo_server
 
     logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     host, port = address(listen, "--listen")
-    server = EchoServer(cert, key, ca=ca, crl=crl, idle_timeout=idle_timeout)
-    sock = bind(host, port)
-    click.echo(f"echo server on {host}:{sock.getsockname()[1]}; Ctrl+C to stop", err=True)
+    sock = bind(host, port)  # a port in use fails before any passphrase prompt
     try:
-        asyncio.run(server.serve(host, port, sock=sock))
-    except KeyboardInterrupt:
-        pass
+        server = with_key_passphrase(
+            lambda passphrase: echo_server(
+                cert, key, ca=ca, crl=crl, key_passphrase=passphrase, idle_timeout=idle_timeout
+            ),
+            f"Passphrase for {key or cert}",
+        )
+        click.echo(f"echo server on {host}:{sock.getsockname()[1]}; Ctrl+C to stop", err=True)
+        server.run(sock=sock)
     finally:
         sock.close()

@@ -55,7 +55,8 @@ Three packages, each for one role, from Python code or the command line:
   client certificates and pass the verified identity to your application, a compose project and systemd
   units. [nginx guide](guides/nginx.md)
 - **Receive mTLS directly** (ezmtls-server): for trusted networks where nothing can sit in front of your
-  application. Today a raw TLS test server; handlers for your own code come with 1.0.
+  application: raw TLS handlers today, HTTPS handlers with 1.0.
+  [Server guide](guides/server.md)
 
 Secure defaults (ECDSA P-256 keys, TLS 1.3, strict certificate roles, short-lived certificates), with the
 final say left to you, such as how long a certificate lives.

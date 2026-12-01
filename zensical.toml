@@ -17,6 +17,7 @@ nav = [
     { "Clients" = "guides/clients.md" },
     { "The CA service" = "guides/service.md" },
     { "nginx in front of your app" = "guides/nginx.md" },
+    { "Receiving mTLS directly" = "guides/server.md" },
   ] },
   { "mTLS in a nutshell" = "concepts.md" },
   { "Security notes" = "security.md" },

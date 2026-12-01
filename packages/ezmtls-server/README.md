@@ -12,14 +12,32 @@ pip install ezmtls-server
 Use it on a trusted network or behind a firewall. When you can put nginx in front of your app, prefer that
 (`ezcerts nginx` generates the configuration).
 
-Today it offers `ezmtls-server echo`, a raw TLS test server that greets each client with its verified
-identity and echoes lines back:
+```python
+from ezmtls_server import Connection, TLSServer
+
+server = TLSServer("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+
+
+@server.handler
+async def handle(conn: Connection) -> None:
+    await conn.write(f"hello {conn.peer.name}\n".encode())  # the client's verified identity
+    while line := await conn.readline():
+        await conn.write(line)
+
+
+server.run("127.0.0.1:9443")
+```
+
+Built in: TLS 1.3 with client certificates required, deadlines for the handshake and every read and
+write, a connection limit, certificate and CRL reloading, warnings before the CRL expires, and a
+graceful stop on Ctrl+C. HTTPS handlers (`HTTPSServer`) come in the 1.0 release.
+
+`ezmtls-server echo` is a ready-made raw TLS test server: it greets each client with its identity and
+echoes lines back.
 
 ```
 ezmtls-server echo --cert fullchain.pem --key key.pem --ca ca.crt --crl crl-bundle.pem
 ```
-
-HTTPS and raw TLS handlers for your own code are coming in the 1.0 release.
 
 Certificates come from [ezcerts](https://pypi.org/project/ezcerts/) (or any CA); clients connect with
 [ezmtls](https://pypi.org/project/ezmtls/).
