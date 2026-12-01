@@ -491,6 +491,49 @@ def test_a_failing_crl_refresh_shows_in_health_and_the_service_keeps_serving(
         assert http.get("/ca.crt").status_code == 200
 
 
+def test_the_service_starts_with_a_damaged_crl_and_publishes_a_fresh_one(
+    ca: CertificateAuthority,
+):
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.ca_crl_path.write_text("damaged")
+    with RunningService(make_runner(ca)) as running:
+        with httpx.Client(base_url=running.public_url, timeout=10) as http:
+            crl = x509.load_pem_x509_crl(http.get("/crl.pem").content)
+            assert crl.get_revoked_certificate_by_serial_number(alice.serial) is not None
+            assert http.get("/health").status_code == 200
+
+
+def test_a_crl_deleted_while_running_is_republished_and_requests_keep_working(
+    ca: CertificateAuthority, http: httpx.Client
+):
+    ca.ca_crl_path.unlink()
+    assert _wait_for(lambda: http.get("/crl.pem").status_code == 200)
+    token = ca.create_token("device-9", "client")
+    response = http.post("/enroll", content=_csr()[1], headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 201, response.text
+
+
+def test_a_temporary_database_error_in_the_crl_loop_is_retried_not_fatal(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import sqlite3
+
+    real = CAService.refresh_crl_if_due
+    calls = {"n": 0}
+
+    async def locked_once(self: CAService) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise sqlite3.OperationalError("database is locked")
+        return await real(self)
+
+    monkeypatch.setattr(CAService, "refresh_crl_if_due", locked_once)
+    with RunningService(make_runner(ca)) as running:
+        assert _wait_for(lambda: calls["n"] >= 4)  # the loop kept going after the error
+        assert running.exit_code is None
+
+
 def test_an_unexpected_crash_of_the_crl_task_stops_the_service(
     ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
 ):

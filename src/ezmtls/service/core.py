@@ -10,11 +10,14 @@ import contextlib
 import datetime as dt
 import functools
 import logging
+import sqlite3
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
+
+from cryptography import x509
 
 from ezmtls import _x509
 from ezmtls.ca import CertificateAuthority
@@ -82,11 +85,11 @@ class CAService:
         )
         if self._ca.inventory_rebuilt:
             log.warning("the CA inventory was rebuilt from the files on disk at start")
-        self.crl.next_update, self.crl.root_next_update = await self._run(self._ca.crl_expiry)
-        self._crl_mtime = self._ca.ca_crl_path.stat().st_mtime_ns
+        await self._read_expiry()
+        self._crl_mtime = self._crl_mtime_now()
         try:
-            await self.refresh_crl_if_due()
-        except (OSError, EzmtlsError) as exc:
+            await self.refresh_crl_if_due()  # also when the CRL is missing or damaged
+        except (OSError, EzmtlsError, sqlite3.OperationalError) as exc:
             # Start anyway while the current CRL is valid; /health shows the problem.
             log.error("publishing the CRL at start failed (%s); will retry", exc)
 
@@ -112,24 +115,47 @@ class CAService:
 
     async def call(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         """Run a CA operation on the CA thread. Listeners are told if the CRL may have changed."""
-        before = self.ca.ca_crl_path.stat().st_mtime_ns
+        before = self._crl_mtime_now()
         try:
             return await self._run(fn, *args, **kwargs)
         finally:
-            if self.ca.ca_crl_path.stat().st_mtime_ns != before:
+            if self._crl_mtime_now() != before:
                 self._crl_published()
+
+    def _crl_mtime_now(self) -> int:
+        """The CRL file's modification time, 0 when it is missing (then it must be republished)."""
+        try:
+            return self.ca.ca_crl_path.stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    async def _read_expiry(self) -> None:
+        try:
+            self.crl.next_update, self.crl.root_next_update = await self._run(self.ca.crl_expiry)
+        except (OSError, ValueError):
+            pass  # unreadable: the due check republishes it; /health keeps the last known times
+
+    def _crl_unreadable(self) -> bool:
+        try:
+            x509.load_pem_x509_crl(self.ca.ca_crl_path.read_bytes())
+        except (OSError, ValueError):
+            return True
+        return False
 
     # ----- CRL refresh -------------------------------------------------------------------------
 
     def _crl_due(self) -> bool:
-        next_update, _ = self.ca.crl_expiry()
+        try:
+            next_update, _ = self.ca.crl_expiry()
+        except (OSError, ValueError):
+            return True  # missing or damaged: the service holds the key, so publish a fresh one
         remaining = next_update - _x509.now()
         # Republish once a third of the lifetime has passed: two thirds stay as a safety margin.
         return remaining < dt.timedelta(days=self.config.crl_days) * 2 / 3
 
     async def refresh_crl_if_due(self) -> bool:
         if not await self._run(self._crl_due):
-            self.crl.next_update, self.crl.root_next_update = await self._run(self.ca.crl_expiry)
+            await self._read_expiry()
             return False
         await self.publish_crl()
         return True
@@ -173,18 +199,20 @@ class CAService:
                 if loop.time() >= next_due_check:
                     next_due_check = loop.time() + self.config.crl_check_interval
                     await self.refresh_crl_if_due()
+                if await self._run(self._crl_unreadable):
+                    log.warning("the CRL file is missing or damaged; publishing a fresh one")
+                    await self.publish_crl()
                 if await self._run(self.ca.unpublished_revocations):
                     # A revocation was recorded but its CRL never got out (the write failed).
                     log.warning("the published CRL lacks recorded revocations; republishing")
                     await self.publish_crl()
-                mtime = self.ca.ca_crl_path.stat().st_mtime_ns
-                if mtime != self._crl_mtime:
-                    self.crl.next_update, self.crl.root_next_update = await self._run(
-                        self.ca.crl_expiry
-                    )
+                if self._crl_mtime_now() != self._crl_mtime:
+                    await self._read_expiry()
                     self._crl_published()
-            except (OSError, EzmtlsError) as exc:
-                log.error("publishing the CRL failed (%s); will retry", exc)
+            except (OSError, ValueError, EzmtlsError, sqlite3.OperationalError) as exc:
+                # Temporary (disk, a locked inventory, a damaged file): shown in /health, retried.
+                self.crl.last_error = f"{type(exc).__name__}: {exc}"
+                log.error("keeping the CRL fresh failed (%s); will retry", exc)
 
     def health(self) -> tuple[int, dict[str, Any]]:
         """HTTP status and body for /health: 503 when either CRL expires within a day; degraded
