@@ -3,26 +3,34 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **S3: ezmtls-server HTTPS handlers (asyncio + h11).** (see "ezmtls-server and EST")
+1. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
+   serverkeygen; TLS 1.2 opt-in; estclient interop test).
 
 ### Then
-2. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
-   serverkeygen; TLS 1.2 opt-in; estclient interop test).
-3. **E2: EST client in ezmtls.**
-4. **Client-side CRL checking in ezmtls.**
-5. **Docs for the three packages, ezmtls-server and EST.**
-6. **API review for 1.0** (all three packages).
-7. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+2. **E2: EST client in ezmtls.**
+3. **Client-side CRL checking in ezmtls.**
+4. **Docs for the three packages, ezmtls-server and EST.**
+5. **API review for 1.0** (all three packages).
+6. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-8. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+7. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-9. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+8. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **S3: ezmtls-server HTTPS handlers (2026-12-01)** - `packages/ezmtls-server/src/ezmtls_server/https.py`
+  (`HTTPSServer`, `Request`, `Response`, `Route`; `HTTPError` in `errors.py`), on h11 (new runtime
+  dependency `h11>=0.16.0`). Claude's calls within the recorded decisions: `{name}` path segments,
+  errors as JSON `{"error": ...}`, limits `max_header_bytes` 16 KiB, `max_body` 1 MiB, `head_timeout`
+  10 s, `body_timeout` 30 s. Found while testing: h11 limits only an incomplete head (a whole oversized
+  head was served: now 431), h11 accepts Content-Length with Transfer-Encoding (now 400), and a
+  kept-alive connection held a stop for the full grace period (now closed at once when idle). Tests:
+  `tests/test_https_server.py` (each answer made to happen; CL+TE and declared-size checks fail with
+  their code removed); shared harness `tests/ezserver_harness.py`.
 - **S2: ezmtls-server core and raw TLS handlers (2026-12-01)** - `packages/ezmtls-server/src/ezmtls_server/`:
   `_base.py` (`ServerBase`: listener, handshake deadline, connection cap, reloads, CRL expiry warnings,
   graceful then forced stop, signals), `tls.py` (`TLSServer`, `Connection`), `errors.py`

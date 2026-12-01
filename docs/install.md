@@ -7,7 +7,7 @@ Three packages, each for one role. All need Python 3.12 or later and depend only
 |---|---|---|
 | `ezcerts` | The CA host | The CA and the `ezcerts` command; the extra `server` adds the CA service (Starlette and uvicorn) |
 | `ezmtls` | Every client and app | Client and server SSL contexts, peer identities, `ezmtls connect` |
-| `ezmtls-server` | Apps receiving mTLS directly | `TLSServer` for your own handlers, and `ezmtls-server echo` |
+| `ezmtls-server` | Apps receiving mTLS directly | `HTTPSServer` and `TLSServer` for your own handlers, and `ezmtls-server echo` |
 
 === "pip"
 

@@ -12,6 +12,25 @@ pip install ezmtls-server
 Use it on a trusted network or behind a firewall. When you can put nginx in front of your app, prefer that
 (`ezcerts nginx` generates the configuration).
 
+HTTPS handlers, plain or `async` functions, with the client's verified identity in `req.peer`:
+
+```python
+from ezmtls_server import HTTPSServer, Request
+
+server = HTTPSServer("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+
+
+@server.post("/readings")
+def store(req: Request) -> dict[str, object]:
+    save(req.peer.name, req.json())  # your code
+    return {"ok": True}
+
+
+server.run("127.0.0.1:8443")
+```
+
+Raw TLS handlers, for protocols other than HTTP:
+
 ```python
 from ezmtls_server import Connection, TLSServer
 
@@ -30,7 +49,7 @@ server.run("127.0.0.1:9443")
 
 Built in: TLS 1.3 with client certificates required, deadlines for the handshake and every read and
 write, a connection limit, certificate and CRL reloading, warnings before the CRL expires, and a
-graceful stop on Ctrl+C. HTTPS handlers (`HTTPSServer`) come in the 1.0 release.
+graceful stop on Ctrl+C. HTTPS answers every request, malformed or not, with a proper status.
 
 `ezmtls-server echo` is a ready-made raw TLS test server: it greets each client with its identity and
 echoes lines back.

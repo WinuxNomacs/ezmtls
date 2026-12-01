@@ -32,6 +32,7 @@ API_MODULES = (
     "ezcerts.ca",
     "ezcerts.errors",
     "ezmtls_server.tls",
+    "ezmtls_server.https",
     "ezmtls_server.errors",
 )
 
