@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from cryptography import x509
 from helpers import CA_PASS
 
@@ -157,3 +158,64 @@ def test_a_crl_or_certificate_not_signed_by_the_intermediate_is_ignored_on_rebui
         crl = x509.load_pem_x509_crl(reopened.ca_crl_path.read_bytes())
         assert crl.get_revoked_certificate_by_serial_number(alice.serial) is not None
         assert _crl_number(reopened) < 10**6  # the forged number was not adopted
+
+
+def test_a_failed_commit_rolls_back_so_later_writes_still_work(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import sqlite3
+
+    from ezmtls import _inventory
+    from ezmtls.errors import EzmtlsError
+
+    ca.close()
+    monkeypatch.setattr(_inventory, "BUSY_TIMEOUT", 0.3)
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as busy:
+        reader = sqlite3.connect(busy.inventory_path, timeout=0.3, isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM certificates").fetchall()  # a shared lock, as a backup holds
+        with pytest.raises(EzmtlsError, match="locked"):
+            busy.issue_client("first")
+        reader.execute("COMMIT")
+        reader.close()
+        busy.issue_client("second")  # the inventory is not stuck in a transaction
+        assert "second" in [c.name for c in busy.list()]
+
+
+def test_a_locked_inventory_is_reported_not_moved_aside(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import sqlite3
+
+    from ezmtls import _inventory
+    from ezmtls.errors import EzmtlsError
+
+    ca.close()
+    monkeypatch.setattr(_inventory, "BUSY_TIMEOUT", 0.3)
+    holder = sqlite3.connect(ca.inventory_path, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        with pytest.raises(EzmtlsError, match="locked"):
+            CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
+
+
+def test_a_read_only_inventory_is_reported_not_moved_aside(ca: CertificateAuthority):
+    import stat
+
+    from ezmtls.errors import EzmtlsError
+
+    ca.issue_client("alice")
+    ca.close()
+    ca.inventory_path.chmod(stat.S_IREAD)
+    try:
+        with pytest.raises(EzmtlsError, match="read-only|readonly|write"):
+            CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS)
+    finally:
+        ca.inventory_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert [c.name for c in reopened.list()] == ["alice"]
