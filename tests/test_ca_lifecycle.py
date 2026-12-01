@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
 from helpers import CA_PASS, ROOT_PASS
 
 from ezmtls import CertificateAuthority
@@ -30,16 +31,16 @@ def test_the_ca_home_ignores_itself_in_git(ca: CertificateAuthority):
 
 @pytest.mark.parametrize("key", ["root/ca.key", "intermediate/ca.key"])
 def test_ca_keys_are_stored_encrypted(ca: CertificateAuthority, key: str):
-    pem = (ca.home / key).read_bytes()
-    with pytest.raises(TypeError):
-        serialization.load_pem_private_key(pem, None)
+    data = (ca.home / key).read_bytes()
+    with pytest.raises(ValueError):
+        pkcs12.load_key_and_certificates(data, None)
 
 
 def test_root_and_ca_passphrases_are_independent(ca: CertificateAuthority):
-    root_pem = ca.root_key_path.read_bytes()
+    root = ca.root_key_path.read_bytes()
     with pytest.raises(ValueError):
-        serialization.load_pem_private_key(root_pem, CA_PASS.encode())
-    serialization.load_pem_private_key(root_pem, ROOT_PASS.encode())
+        pkcs12.load_key_and_certificates(root, CA_PASS.encode())
+    assert pkcs12.load_key_and_certificates(root, ROOT_PASS.encode())[0] is not None
 
 
 def test_init_refuses_a_folder_that_is_not_empty(tmp_path: Path):
@@ -191,3 +192,61 @@ def test_the_public_folder_mirrors_the_trust_anchor_chain_and_crls(ca: Certifica
     ]:
         assert (public / name).read_bytes() == source.read_bytes()
     assert not any(p.name.endswith(".key") for p in public.iterdir())
+
+
+def _pbkdf2_iterations(der: bytes) -> int:
+    """The iteration count after the PBKDF2 OID and its salt, in a DER structure."""
+    at = der.index(bytes.fromhex("06092a864886f70d01050c"))  # OID 1.2.840.113549.1.5.12 (PBKDF2)
+    salt = der.index(b"\x04", at + 11)
+    count = salt + 2 + der[salt + 1]
+    assert der[count] == 0x02  # INTEGER
+    return int.from_bytes(der[count + 2 : count + 2 + der[count + 1]], "big")
+
+
+def test_ca_keys_are_stored_with_600000_pbkdf2_sha256_rounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls import _x509
+
+    monkeypatch.setattr(_x509, "CA_KEY_KDF_ROUNDS", 600_000)  # the real default (see conftest)
+    ca = CertificateAuthority.init(
+        tmp_path / "ca", "Kdf", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS
+    )
+    ca.close()
+    for path in (ca.root_key_path, ca.ca_key_path):
+        der = path.read_bytes()
+        assert not der.startswith(b"-----")  # PKCS#12, not a PEM file
+        assert _pbkdf2_iterations(der) == 600_000
+        assert bytes.fromhex("06082a864886f70d0209") in der  # HMAC-SHA256 as the PRF
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        reopened.issue_client("alice")
+
+
+@pytest.mark.parametrize("which", ["root", "ca"])
+def test_short_root_and_ca_passphrases_are_refused(tmp_path: Path, which: str):
+    short = "fifteen chars.."
+    root, ca_pass = (short, CA_PASS) if which == "root" else (ROOT_PASS, short)
+    with pytest.raises(EzmtlsError, match="at least 16 characters"):
+        CertificateAuthority.init(
+            tmp_path / "ca", "Short", root_passphrase=root, ca_passphrase=ca_pass
+        )
+    assert not (tmp_path / "ca" / "root").exists()
+
+
+def test_a_ca_key_saved_as_encrypted_pem_by_an_earlier_version_still_opens(tmp_path: Path):
+    ca = CertificateAuthority.init(
+        tmp_path / "ca", "Old", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS
+    )
+    key = ca._signing_key()  # pyright: ignore[reportPrivateUsage]
+    ca.close()
+    ca.ca_key_path.write_bytes(
+        key.private_bytes(  # type: ignore[union-attr]
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(CA_PASS.encode()),
+        )
+    )
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        reopened.issue_client("alice")
+    with pytest.raises(EzmtlsError, match="wrong passphrase"):
+        CertificateAuthority.open(ca.home, ca_passphrase="not the passphrase at all")

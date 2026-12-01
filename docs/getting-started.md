@@ -12,7 +12,7 @@ export EZMTLS_HOME=~/my-ca          # the CA folder (or pass --home to every com
 ezmtls init "My Project"
 ```
 
-`init` asks for two passphrases: one for the root key and one for the CA (intermediate) key. Use different
+`init` asks for two passphrases of at least 16 characters: one for the root key and one for the CA (intermediate) key. Use different
 ones. The root key is only needed again to refresh the root CRL, so it can be kept offline.
 
 On Windows PowerShell, set the folder with `$env:EZMTLS_HOME = "$HOME\my-ca"`.

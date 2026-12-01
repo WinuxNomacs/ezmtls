@@ -8,7 +8,7 @@ own passphrase.
 
 ```
 export EZMTLS_HOME=~/my-ca                 # the CA folder (or pass --home)
-ezmtls init "My Project"                   # prompts for a root and a CA passphrase
+ezmtls init "My Project"                   # prompts for root and CA passphrases (16+ characters)
 ezmtls issue server web --san localhost --san 127.0.0.1
 ezmtls issue client alice
 ezmtls list

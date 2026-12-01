@@ -36,8 +36,8 @@ home = work / "ca"
 env = {
     **os.environ,
     "EZMTLS_HOME": str(home),
-    "EZMTLS_ROOT_PASSPHRASE": "scratch-root",
-    "EZMTLS_CA_PASSPHRASE": "scratch-ca",
+    "EZMTLS_ROOT_PASSPHRASE": "scratch root passphrase",
+    "EZMTLS_CA_PASSPHRASE": "scratch ca passphrase",
 }
 
 

@@ -68,6 +68,7 @@ DEFAULT_SERVER_DAYS = 90
 DEFAULT_CLIENT_DAYS = 30
 DEFAULT_CRL_DAYS = 30
 DEFAULT_ROOT_CRL_DAYS = 365
+MIN_CA_PASSPHRASE = _x509.MIN_CA_PASSPHRASE
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -254,6 +255,13 @@ class CertificateAuthority:
             or _x509.to_passphrase(ca_passphrase) is None
         ):
             raise PassphraseRequiredError("both a root and a CA passphrase are required")
+        for label, value in (("root", root_passphrase), ("CA", ca_passphrase)):
+            length = len(value) if isinstance(value, str) else len(value.decode(errors="replace"))
+            if length < _x509.MIN_CA_PASSPHRASE:
+                raise EzmtlsError(
+                    f"the {label} passphrase must be at least {_x509.MIN_CA_PASSPHRASE} characters:"
+                    " it protects a key that can be attacked offline if the file is ever copied"
+                )
         try:
             constraints = NameConstraints(
                 dns=tuple(d.strip().lower() for d in permitted_dns),
@@ -284,11 +292,13 @@ class CertificateAuthority:
         settings = {"crl_base_url": base_url}
         atomic_write(home / "settings.json", json.dumps(settings, indent=2).encode() + b"\n")
         atomic_write(
-            home / "root" / "ca.key", _x509.key_to_pem(root_key, root_passphrase), private=True
+            home / "root" / "ca.key", _x509.ca_key_bytes(root_key, root_passphrase), private=True
         )
         atomic_write(home / "root" / "ca.crt", _x509.cert_pem(root_cert))
         atomic_write(
-            home / "intermediate" / "ca.key", _x509.key_to_pem(ca_key, ca_passphrase), private=True
+            home / "intermediate" / "ca.key",
+            _x509.ca_key_bytes(ca_key, ca_passphrase),
+            private=True,
         )
         atomic_write(home / "intermediate" / "ca.crt", _x509.cert_pem(ca_cert))
         atomic_write(

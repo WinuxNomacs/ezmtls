@@ -7,6 +7,15 @@ from helpers import CA_PASS, ROOT_PASS
 from ezmtls import CertificateAuthority
 
 
+@pytest.fixture(autouse=True)
+def fast_ca_key_kdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CA keys normally take 600,000 PBKDF2 rounds to unlock; tests that create hundreds of CAs
+    use far fewer. test_ca_lifecycle checks the real default."""
+    from ezmtls import _x509
+
+    monkeypatch.setattr(_x509, "CA_KEY_KDF_ROUNDS", 1_000)
+
+
 @pytest.fixture
 def ca(tmp_path: Path) -> Iterator[CertificateAuthority]:
     """A fresh CA in a temp folder, unlocked for issuing. Nothing is ever written to the repo."""

@@ -15,6 +15,7 @@ from ezmtls.ca import (
     DEFAULT_ROOT_CRL_DAYS,
     DEFAULT_ROOT_DAYS,
     DEFAULT_SERVER_DAYS,
+    MIN_CA_PASSPHRASE,
     CertificateAuthority,
     IssuedCertificate,
     RevocationReason,
@@ -78,6 +79,18 @@ def _passphrase(env: str, prompt: str, *, confirm: bool = False) -> str:
         f"{prompt} (or set {env})", hide_input=True, confirmation_prompt=confirm
     )
     return answer
+
+
+def _new_ca_passphrase(env: str, label: str) -> str:
+    """Ask for a new root or CA passphrase, refusing a short one straight away."""
+    value = _passphrase(
+        env, f"New {label} passphrase (at least {MIN_CA_PASSPHRASE} characters)", confirm=True
+    )
+    if len(value) < MIN_CA_PASSPHRASE:
+        raise click.UsageError(
+            f"the {label} passphrase must be at least {MIN_CA_PASSPHRASE} characters"
+        )
+    return value
 
 
 def _home(ctx: click.Context) -> Path:
@@ -197,8 +210,8 @@ def init(
 ) -> None:
     """Create a new CA (root and intermediate) in the CA folder."""
     home = _home(ctx)
-    root_pass = _passphrase(ROOT_ENV, "New root passphrase", confirm=True)
-    ca_pass = _passphrase(CA_ENV, "New CA passphrase", confirm=True)
+    root_pass = _new_ca_passphrase(ROOT_ENV, "root")
+    ca_pass = _new_ca_passphrase(CA_ENV, "CA")
     if root_pass == ca_pass:
         click.echo("warning: the root and CA passphrases are the same", err=True)
     with CertificateAuthority.init(

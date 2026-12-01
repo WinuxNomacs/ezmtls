@@ -38,7 +38,7 @@ Python 3.12 or later, on Linux, macOS and Windows.
 
 ```
 export EZMTLS_HOME=~/my-ca
-ezmtls init "My Project"                                  # asks for a root and a CA passphrase
+ezmtls init "My Project"                                  # asks for root and CA passphrases (16+ chars)
 ezmtls issue server web --san localhost --san 127.0.0.1
 ezmtls issue client alice
 ezmtls export alice --out alice.pem
