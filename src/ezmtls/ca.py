@@ -45,7 +45,7 @@ from cryptography.hazmat.primitives.serialization import (
 
 from ezmtls import _x509
 from ezmtls._files import atomic_write, read_bytes
-from ezmtls._inventory import Inventory, Record
+from ezmtls._inventory import Inventory, Record, TokenRecord
 from ezmtls._lock import CALock
 from ezmtls._x509 import NameConstraints, Profile, Revocation
 from ezmtls.errors import (
@@ -70,6 +70,7 @@ DEFAULT_SERVER_DAYS = 90
 DEFAULT_CLIENT_DAYS = 30
 DEFAULT_CRL_DAYS = 30
 DEFAULT_ROOT_CRL_DAYS = 365
+MAX_TOKEN_HOURS = 24 * 365
 MIN_CA_PASSPHRASE = _x509.MIN_CA_PASSPHRASE
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -570,12 +571,15 @@ class CertificateAuthority:
             raise NameInUseError(f"an unused enrollment token for {name!r} already exists")
         if profile is Profile.SERVER and not sans:
             raise EzmtlsError("a server enrollment token needs at least one DNS name or IP")
-        if valid_hours <= 0:
-            raise EzmtlsError("a token must be valid for some time")
+        if not (0 < valid_hours <= MAX_TOKEN_HOURS):  # also refuses NaN and infinity
+            raise EzmtlsError(
+                f"a token's validity must be more than 0 and at most {MAX_TOKEN_HOURS} hours"
+            )
         names = [_x509.san_to_str(_x509.parse_san(s)) for s in sans]
         days = days or (DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS)
         if days < 1:
             raise EzmtlsError("a certificate must be valid for at least 1 day")
+        _x509.check_lifetime(days)  # refused now, not at enrollment
         constraints = _x509.name_constraints_of(self.ca_cert)
         _x509.check_constraints([_x509.parse_san(s) for s in names], constraints)
         token = "ezm_" + secrets.token_urlsafe(32)
@@ -596,9 +600,21 @@ class CertificateAuthority:
         """Issue the certificate a token was created for, for the key in the CSR (single use)."""
         csr = _x509.load_csr(csr_pem)
         self._signing_key()
-        record = self._inventory.take_token(_token_hash(token.strip()), _x509.now())
+        token_hash = _token_hash(token.strip())
+        record = self._inventory.take_token(token_hash, _x509.now())
         if record is None:
             raise TokenRejectedError("the enrollment token is unknown, already used or expired")
+        try:
+            return self._enroll(record, csr)
+        except BaseException:
+            # Issuing failed (a disk-full write, the name taken meanwhile): give the token back so
+            # the device can retry. Safe: the CA lock is held for the whole enrollment.
+            self._inventory.release_token(token_hash)
+            raise
+
+    def _enroll(
+        self, record: TokenRecord, csr: x509.CertificateSigningRequest
+    ) -> IssuedCertificate:
         profile = Profile(record.profile)
         general = [_x509.parse_san(s) for s in record.sans]
         if profile is Profile.CLIENT:
