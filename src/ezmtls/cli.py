@@ -678,7 +678,13 @@ def serve(
         admin=_address(admin_listen, "--admin-listen") if admin_listen else None,
         admin_cert=admin_cert,
     )
-    ctx.exit(asyncio.run(runner.run()))
+    code = asyncio.run(runner.run())
+    if runner.ca_work_abandoned:
+        # A CA operation is stuck on its thread, which Python cannot stop and would wait for at
+        # exit. Every write is atomic and SQLite rolls back an unfinished transaction: exit now.
+        logging.getLogger(__name__).critical("exiting without waiting for the stuck CA operation")
+        os._exit(code or 1)
+    ctx.exit(code)
 
 
 @main.command()

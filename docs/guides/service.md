@@ -91,6 +91,9 @@ keep it private.
 - **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and
   unexpected errors a logged 500.
 - **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds
-  for open requests.
+  for open requests. A second Ctrl+C forces the stop: open requests are cancelled, and a CA operation
+  still stuck after 10 seconds is abandoned (the process exits; every write is atomic).
+- **A stuck CA operation** (a hung disk, a lock never released) does not stall everyone: requests waiting
+  over 60 seconds get 503 with `Retry-After`, and `/health` turns "degraded" (`ca_busy`).
 - nginx reads `ssl_crl` only when it (re)loads its configuration; the [generated deployment](nginx.md)
   reloads it when a new CRL is published.
