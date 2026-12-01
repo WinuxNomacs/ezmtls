@@ -15,6 +15,7 @@ Layout of a CA home::
 """
 
 import datetime as dt
+import functools
 import hashlib
 import hmac
 import ipaddress
@@ -22,11 +23,11 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self, cast
+from typing import Any, Concatenate, Literal, Self, cast
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -45,6 +46,7 @@ from cryptography.hazmat.primitives.serialization import (
 from ezmtls import _x509
 from ezmtls._files import atomic_write
 from ezmtls._inventory import Inventory, Record
+from ezmtls._lock import CALock
 from ezmtls._x509 import NameConstraints, Profile, Revocation
 from ezmtls.errors import (
     CAExistsError,
@@ -146,6 +148,19 @@ class IssuedCertificate:
         return self.folder / "fullchain.pem"
 
 
+def _locked[**P, R](
+    method: Callable[Concatenate["CertificateAuthority", P], R],
+) -> Callable[Concatenate["CertificateAuthority", P], R]:
+    """Run a CA operation holding the CA folder's lock (reentrant within one CA object)."""
+
+    @functools.wraps(method)
+    def wrapper(self: "CertificateAuthority", *args: P.args, **kwargs: P.kwargs) -> R:
+        with self._lock:  # pyright: ignore[reportPrivateUsage]
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class CertificateAuthority:
     """Root and intermediate CA in one folder. Create with `init`, reopen with `open`.
 
@@ -157,12 +172,21 @@ class CertificateAuthority:
         self.home = home
         self._inventory = inventory
         self._ca_passphrase = ca_passphrase
+        self._lock = CALock(home)
         self.root_cert = x509.load_pem_x509_certificate(self.root_cert_path.read_bytes())
         self.ca_cert = x509.load_pem_x509_certificate(self.ca_cert_path.read_bytes())
         self._ca_key: CertificateIssuerPrivateKeyTypes | None = None
         self.crl_base_url = _load_settings(home).get("crl_base_url")
         if ca_passphrase is not None:
             self._ca_key = self._load_ca_key()
+
+    def locked(self) -> CALock:
+        """Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
+
+        Every operation that changes the CA takes it anyway; other ezmtls processes using the same
+        folder wait for it (see `ezmtls._lock`).
+        """
+        return self._lock
 
     @classmethod
     def _create(cls, home: Path, inventory: Inventory, ca_passphrase: Passphrase | None) -> Self:
@@ -386,6 +410,7 @@ class CertificateAuthority:
 
     # ----- issuing -----------------------------------------------------------------------------
 
+    @_locked
     def issue_server(
         self,
         name: str,
@@ -399,6 +424,7 @@ class CertificateAuthority:
         general = [_x509.parse_san(s) for s in sans]
         return self._issue(name, Profile.SERVER, general, days, key_passphrase)
 
+    @_locked
     def issue_client(
         self,
         name: str,
@@ -416,6 +442,7 @@ class CertificateAuthority:
         general = [_x509.client_identity(name), *(_x509.parse_san(s) for s in sans)]
         return self._issue(name, Profile.CLIENT, general, days, key_passphrase)
 
+    @_locked
     def sign_csr(
         self,
         name: str,
@@ -462,6 +489,7 @@ class CertificateAuthority:
             self._revoke_serial(old.serial, "superseded")
         return issued
 
+    @_locked
     def renew(
         self,
         name: str,
@@ -488,6 +516,7 @@ class CertificateAuthority:
             self._revoke_serial(old.serial, "superseded")
         return issued
 
+    @_locked
     def issue_admin(
         self,
         name: str,
@@ -505,6 +534,7 @@ class CertificateAuthority:
 
     # ----- enrollment tokens -------------------------------------------------------------------
 
+    @_locked
     def create_token(
         self,
         name: str,
@@ -546,6 +576,7 @@ class CertificateAuthority:
         )
         return token
 
+    @_locked
     def enroll(self, token: str, csr_pem: bytes) -> IssuedCertificate:
         """Issue the certificate a token was created for, for the key in the CSR (single use)."""
         csr = _x509.load_csr(csr_pem)
@@ -570,6 +601,7 @@ class CertificateAuthority:
         )
         return self._store(record.name, profile, cert, key=None, key_passphrase=None, from_csr=True)
 
+    @_locked
     def renew_with_csr(
         self,
         serial: int,
@@ -724,6 +756,7 @@ class CertificateAuthority:
 
     # ----- revocation --------------------------------------------------------------------------
 
+    @_locked
     def revoke(
         self, name: str, *, reason: RevocationReason = "unspecified", serial: int | None = None
     ) -> IssuedCertificate:
@@ -748,6 +781,7 @@ class CertificateAuthority:
             log.info("revoked serial %x (%s)", serial, reason)
         self.crl()
 
+    @_locked
     def crl(
         self,
         *,
@@ -870,6 +904,7 @@ class CertificateAuthority:
 
     # ----- recovery ----------------------------------------------------------------------------
 
+    @_locked
     def _rebuild_inventory(self) -> None:
         """Recreate the inventory from issued/ and the intermediate's CRLs (with revocations).
 
