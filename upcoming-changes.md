@@ -3,20 +3,23 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **ezmtls-server: a simple hardened async mTLS HTTP/TCP server** (requested 2026-11-30; see
-   "ezmtls-server" below). To plan with the user next.
+1. **S1: workspace for ezmtls-server** (see "ezmtls-server and EST" below for the plan and decisions).
 
 ### Then
-2. **Client-side automatic renewal** (the server half is in the CA service), if the user counts it in
-   "feature complete".
-3. **EST compatibility** for the service, if wanted (see "CA service" below).
-4. **The first release: going public and the tag** - the release machinery is built and merged (see
-   "Release 0.1.0" below). Decided 2026-12-01: planned once ezmtls and ezmtls-server are feature
-   complete. Waits also for the remaining review lows the user picks, the user's PyPI/GitHub steps and the
+2. **S2: ezmtls-server core and raw TLS handlers.**
+3. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
+4. **E1: EST in the CA service** (cacerts, simpleenroll, simplereenroll, csrattrs, serverkeygen; TLS 1.2
+   opt-in; estclient interop test).
+5. **E2: EST client in ezmtls.**
+6. **Docs for ezmtls-server and EST.**
+7. **API review for 1.0.**
+8. **Release v1.0.0** (ezmtls and ezmtls-server) - release machinery built (see "Release 0.1.0", now
+   v1.0.0); also waits for the remaining review lows the user picks, the user's PyPI/GitHub steps and the
    history decision.
+9. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-5. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
+10. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
     to this one, approached only once the Python release is feature complete. How to manage the repos and
     sessions is to be discussed then.
 
@@ -845,35 +848,194 @@ retries and supervision), R2-19/20/21/22/23/25; R3-19
 (a failed start leaks sockets and the CA thread), R3-27 (responses read files outside the CA thread),
 R3-29 notes; R4-12 (naive datetime in `expired`, fractional days).
 
-## ezmtls-server (requested 2026-11-30, not yet planned)
-Request (new.md): "a simple, yet hardened module known as ezmtls-server that allows for simple setup of
-a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make clear
-that it's only recommended for use behind a properly configured firewall or trusted network where unable
-to use [a reverse proxy] such as nginx. The idea is to be the coded server side of ezmtls when developers
-must use python code to serve mtls connections directly."
+## ezmtls-server and EST (planned 2026-12-01)
+Request (new.md, 2026-11-30): "a simple, yet hardened module known as ezmtls-server that allows for simple
+setup of a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make
+clear that it's only recommended for use behind a properly configured firewall or trusted network where
+unable to use [a reverse proxy] such as nginx. The idea is to be the coded server side of ezmtls when
+developers must use python code to serve mtls connections directly."
 
-Builds on: `tls.server_context` / `ReloadableServerContext` (mTLS, CRL reload, no session tickets),
-`peer_identity`, the service runner's hardening (bound sockets, supervised tasks, signals, graceful stop,
-body and header limits; R2-6's connection deadlines once fixed), `service/echo.py` (a raw TCP mTLS
-server) and `_PeerAwareH11` (client certificate into the ASGI scope).
+Clarified (2026-12-01): ezmtls-server is the easy button for receiving direct mTLS connections over TLS or
+HTTPS, from ezmtls clients or any mTLS client, when nothing can sit in front of the application. It is
+not where the CA API lives: the CA service stays behind nginx, a firewall, or on loopback.
 
-Proposed phases (to plan with the user): (1) the API and a TCP server (handler receives the verified
-identity and streams); (2) HTTP (ASGI app hosting, or a minimal handler API) with the identity in each
-request; (3) docs (when to use it and when not, firewall guidance) and examples.
+### Decisions (user, 2026-12-01)
+- **Release:** the first release is **v1.0.0**, once ezmtls and ezmtls-server are feature complete,
+  including EST. Semantic versioning applies from then on, so an API review comes before the release.
+- **Packaging:** a separate PyPI distribution `ezmtls-server`, in this repo as a uv workspace member
+  (`packages/ezmtls-server/`). It shares the tests, the docs site and the review process, and keeps its
+  own version and tag.
+- **What developers write:**
+  - **handler functions** for HTTPS: `@server.post("/upload") async def upload(req)`, where `req.peer` is
+    the verified client;
+  - **a raw TLS handler** for other protocols: `async def handle(conn)`.
+  - Not included: ASGI app hosting, a CLI receiver and an allow-list hook (not chosen).
+- **HTTP layer:** our own small server on asyncio + h11 (vetted below). No uvicorn or Starlette, and no
+  hooks into another server's internals.
+- **EST in the CA service:**
+  - cacerts, simpleenroll and simplereenroll (mandatory), plus **csrattrs** and **serverkeygen**;
+  - not fullcmc.
+  - First enrollment: the existing one-time token as the HTTP Basic password, which RFC 7030 section 6
+    describes.
+  - Renewal: authenticated with the client certificate.
+- **EST TLS:** TLS 1.3 by default. An explicit opt-in lowers the CA service's listener to TLS 1.2, for
+  libest-based devices.
+- **EST client in ezmtls:** a Python EST client and CLI commands. It is also the base for client-side
+  automatic renewal.
 
-Open decisions: module inside this package (`ezmtls.server`, an extra) or a separate distribution named
-`ezmtls-server`; HTTP on uvicorn (already in the `server` extra) or a minimal server of our own; the
-handler API shape (ASGI apps vs callbacks). Order: decided 2026-12-01, it comes before the first release.
+### Vetting evidence (2026-12-01; re-check when upgrading)
+- **h11:**
+  - latest release 0.16.0 on 2025-04-24, which fixed critical advisory GHSA-vqfr-h8mv-ghfj (malformed
+    chunked bodies);
+  - no merges since, though PRs keep arriving (the newest 2026-11-28);
+  - 59 open issues and PRs; MIT licence; no dependencies; one main maintainer (njsmith, 337 commits);
+  - uvicorn 0.55.0 (2026-11-28) depends on it, so it is already in our trusted base.
+  - Source: GitHub API and PyPI JSON.
+  - Risk: quiet upstream. Mitigation: our own limits around it (head size, body size, deadlines), tests
+    for request smuggling (Content-Length together with Transfer-Encoding, duplicate Content-Length), and
+    re-vetting before each release.
+- **EST** (subagent read of the primary sources: RFC 7030 and its errata, RFC 8951, RFC 8996, RFC 9908,
+  RFC 9148, RFC 9266, and the globalsign/est and cisco/libest sources):
+  - **Endpoints:** cacerts, simpleenroll and simplereenroll are required; csrattrs, serverkeygen and
+    fullcmc are optional.
+  - **Encoding:** bodies are base64 of DER (RFC 8951). Content-Transfer-Encoding is deprecated: ignore it
+    on input, but still send it for older clients. Line breaks must be tolerated.
+  - **Responses:** `application/pkcs7-mime; smime-type=certs-only`, a degenerate CMS SignedData;
+    csrattrs is `application/csrattrs`.
+  - **CA label:** an optional segment `/.well-known/est/<label>/...`; service must work with or without
+    it.
+  - **simplereenroll:** the subject and SANs must be identical to the old certificate; a new key is
+    allowed (rekey).
+  - **Proof of possession (tls-unique in challengePassword):** optional for clients, but if present the
+    server MUST verify it. tls-unique does not exist in TLS 1.3. No EST-over-TLS-1.3 channel-binding
+    profile was found (RFC 9148 has one for DTLS only), and Python's `ssl` has no exporter API.
+  - **TLS:** effectively 1.2 minimum (RFC 8996), so TLS 1.3-only is compliant.
+  - **Clients:**
+    - globalsign/est (Go, `estclient`): MIT; v1.0.7 on 2025-11-19, last push 2026-11-27; TLS 1.3; HTTP
+      Basic.
+    - cisco/libest: capped at TLS 1.2; last release 2020-07-06, last commit 2022-09-22.
+    - No maintained Python EST client exists.
+
+### Design
+**Workspace and releases**
+- The repo root stays the `ezmtls` project. `packages/ezmtls-server/` is a workspace member that depends
+  on `ezmtls>=1.0.0` (the `tls` contexts, `PeerIdentity`, the errors).
+- **Tags:**
+  - `v*` publishes ezmtls;
+  - `server-v*` publishes ezmtls-server, from a second job or workflow in `release.yml`, with its own
+    trusted publisher and the same main-only and version-match gates.
+- **Docs:** one site with an ezmtls-server section; the reference generator covers both packages.
+- **Tests:** server tests live in `packages/ezmtls-server/tests/`, and `uv run pytest` at the root runs
+  everything.
+
+**ezmtls-server: core (shared by TLS and HTTP)**
+- `Server(cert=, key=None, ca=, crl=None, ...)`. It can also take a CA folder plus a certificate name, as
+  `echo` does.
+  - `server.run(listen="127.0.0.1:8443")` blocks and handles signals.
+  - `await server.serve(...)` is for use inside an existing event loop.
+  - The default listen address is loopback. Binding anything else must be explicit, and the docs say why.
+- **Built in:**
+  - TLS 1.3 and required client certificates;
+  - no session tickets;
+  - certificate and CRL reloading when their files change;
+  - a TLS handshake deadline;
+  - a connection cap;
+  - per-connection idle and read deadlines;
+  - a graceful stop with a deadline, then a forced one;
+  - errors logged, never fatal to the server;
+  - a warning in the log before the CRL expires.
+
+**ezmtls-server: raw TLS**
+- `@server.tls async def handle(conn)`, where `conn.peer` is a `PeerIdentity`.
+- `conn` offers `read`, `readline` (with size limits), `write` and `close`.
+
+**ezmtls-server: HTTPS**
+- **Routes:** `@server.get/post/put/delete(path)` handlers.
+- **Request:** `req.peer`, `method`, `path`, `query`, `headers`, and `body`/`json()` (read with a size
+  limit and a deadline).
+- **Responses:** return bytes, str, a dict (JSON) or `Response(status, body, headers)`.
+- **Every request is answered:** 400, 404, 405, 408, 413 and 431, and 500 for a handler error (logged).
+- HTTP/1.1 with keep-alive and a deadline for each request head. No HTTP/2.
+
+**EST in the CA service (ezmtls)**
+- **Routes:** `/.well-known/est/[<label>/]cacerts | simpleenroll | simplereenroll | csrattrs |
+  serverkeygen` on the public app (direct mTLS and behind nginx). fullcmc answers 404.
+- **First enrollment (simpleenroll):**
+  - **Basic credentials:** user = the certificate name, password = the token.
+  - **No credentials:** answer 401 with `WWW-Authenticate: Basic`.
+- **Renewal (simplereenroll):** policy as `/renew` (window, new key, same names).
+- **csrattrs:** EC P-256 and the expected attributes.
+- **serverkeygen:** token- or certificate-authenticated. The key comes back as PKCS#8 in a multipart
+  response, protected by TLS only, as RFC 7030 allows. Server-generated keys are marked in the inventory
+  and logged.
+- **Proof of possession:** on a direct TLS 1.2 connection, tls-unique is verified when present. Over TLS
+  1.3, or behind nginx, a CSR carrying challengePassword is refused with a message that explains why. This
+  limitation is documented.
+- **TLS 1.2 opt-in:** applies to the CA service listener only (`serve`, and the nginx server block for
+  the CA service); never for ezmtls-server or the app.
+- **Interop test:** globalsign/est `estclient`, built at the v1.0.7 commit in a pinned Go image, in the
+  `-m docker` suite.
+
+**EST client in ezmtls**
+- `ezmtls.est`: `cacerts`, `enroll`, `reenroll`, `csrattrs` and `serverkeygen`, on the stdlib only
+  (http.client over our `client_context`). The core dependencies stay click and cryptography.
+- **CLI:** `ezmtls est enroll URL NAME --token`, `ezmtls est renew URL`, `ezmtls est cacerts URL`.
+
+### Unattended failure list (ezmtls-server; the CA service's list applies to EST)
+| What fails | What happens |
+|---|---|
+| Handshake never finishes | Deadline, then the connection closes |
+| Client sends nothing or drips bytes | Head and idle deadlines |
+| Huge head or body | 431 / 413 |
+| Too many connections | New ones are refused and logged |
+| Handler raises | 500, or the TLS connection closes; logged |
+| Handler hangs | Optional per-request deadline; at stop, cancelled after the grace period |
+| Certificate or key file broken at reload | The previous context is kept; logged |
+| CRL missing or expired | The previous context is kept; warned before expiry. Once expired, OpenSSL refuses clients (logged loudly) |
+| Port in use | Clear error at start |
+| Accept-loop error | Logged, and the loop continues; the accept task is supervised, and if it dies `run()` exits non-zero |
+| Scanner or garbage TLS | Debug log only |
+| SIGTERM or Ctrl+C | Graceful stop, then forced |
+
+Each item gets a test that injects it.
+
+### Proposed phases
+1. **S1 Workspace:**
+   - `packages/ezmtls-server/` skeleton;
+   - the root test run covers both packages;
+   - lint, types and the docs reference cover both;
+   - the release workflow handles both tags (no publishing until the release).
+2. **S2 ezmtls-server core and raw TLS:** listener, deadlines, reloads, stop, the TLS handler API. Tests
+   inject each failure from the list.
+3. **S3 ezmtls-server HTTPS:** handlers on h11; smuggling and limit tests; examples.
+4. **E1 EST server:**
+   - cacerts, simpleenroll and simplereenroll with Basic tokens, then csrattrs and serverkeygen;
+   - the TLS 1.2 opt-in, in `serve` and `nginx`;
+   - the estclient docker test.
+5. **E2 EST client:** `ezmtls.est` and `ezmtls est ...`.
+6. **Docs:**
+   - an ezmtls-server guide: when to use it, firewall and trusted-network guidance, and that the CA API
+     stays behind a proxy, firewall or loopback;
+   - an EST guide covering devices and libest.
+7. **API review for 1.0:** the public Python API of both packages, CLI names and options, HTTP endpoints,
+   the CA folder layout and file formats. Each is checked against the semver commitment; renames happen
+   now or never.
+8. **Release v1.0.0:** ezmtls and ezmtls-server. CHANGELOG entries, going public and the history decision,
+   the user's PyPI/GitHub steps (a second trusted publisher for ezmtls-server), the TestPyPI rehearsal,
+   then the tags. No upgrade rehearsal: nothing earlier was published.
+
+Open (to settle while building, not blocking): whether client-side automatic renewal is in 1.0; whether
+simpleenroll from a client that already holds a valid certificate for that name is treated as reenroll or
+refused.
 
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
-- The first release is planned once ezmtls and ezmtls-server are feature complete (user, 2026-12-01).
-  What "feature complete" includes (client-side renewal? EST?) is settled when planning it; so is its
-  version number and whether ezmtls-server ships in it (that depends on the package-or-extra decision).
-  The CHANGELOG entry stays "0.1.0 - not yet released" until then.
+- The first release is v1.0.0, once ezmtls and ezmtls-server (a separate distribution) are feature
+  complete, EST included (user, 2026-12-01). Open: whether client-side automatic renewal is in 1.0. The
+  CHANGELOG entry ("0.1.0 - not yet released") becomes 1.0.0 at the release.
 - Going public and tagging v0.1.0 are deferred (2026-11-30): more work comes first. The user may cut git
   history when going public (a fresh root commit); decided then. If it happens, do it before the v0.1.0
   tag, since PyPI attestations name the tagged commit. A TestPyPI rehearsal can run earlier, from the
