@@ -251,6 +251,132 @@ Connect with `ctx` (normally from `client_context`), make one request, report th
 For https:// targets a GET is sent and the response read. For host:port targets nothing is
 sent; whatever the server sends first within a short wait is returned.
 
+## `ezmtls.est`
+
+An EST (RFC 7030) client: get a certificate from a CA service (ezcerts or any EST server).
+
+```python
+from ezmtls.est import ESTClient
+
+est = ESTClient("https://ca.internal:8443", ca="ca.crt")
+enrolled = est.enroll("device-7", token)  # makes a P-256 key here; it never leaves this machine
+enrolled.save("device.pem")               # key, certificate and intermediate in one private file
+
+renewed = est.reenroll("device.pem")      # later: a new key and certificate, same names
+renewed.save("device.pem")
+```
+
+Only the CA you give is trusted (TLS 1.3, server name checked). Errors raise ESTError with the
+server's reason. Uses the standard library only (http.client).
+
+### `ESTClient`
+
+```python
+class ESTClient(
+    url: str,
+    *,
+    ca: _StrPath,
+    label: str | None = None,
+    timeout: float = 30.0,
+)
+```
+
+EST requests to `url` (`https://host[:port]`), trusting only the CA certificate in `ca`.
+
+`label` selects a CA on servers hosting several (`/.well-known/est/<label>/`). Each request
+waits at most `timeout` seconds.
+
+#### `cacerts`
+
+```python
+def cacerts() -> list[x509.Certificate]
+```
+
+The CA certificates the server publishes (its intermediates and root).
+
+#### `csrattrs`
+
+```python
+def csrattrs() -> bytes
+```
+
+The DER CsrAttrs the server asks for (RFC 7030 section 4.5); b"" if it has none.
+
+#### `enroll`
+
+```python
+def enroll(
+    name: str,
+    token: str,
+    *,
+    key: CertificateIssuerPrivateKeyTypes | None = None,
+) -> Enrollment
+```
+
+A first certificate for `name`, authorized by its one-time `token` (HTTP Basic). The
+key (P-256, made here unless given) never leaves this machine.
+
+#### `serverkeygen`
+
+```python
+def serverkeygen(name: str, token: str) -> Enrollment
+```
+
+Like `enroll`, but the CA makes the key and sends it back (for devices that cannot make
+keys). The key travels over TLS; prefer `enroll` when the device can make its own.
+
+#### `reenroll`
+
+```python
+def reenroll(
+    cert: _StrPath,
+    key: _StrPath | None = None,
+    *,
+    key_passphrase: _Passphrase | None = None,
+    same_key: bool = False,
+) -> Enrollment
+```
+
+A new certificate with the same names, authenticated with the current one (`cert`
+and `key`, or one file holding both). A new key is made unless `same_key` (keys that
+cannot change; the server must allow it).
+
+### `ESTError`
+
+```python
+class ESTError(EzmtlsError)
+```
+
+An EST request failed: the server refused it (`status` is its HTTP status) or could not be
+reached (`status` is None).
+
+### `Enrollment`
+
+```python
+class Enrollment(
+    certificate: x509.Certificate,
+    key: CertificateIssuerPrivateKeyTypes,
+    chain: tuple[x509.Certificate, ...] = (),
+)
+```
+
+A certificate from the CA, its private key, and the intermediates linking it to the root.
+
+#### `save`
+
+```python
+def save(
+    cert_path: _StrPath,
+    key_path: _StrPath | None = None,
+    *,
+    key_passphrase: _Passphrase | None = None,
+) -> None
+```
+
+Write the key and certificates. Without `key_path`: one file (key, certificate,
+intermediates), replaced in a single step, readable by its owner only on POSIX. With it:
+the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`.
+
 ## `ezmtls.errors`
 
 Exceptions raised by ezmtls. All derive from EzmtlsError, so callers can catch one type.
