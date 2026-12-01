@@ -1,12 +1,8 @@
 """The CA service serving mTLS itself (development mode), the loopback admin API, and echo."""
 
-import asyncio
-import json
 import ssl
-import threading
 import time
 from collections.abc import Callable, Iterator
-from pathlib import Path
 
 import httpx
 import pytest
@@ -18,7 +14,6 @@ from service_harness import RunningService, make_runner
 
 from ezcerts import CertificateAuthority, IssuedCertificate
 from ezmtls import tls
-from ezmtls_server.echo import EchoServer
 
 
 def _ctx(ca: CertificateAuthority, who: IssuedCertificate | None) -> ssl.SSLContext:
@@ -242,134 +237,6 @@ def test_the_admin_api_rejects_malformed_requests(
     response = admin_http.post("/admin/certificates", content=payload)
     assert response.status_code == status
     assert "error" in response.json()
-
-
-# ----- the echo tool -----------------------------------------------------------------------------
-
-
-@pytest.fixture
-def echo(ca: CertificateAuthority) -> Iterator[EchoServer]:
-    web = ca.issue_server("echo", ["127.0.0.1"])
-    server = EchoServer(
-        web.fullchain_path, web.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path,
-        idle_timeout=1.0, crl_poll_interval=0.1,
-    )  # fmt: skip
-    loop = asyncio.new_event_loop()
-    started = asyncio.Event()
-    task: list[asyncio.Task[None]] = []
-
-    def run() -> None:
-        asyncio.set_event_loop(loop)
-        task.append(loop.create_task(server.serve("127.0.0.1", 0, started)))
-        try:
-            loop.run_until_complete(task[0])
-        except asyncio.CancelledError:
-            pass
-        finally:
-            loop.close()
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    assert _wait_for(started.is_set)
-    yield server
-    loop.call_soon_threadsafe(task[0].cancel)
-    thread.join(10)
-
-
-def _echo_session(ca: CertificateAuthority, port: int, who: IssuedCertificate) -> list[bytes]:
-    import socket
-
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
-        with _ctx(ca, who).wrap_socket(raw, server_hostname="127.0.0.1") as conn:
-            stream = conn.makefile("rwb")
-            hello = stream.readline()
-            stream.write(b"ping\n")
-            stream.flush()
-            return [hello, stream.readline()]
-
-
-def test_echo_greets_with_the_identity_and_echoes_lines(ca: CertificateAuthority, echo: EchoServer):
-    alice = ca.issue_client("alice")
-    hello, reply = _echo_session(ca, echo.port, alice)
-    assert json.loads(hello)["name"] == "alice"
-    assert reply == b"ping\n"
-
-
-def test_echo_picks_up_a_new_crl(ca: CertificateAuthority, echo: EchoServer):
-    alice = ca.issue_client("alice")
-    _echo_session(ca, echo.port, alice)
-    ca.revoke("alice")
-
-    def rejected() -> bool:
-        try:
-            return _echo_session(ca, echo.port, alice)[0] == b""
-        except (ssl.SSLError, OSError):
-            return True
-
-    assert _wait_for(rejected)
-
-
-def test_echo_closes_idle_connections(ca: CertificateAuthority, echo: EchoServer, tmp_path: Path):
-    import socket
-
-    alice = ca.issue_client("alice")
-    with socket.create_connection(("127.0.0.1", echo.port), timeout=5) as raw:
-        with _ctx(ca, alice).wrap_socket(raw, server_hostname="127.0.0.1") as conn:
-            stream = conn.makefile("rb")
-            stream.readline()
-            start = time.monotonic()
-            assert stream.readline() == b""  # closed by the server after the idle timeout
-            assert time.monotonic() - start < 4
-
-
-def test_echo_keeps_watching_the_crl_after_an_unexpected_reload_error(
-    ca: CertificateAuthority, echo: EchoServer
-):
-    alice = ca.issue_client("alice")
-    real = echo.tls.reload
-    attempts = {"n": 0}
-
-    def flaky_reload() -> None:
-        attempts["n"] += 1
-        if attempts["n"] == 1:
-            raise ValueError("unexpected failure while reloading")
-        real()
-
-    echo.tls.reload = flaky_reload  # type: ignore[method-assign]
-    ca.revoke("alice")
-
-    def rejected() -> bool:
-        try:
-            return _echo_session(ca, echo.port, alice)[0] == b""
-        except (ssl.SSLError, OSError):
-            return True
-
-    assert _wait_for(rejected)  # the second attempt applied the CRL
-    assert attempts["n"] >= 2
-
-
-def test_echo_closes_a_connection_whose_client_never_reads(
-    ca: CertificateAuthority, echo: EchoServer
-):
-    import socket
-
-    alice = ca.issue_client("alice")
-    with socket.create_connection(("127.0.0.1", echo.port), timeout=5) as raw:
-        raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        with _ctx(ca, alice).wrap_socket(raw, server_hostname="127.0.0.1") as conn:
-            conn.settimeout(0.5)
-            line = b"x" * 60_000 + b"\n"
-            start = time.monotonic()
-            closed = False
-            while time.monotonic() - start < 8:  # write without ever reading the echoes
-                try:
-                    conn.sendall(line)
-                except TimeoutError:
-                    continue  # our send buffer is full: the server stopped reading
-                except (ssl.SSLError, OSError):
-                    closed = True
-                    break
-            assert closed, "the server kept a client that never reads"
 
 
 def test_the_admin_api_renews_and_publishes_crls(

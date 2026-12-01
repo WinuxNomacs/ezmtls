@@ -2,7 +2,7 @@
 
 # API reference
 
-The public API: everything each module lists in `__all__`, client side (`ezmtls`) first, then the CA (`ezcerts`). The `ezcerts` package itself re-exports `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.
+The public API: everything each module lists in `__all__`, client side (`ezmtls`) first, then the CA (`ezcerts`), then `ezmtls-server`. The `ezcerts` package re-exports `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.
 
 ## `ezmtls.tls`
 
@@ -62,8 +62,10 @@ def from_certificate(cert: x509.Certificate) -> PeerIdentity
 ### `PeerRole`
 
 ```python
-PeerRole = Literal['client', 'admin']
+PeerRole = Literal["client", "admin"]
 ```
+
+The kind of ezmtls certificate a peer presented.
 
 ### `ReloadableServerContext`
 
@@ -660,12 +662,12 @@ Members: `SERVER` (`'server'`), `CLIENT` (`'client'`).
 
 ```python
 RevocationReason = Literal[
-    'unspecified',
-    'key_compromise',
-    'affiliation_changed',
-    'superseded',
-    'cessation_of_operation',
-    'privilege_withdrawn',
+    "unspecified",
+    "key_compromise",
+    "affiliation_changed",
+    "superseded",
+    "cessation_of_operation",
+    "privilege_withdrawn",
 ]
 ```
 
@@ -762,3 +764,178 @@ class UnknownCertificateError(EzcertsError)
 ```
 
 No certificate with this name (or serial) exists in the CA.
+
+## `ezmtls_server.tls`
+
+Raw TLS: your `async` handler gets each verified client's connection (protocols other than HTTP).
+
+```python
+server = TLSServer("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+
+@server.handler
+async def handle(conn: Connection) -> None:
+    await conn.write(f"hello {conn.peer.name}\n".encode())
+    while line := await conn.readline():
+        await conn.write(line)
+
+server.run("127.0.0.1:9443")
+```
+
+### `DEFAULT_LISTEN`
+
+```python
+DEFAULT_LISTEN = '127.0.0.1:9443'
+```
+
+### `Connection`
+
+```python
+class Connection
+```
+
+One verified client. Every read and write waits at most the server's `idle_timeout`, then
+raises IdleTimeoutError; a client that disconnects raises ConnectionError (or ends reads with
+b"").
+
+#### `read`
+
+```python
+async def read(n: int = 65536) -> bytes
+```
+
+Up to `n` bytes as soon as some arrive; b"" once the client has finished sending.
+
+#### `readline`
+
+```python
+async def readline() -> bytes
+```
+
+One line including its b"\n" (the last line may lack it); b"" once the client has
+finished sending. A line over `max_line` bytes raises LineTooLongError.
+
+#### `readexactly`
+
+```python
+async def readexactly(n: int) -> bytes
+```
+
+Exactly `n` bytes; asyncio.IncompleteReadError (an EOFError) if the client stops
+sending first.
+
+#### `write`
+
+```python
+async def write(data: bytes) -> None
+```
+
+Send `data`, waiting until the client has taken it in (or the idle timeout).
+
+#### `close`
+
+```python
+def close() -> None
+```
+
+Close the connection now (the server also closes it when the handler returns).
+
+### `Handler`
+
+```python
+Handler = Callable[["Connection"], Awaitable[None]]
+```
+
+An `async def handler(conn)`: serves one client, then returns (the connection is closed).
+
+### `TLSServer`
+
+```python
+class TLSServer(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    crl: StrPath | None = None,
+    key_passphrase: Passphrase | None = None,
+    handshake_timeout: float = 10.0,
+    idle_timeout: float = 60.0,
+    max_line: int = 65536,
+    max_connections: int = 256,
+    handler_timeout: float | None = None,
+    stop_timeout: float = 10.0,
+    reload_interval: float = 5.0,
+    crl_warning: dt.timedelta = datetime.timedelta(days=1),
+)
+```
+
+A raw TLS server requiring client certificates from your CA. Give it one `async` handler
+with `@server.handler`, then `server.run()` (or `await server.serve()` in your event loop).
+
+`cert` is the server's certificate chain (fullchain.pem) with `key`, or a single file holding
+both; `ca` the CA certificate clients must chain to; `crl` the CRL bundle checked for every
+client (reloaded when it changes). Limits: a handshake within `handshake_timeout` seconds; each
+read and write within `idle_timeout`; lines up to `max_line` bytes; at most `max_connections`
+at once; with `handler_timeout`, a handler running longer is cancelled.
+
+| Property | Type | What it is |
+|---|---|---|
+| `port` | `int | None` | The port listened on while serving (useful with port 0), else None. |
+
+#### `run`
+
+```python
+def run(listen: str = '127.0.0.1:9443', *, sock: socket.socket | None = None) -> None
+```
+
+Serve until Ctrl+C, SIGTERM or Ctrl+Break (Windows), then stop gracefully; a second
+signal stops at once. Blocks; for use in a program's main thread.
+
+#### `serve`
+
+```python
+async def serve(
+    listen: str = '127.0.0.1:9443',
+    *,
+    sock: socket.socket | None = None,
+) -> None
+```
+
+Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
+listening), serve on it instead of binding `listen`.
+
+#### `stop`
+
+```python
+def stop(force: bool = False) -> None
+```
+
+Ask the server to stop (from any thread): open connections get `stop_timeout` seconds,
+or are cancelled at once with `force` (or when stop was already asked for).
+
+#### `handler`
+
+```python
+def handler(fn: Handler) -> Handler
+```
+
+Decorator: the `async def` function that serves each connection.
+
+## `ezmtls_server.errors`
+
+Exceptions raised by ezmtls-server. All derive from `ezmtls.errors.EzmtlsError`.
+
+### `IdleTimeoutError`
+
+```python
+class IdleTimeoutError(EzmtlsError, TimeoutError)
+```
+
+The client sent nothing (or did not read what was sent) within the idle timeout.
+
+### `LineTooLongError`
+
+```python
+class LineTooLongError(EzmtlsError)
+```
+
+The client sent a line longer than the server's `max_line`.

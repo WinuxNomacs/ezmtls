@@ -7,6 +7,7 @@ Needs Python 3.14 or later: annotations are shown as written in the source (anno
 pages are the same on every machine.
 """
 
+import ast
 import enum
 import importlib
 import inspect
@@ -30,6 +31,8 @@ API_MODULES = (
     "ezmtls.errors",
     "ezcerts.ca",
     "ezcerts.errors",
+    "ezmtls_server.tls",
+    "ezmtls_server.errors",
 )
 
 # The command-line programs, in page order: (program, module holding `main`).
@@ -84,7 +87,7 @@ def api_page() -> str:
     out = [HEADER, "# API reference\n\n"]
     out.append(
         "The public API: everything each module lists in `__all__`, client side (`ezmtls`)"
-        " first, then the CA (`ezcerts`). The `ezcerts` package itself re-exports"
+        " first, then the CA (`ezcerts`), then `ezmtls-server`. The `ezcerts` package re-exports"
         " `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.\n\n"
     )
     for name in API_MODULES:
@@ -96,8 +99,8 @@ def api_page() -> str:
     return "".join(out).rstrip() + "\n"
 
 
-# Classes made through classmethods (not their constructor): the constructor is not shown.
-NO_CONSTRUCTOR = {"CertificateAuthority"}
+# Classes made by the library (a classmethod, or the server), not by calling them: no constructor.
+NO_CONSTRUCTOR = {"CertificateAuthority", "Connection"}
 
 
 def _member(module: ModuleType, name: str) -> str:
@@ -105,9 +108,11 @@ def _member(module: ModuleType, name: str) -> str:
     if inspect.isclass(obj):
         return _class(name, obj)
     if inspect.isfunction(obj):
-        return f"### `{name}`\n\n{_code('def', name, obj)}{_doc(obj)}"
-    if get_args(obj):  # a type alias such as Literal[...]
-        return f"### `{name}`\n\n```python\n{name} = {_alias(obj)}\n```\n\n"
+        return f"### `{name}`\n\n{_code(_def(obj), name, obj)}{_doc(obj)}"
+    if get_args(obj):  # a type alias such as Literal[...] or Callable[...]
+        source, doc = _alias_source(module, name)
+        text = source or f"{name} = {_alias(obj)}"
+        return f"### `{name}`\n\n```python\n{text}\n```\n\n{doc}"
     return f"### `{name}`\n\n```python\n{name} = {obj!r}\n```\n\n"
 
 
@@ -122,9 +127,15 @@ def _class(name: str, cls: type[Any]) -> str:
         text = f"### `{name}`\n\n```python\nclass {name}\n```\n\n{_doc(cls)}"
     else:
         text = f"### `{name}`\n\n{_code('class', name, cls)}{_doc(cls)}"
-    # Overrides of a base class method belong to the base class's API (requests' adapter hooks).
-    inherited = {a for base in cls.__mro__[1:] if base is not object for a in vars(base)}
-    members = {a: v for a, v in vars(cls).items() if not a.startswith("_") and a not in inherited}
+    # Overrides of a base class method belong to the base class's API (requests' adapter hooks),
+    # except bases private to our packages (ServerBase): theirs are documented as the class's own.
+    private = [b for b in cls.__mro__[1:] if _private_base(b)]
+    public = [b for b in cls.__mro__[1:] if b is not object and b not in private]
+    inherited = {a for base in public for a in vars(base)}
+    members: dict[str, Any] = {}
+    for owner in [*reversed(private), cls]:
+        members.update({a: v for a, v in vars(owner).items() if not a.startswith("_")})
+    members = {a: v for a, v in members.items() if a not in inherited}
     props = {a: v for a, v in members.items() if isinstance(v, property)}
     if props:
         text += "| Property | Type | What it is |\n|---|---|---|\n"
@@ -145,8 +156,36 @@ def _class(name: str, cls: type[Any]) -> str:
             code = _code("def", attr, func, drop_first=kind == "classmethod", decorator=kind)
             text += f"{heading}{code}{_doc(func)}"
         elif inspect.isfunction(value):
-            text += f"{heading}{_code('def', attr, value, drop_first=True)}{_doc(value)}"
+            text += f"{heading}{_code(_def(value), attr, value, drop_first=True)}{_doc(value)}"
     return text
+
+
+def _def(func: Any) -> str:
+    return "async def" if inspect.iscoroutinefunction(func) else "def"
+
+
+def _private_base(base: type[Any]) -> bool:
+    """A base class from a private module of one of our packages (such as ezmtls_server._base)."""
+    parts = base.__module__.split(".")
+    return parts[0] in {"ezmtls", "ezcerts", "ezmtls_server"} and any(
+        p.startswith("_") for p in parts[1:]
+    )
+
+
+def _alias_source(module: ModuleType, name: str) -> tuple[str, str]:
+    """A module-level alias as written in the source, and the docstring under it, if any."""
+    source = inspect.getsource(module)
+    body = ast.parse(source).body
+    for i, node in enumerate(body):
+        if isinstance(node, ast.Assign) and [ast.unparse(t) for t in node.targets] == [name]:
+            text = ast.get_source_segment(source, node) or ""
+            following = body[i + 1] if i + 1 < len(body) else None
+            doc = ""
+            if isinstance(following, ast.Expr) and isinstance(following.value, ast.Constant):
+                value = following.value.value
+                doc = f"{inspect.cleandoc(value)}\n\n" if isinstance(value, str) else ""
+            return text, doc
+    return "", ""
 
 
 class _Source:

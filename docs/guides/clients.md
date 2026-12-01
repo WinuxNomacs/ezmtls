@@ -75,8 +75,8 @@ additionally requires the forwarded certificate to be issued by your CA. See
 
 ## Testing non-HTTP clients
 
-`ezmtls-server echo` (package ezmtls-server) is a raw TCP mTLS server: it sends the verified client
-identity as one JSON line, then echoes each line back.
+`ezmtls-server echo` (package ezmtls-server, see [Receiving mTLS directly](server.md)) is a raw TCP
+mTLS server: it sends the verified client identity as one JSON line, then echoes each line back.
 
 ```
 ezmtls-server echo --cert ~/my-ca/issued/web/fullchain.pem --key ~/my-ca/issued/web/key.pem \

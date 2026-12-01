@@ -199,3 +199,16 @@ def test_connect_reports_response_headers_too_long_to_read(
         "--ca", str(ca.root_cert_path), "--timeout", "1",
     )  # fmt: skip
     _clean_failure(result, "headers")
+
+
+def test_echo_unlocks_an_encrypted_key_with_the_passphrase_variable(
+    setup: tuple[CertificateAuthority, Path],
+):
+    ca, _ = setup
+    locked = ca.issue_server("locked", ["127.0.0.1"], key_passphrase="server key passphrase 1")
+    args = [
+        "echo", "--cert", str(locked.fullchain_path), "--key", str(locked.key_path),
+        "--ca", str(ca.root_cert_path), "--listen", "127.0.0.1:0",
+    ]  # fmt: skip
+    wrong = CliRunner().invoke(server_main, args, env={"EZMTLS_KEY_PASSPHRASE": "not it at all"})
+    _clean_failure(wrong, "wrong passphrase")

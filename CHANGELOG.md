@@ -24,7 +24,9 @@ The first release of all three packages (dated when tagged).
   `peer_identity_from_headers`, an adapter for requests, and `ezmtls connect` to test any TLS endpoint.
 - ezcerts: the CA service (`ezcerts serve`, extra `server`): CA certificates and CRLs over HTTP, automatic CRL
   refresh, enrollment with one-time tokens, renewal, `/whoami`, `/health`, and a loopback-only admin API.
-- ezmtls-server: `ezmtls-server echo` for testing non-HTTP clients.
+- ezmtls-server: `TLSServer`, raw TLS handlers with the client's verified identity, built-in deadlines,
+  a connection limit, certificate and CRL reloading and a graceful stop; `ezmtls-server echo` for
+  testing non-HTTP clients (encrypted server keys supported).
 - ezcerts: `ezcerts nginx`: nginx server blocks requiring client certificates, a compose project with nginx and the
   CA service, and systemd units, all reloading nginx when the CRL changes.
 - A documentation site, with CLI and API reference pages generated from the code.
