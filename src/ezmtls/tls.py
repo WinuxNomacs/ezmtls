@@ -17,6 +17,7 @@ import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote
 
 from cryptography import x509
@@ -25,7 +26,13 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509 import verification
 
 from ezmtls import _x509
-from ezmtls.errors import BadPassphraseError, EzmtlsError, PassphraseRequiredError
+from ezmtls.errors import (
+    BadPassphraseError,
+    EzmtlsError,
+    PassphraseRequiredError,
+    PeerNotVerifiedError,
+    UntrustedProxyError,
+)
 
 __all__ = [
     "CLIENT_CERT_HEADER",
@@ -33,9 +40,8 @@ __all__ = [
     "DEFAULT_TRUSTED_PROXIES",
     "PROXY_SECRET_HEADER",
     "PeerIdentity",
-    "PeerNotVerifiedError",
+    "PeerRole",
     "ReloadableServerContext",
-    "UntrustedProxyError",
     "client_context",
     "peer_identity",
     "peer_identity_from_headers",
@@ -58,13 +64,9 @@ _PKCS12_SUFFIXES = {".p12", ".pfx"}
 _CLIENT_URN = _x509.CLIENT_URN_PREFIX
 _ADMIN_URN = _x509.ADMIN_URN_PREFIX
 
-
-class PeerNotVerifiedError(EzmtlsError):
-    """The peer did not present a verified client certificate."""
-
-
-class UntrustedProxyError(EzmtlsError):
-    """Identity headers came from an address that is not a trusted proxy (could be forged)."""
+PeerRole = Literal["client", "admin"]
+"""The kind of ezmtls certificate a peer presented."""
+_ROLES: tuple[tuple[str, PeerRole], ...] = ((_CLIENT_URN, "client"), (_ADMIN_URN, "admin"))
 
 
 # ----- contexts ----------------------------------------------------------------------------------
@@ -267,7 +269,7 @@ class PeerIdentity:
 
     name: str | None
     """The ezmtls client (or admin) name from the certificate's URI SAN, if it has one."""
-    role: str | None
+    role: PeerRole | None
     """"client" or "admin" for ezmtls certificates, else None."""
     subject: str
     serial: int
@@ -279,11 +281,11 @@ class PeerIdentity:
     def from_certificate(cls, cert: x509.Certificate) -> "PeerIdentity":
         sans = tuple(_x509.san_to_str(s) for s in _x509.sans_of(cert))
         name: str | None = None
-        role: str | None = None
-        found = [
+        role: PeerRole | None = None
+        found: list[tuple[str, PeerRole]] = [
             (san.removeprefix(prefix), kind)
             for san in sans
-            for prefix, kind in ((_CLIENT_URN, "client"), (_ADMIN_URN, "admin"))
+            for prefix, kind in _ROLES
             if san.startswith(prefix)
         ]
         if len(found) > 1:

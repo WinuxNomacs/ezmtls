@@ -11,9 +11,12 @@ __all__ = [
     "NameInUseError",
     "NameNotPermittedError",
     "PassphraseRequiredError",
+    "PeerNotVerifiedError",
+    "ProbeError",
     "RenewalRefusedError",
     "TokenRejectedError",
     "UnknownCertificateError",
+    "UntrustedProxyError",
 ]
 
 
@@ -67,3 +70,15 @@ class TokenRejectedError(EzmtlsError):
 
 class RenewalRefusedError(EzmtlsError):
     """A renewal request does not meet the renewal policy (window, revocation, key reuse...)."""
+
+
+class PeerNotVerifiedError(EzmtlsError):
+    """The peer did not present a verified client certificate."""
+
+
+class UntrustedProxyError(EzmtlsError):
+    """Identity headers came from an address that is not a trusted proxy (could be forged)."""
+
+
+class ProbeError(EzmtlsError):
+    """`connect`/`probe`: the connection or TLS handshake failed; the message says why."""

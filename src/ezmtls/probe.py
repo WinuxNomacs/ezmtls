@@ -7,19 +7,15 @@ from urllib.parse import quote, urlsplit
 
 from cryptography import x509
 
-from ezmtls.errors import EzmtlsError
+from ezmtls.errors import ProbeError
 from ezmtls.tls import PeerIdentity
 
-__all__ = ["ProbeError", "ProbeResult", "parse_target", "probe"]
+__all__ = ["ProbeResult", "parse_target", "probe"]
 
 _REJECTED_HINT = (
     "the server rejected the connection after the handshake"
     " (is the client certificate issued by the CA the server trusts, unexpired and unrevoked?)"
 )
-
-
-class ProbeError(EzmtlsError):
-    """The connection or TLS handshake failed; the message says why."""
 
 
 @dataclass(frozen=True)

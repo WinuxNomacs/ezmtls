@@ -47,7 +47,7 @@ CRLs. The root passphrase is only needed by `init` and to refresh the root CRL.
 #### `locked`
 
 ```python
-def locked() -> CALock
+def locked() -> AbstractContextManager[None]
 ```
 
 Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
@@ -404,7 +404,7 @@ PROXY_SECRET_HEADER = 'X-Ezmtls-Proxy-Secret'
 ```python
 class PeerIdentity(
     name: str | None,
-    role: str | None,
+    role: PeerRole | None,
     subject: str,
     serial: int,
     sans: tuple[str, ...],
@@ -422,13 +422,11 @@ Who is on the other end, from their verified certificate.
 def from_certificate(cert: x509.Certificate) -> PeerIdentity
 ```
 
-### `PeerNotVerifiedError`
+### `PeerRole`
 
 ```python
-class PeerNotVerifiedError(EzmtlsError)
+PeerRole = Literal['client', 'admin']
 ```
-
-The peer did not present a verified client certificate.
 
 ### `ReloadableServerContext`
 
@@ -460,14 +458,6 @@ def reload() -> None
 
 Load the files again. If that fails, the previous context stays in use and the error
 is raised.
-
-### `UntrustedProxyError`
-
-```python
-class UntrustedProxyError(EzmtlsError)
-```
-
-Identity headers came from an address that is not a trusted proxy (could be forged).
 
 ### `client_context`
 
@@ -575,14 +565,6 @@ client certificate (`cert=` is refused rather than silently ignored).
 ## `ezmtls.probe`
 
 Connect to an mTLS endpoint and report what happened (used by `ezmtls connect`).
-
-### `ProbeError`
-
-```python
-class ProbeError(EzmtlsError)
-```
-
-The connection or TLS handshake failed; the message says why.
 
 ### `ProbeResult`
 
@@ -712,6 +694,22 @@ class PassphraseRequiredError(EzmtlsError)
 
 An operation needs a passphrase (to encrypt or to unlock a key) and none was given.
 
+### `PeerNotVerifiedError`
+
+```python
+class PeerNotVerifiedError(EzmtlsError)
+```
+
+The peer did not present a verified client certificate.
+
+### `ProbeError`
+
+```python
+class ProbeError(EzmtlsError)
+```
+
+`connect`/`probe`: the connection or TLS handshake failed; the message says why.
+
 ### `RenewalRefusedError`
 
 ```python
@@ -735,3 +733,11 @@ class UnknownCertificateError(EzmtlsError)
 ```
 
 No certificate with this name (or serial) exists in the CA.
+
+### `UntrustedProxyError`
+
+```python
+class UntrustedProxyError(EzmtlsError)
+```
+
+Identity headers came from an address that is not a trusted proxy (could be forged).
