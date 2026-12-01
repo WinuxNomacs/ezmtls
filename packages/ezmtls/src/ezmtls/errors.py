@@ -5,6 +5,8 @@ ezcerts and ezmtls-server derive their errors from EzmtlsError too.
 
 __all__ = [
     "BadPassphraseError",
+    "CRLError",
+    "ESTError",
     "EzmtlsError",
     "PassphraseRequiredError",
     "PeerNotVerifiedError",
@@ -35,3 +37,16 @@ class UntrustedProxyError(EzmtlsError):
 
 class ProbeError(EzmtlsError):
     """`connect`/`probe`: the connection or TLS handshake failed; the message says why."""
+
+
+class ESTError(EzmtlsError):
+    """An EST request failed: the server refused it (`status` is its HTTP status) or could not be
+    reached (`status` is None)."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class CRLError(EzmtlsError):
+    """The CRLs could not be fetched or are not acceptable, or the cached ones have expired."""

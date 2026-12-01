@@ -3,6 +3,8 @@ servers, and `ezmtls connect`. The CA is ezcerts; the ready-made server is ezmtl
 
 from importlib.metadata import version
 
+from ezmtls.tls import PeerIdentity, client_context, peer_identity, server_context
+
 __version__ = version("ezmtls")
 
-__all__ = ["__version__"]
+__all__ = ["PeerIdentity", "__version__", "client_context", "peer_identity", "server_context"]

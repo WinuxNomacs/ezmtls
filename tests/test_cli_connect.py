@@ -14,7 +14,7 @@ from ezcerts.cli import main as ezcerts_main
 from ezmtls import tls
 from ezmtls.cli import main
 from ezmtls.errors import ProbeError
-from ezmtls.probe import parse_target
+from ezmtls.probe import _parse_target as parse_target  # pyright: ignore[reportPrivateUsage]
 
 
 def _serve(ca: CertificateAuthority) -> IdentityServer:

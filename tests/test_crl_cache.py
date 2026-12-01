@@ -13,7 +13,8 @@ from service_harness import RunningService, make_runner
 
 from ezcerts import CertificateAuthority, IssuedCertificate
 from ezmtls import _x509 as shared_x509
-from ezmtls.crl import CRLCache, CRLError
+from ezmtls.crl import CRLCache
+from ezmtls.errors import CRLError
 
 
 @pytest.fixture

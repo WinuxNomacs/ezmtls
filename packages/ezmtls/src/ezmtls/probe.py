@@ -10,7 +10,7 @@ from cryptography import x509
 from ezmtls.errors import ProbeError
 from ezmtls.tls import PeerIdentity
 
-__all__ = ["ProbeResult", "parse_target", "probe"]
+__all__ = ["ProbeResult", "probe"]
 
 _REJECTED_HINT = (
     "the server rejected the connection after the handshake"
@@ -33,18 +33,18 @@ class ProbeResult:
     closed_by_server: bool
 
 
-def parse_target(target: str) -> tuple[str, int, str | None]:
+def _parse_target(target: str) -> tuple[str, int, str | None]:
     """(host, port, path) where path is None for a raw TCP (host:port) target."""
     authority = target.split("://", 1)[-1].split("/", 1)[0]
     if authority.count(":") > 1 and "[" not in authority:
         raise ProbeError(f"write IPv6 addresses in brackets, such as [::1]:443, not {target!r}")
     try:
-        return _parse_target(target)
+        return _target_parts(target)
     except ValueError as exc:
         raise ProbeError(f"not a valid target: {target!r} ({exc})") from exc
 
 
-def _parse_target(target: str) -> tuple[str, int, str | None]:
+def _target_parts(target: str) -> tuple[str, int, str | None]:
     if "://" in target:
         parts = urlsplit(target)
         if parts.scheme != "https":
@@ -88,7 +88,7 @@ def probe(
     For https:// targets a GET is sent and the response read. For host:port targets nothing is
     sent; whatever the server sends first within a short wait is returned.
     """
-    host, port, path = parse_target(target)
+    host, port, path = _parse_target(target)
     try:
         raw = socket.create_connection((host, port), timeout=timeout)
     except OSError as exc:

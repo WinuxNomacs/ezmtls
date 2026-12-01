@@ -15,7 +15,8 @@ from service_harness import RunningService, make_runner
 from ezcerts import CertificateAuthority
 from ezmtls import tls
 from ezmtls.cli import main
-from ezmtls.est import ESTClient, ESTError
+from ezmtls.errors import ESTError
+from ezmtls.est import ESTClient
 
 
 def _service(ca: CertificateAuthority, allow_same_key_renewal: bool = False) -> RunningService:
