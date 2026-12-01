@@ -16,12 +16,12 @@ Needs Docker (Docker Desktop on Windows/macOS). The default `uv run pytest` skip
 ## What it does (tests/test_nginx_docker.py)
 
 1. Creates a throwaway CA, server certificates for nginx's two server blocks, and builds a fresh
-   ezmtls wheel (`uv build`).
+   ezmtls and ezcerts wheels (`uv build --all-packages`).
 2. Generates the deployment with `write_deployment` (app upstream = the CA service's `/whoami`), copies
-   the wheel in, writes the scratch passphrase secret, and runs `docker compose up -d --build --wait`
+   the wheels in, writes the scratch passphrase secret, and runs `docker compose up -d --build --wait`
    under a unique project name and a random 10.89.X.0/29 subnet. Host ports are random, on 127.0.0.1.
 3. Checks: a client's identity reaches the app through nginx; no certificate and another CA's
-   certificate get 400; a revocation reaches nginx via the watcher (log line "ezmtls: reloaded
+   certificate get 400; a revocation reaches nginx via the watcher (log line "ezcerts: reloaded
    nginx"); an expired CRL makes nginx refuse everyone until a fresh one is published; enrollment works
    through the CA block without a certificate; forged identity headers are overwritten; the CA service
    container sees an empty root key.

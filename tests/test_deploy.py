@@ -12,6 +12,7 @@ from ezcerts.cli import main
 from ezcerts.deploy import (
     Deployment,
     Site,
+    ca_service_dockerfile,
     compose_files,
     nginx_site,
     systemd_files,
@@ -329,3 +330,20 @@ def test_an_executable_users_other_than_root_can_change_is_warned_about(
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
     assert "other than root" in result.output
+
+
+def test_the_ca_service_image_installs_every_given_wheel_with_the_server_extra_on_ezcerts():
+    dockerfile = ca_service_dockerfile(
+        ("ezmtls-1.0.0-py3-none-any.whl", "ezcerts-1.0.0-py3-none-any.whl")
+    )
+    assert (
+        "COPY ezmtls-1.0.0-py3-none-any.whl ezcerts-1.0.0-py3-none-any.whl /wheels/" in dockerfile
+    )
+    assert (
+        '"/wheels/ezmtls-1.0.0-py3-none-any.whl" "/wheels/ezcerts-1.0.0-py3-none-any.whl[server]"'
+        in dockerfile
+    )
+    only_client = ca_service_dockerfile(("ezmtls-1.0.0-py3-none-any.whl",))
+    assert '"ezcerts[server]==' in only_client  # ezcerts itself still comes from PyPI
+    with pytest.raises(EzmtlsError, match="wheel"):
+        ca_service_dockerfile(("evil; rm -rf /.whl",))

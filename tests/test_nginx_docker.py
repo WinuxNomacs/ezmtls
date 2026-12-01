@@ -82,12 +82,12 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     ca.issue_server("ca-service", ["127.0.0.1"])
     wheels = base / "wheels"
     subprocess.run(  # noqa: S603
-        ["uv", "build", "--wheel", "--out-dir", str(wheels)],  # noqa: S607
+        ["uv", "build", "--all-packages", "--wheel", "--out-dir", str(wheels)],  # noqa: S607
         cwd=REPO,
         capture_output=True,
         check=True,
     )
-    wheel = next(wheels.glob("ezmtls-*.whl"))
+    built = [next(wheels.glob(f"{name}-*.whl")) for name in ("ezmtls", "ezcerts")]
     deployment = Deployment(
         app_cert="web",
         app_server_name="127.0.0.1",
@@ -98,12 +98,13 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
         host_ca_port=0,
         subnet=f"10.89.{random.randint(1, 250)}.0/29",  # noqa: S311 - avoid clashing networks
         watch_interval=1,
-        wheel=wheel.name,
+        wheels=tuple(w.name for w in built),
     )
     out = base / "deploy"
     write_deployment(ca, deployment, out, systemd=False)
     folder = out / "compose"
-    shutil.copyfile(wheel, folder / "ca-service" / wheel.name)
+    for wheel in built:
+        shutil.copyfile(wheel, folder / "ca-service" / wheel.name)
     secrets = folder / "secrets"  # written by write_deployment (the proxy secrets)
     (secrets / "ca_passphrase").write_text(CA_PASS)
     # The stand-in app is the CA service, which checks the CA's proxy secret: send that one.
@@ -174,7 +175,7 @@ def test_a_revocation_reaches_nginx_through_the_watcher(stack: Stack):
     stack.ca.revoke("bob", reason="key_compromise")
     assert _wait_for(lambda: _get(stack, bob).status_code == 400)
     logs = stack.compose("logs", "nginx", check=False).stdout
-    assert "ezmtls: reloaded nginx" in logs
+    assert "ezcerts: reloaded nginx" in logs
 
 
 def test_an_expired_crl_makes_nginx_refuse_every_client_until_refreshed(stack: Stack):
@@ -225,6 +226,6 @@ def test_forged_identity_headers_are_overwritten_by_nginx(stack: Stack):
 def test_the_ca_service_container_cannot_read_the_root_key(stack: Stack):
     result = stack.compose(
         "exec", "-T", "ca-service", "python", "-c",
-        "import pathlib; print(len(pathlib.Path('/var/lib/ezmtls/root/ca.key').read_bytes()))",
+        "import pathlib; print(len(pathlib.Path('/var/lib/ezcerts/root/ca.key').read_bytes()))",
     )  # fmt: skip
     assert result.stdout.strip() == "0"

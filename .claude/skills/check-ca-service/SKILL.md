@@ -1,11 +1,11 @@
 ---
 name: check-ca-service
-description: Run the real `ezmtls serve` process against a throwaway CA on loopback and check health, whoami over mTLS, token enrollment, the admin API and a graceful stop. Use after changing the CA service, the runner or the serve command, before merging.
+description: Run the real `ezcerts serve` process against a throwaway CA on loopback and check health, whoami over mTLS, token enrollment, the admin API and a graceful stop. Use after changing the CA service, the runner or the serve command, before merging.
 ---
 
 # Check the CA service as a real process
 
-The pytest suite runs the service in a thread. This check runs the installed `ezmtls serve`
+The pytest suite runs the service in a thread. This check runs the installed `ezcerts serve`
 command as its own process, as a user would, which also covers signal handling and logging.
 
 ## Run
@@ -20,7 +20,7 @@ Optionally pass a scratch folder as the first argument (default: the system temp
 
 1. Creates a throwaway CA with the CLI (`init`, server certs for the public and admin listeners,
    a client, an admin cert, an enrollment token). Passphrases are fixed scratch values.
-2. Starts `ezmtls serve` with direct mTLS on a free 127.0.0.1 port and the admin API on
+2. Starts `ezcerts serve` with direct mTLS on a free 127.0.0.1 port and the admin API on
    another; nothing listens beyond loopback.
 3. Checks `/health`, `/whoami` with the client certificate, `/enroll` with the token, and
    `GET /admin/certificates` with the admin certificate.

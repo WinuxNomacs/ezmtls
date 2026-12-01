@@ -8,7 +8,7 @@ semicolons in names, URLs and paths), so a value cannot inject configuration.
 import json
 import re
 import secrets
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -207,8 +207,8 @@ class Deployment:
     """compose: publish on all interfaces instead of 127.0.0.1 only."""
     subnet: str = "10.89.0.0/29"
     watch_interval: int = 30
-    wheel: str | None = None
-    """compose: file name of the ezcerts wheel in ca-service/ (until released on PyPI)."""
+    wheels: tuple[str, ...] = ()
+    """compose: file names of wheels in ca-service/ to install (unreleased ezcerts and ezmtls)."""
     executable: str = "/usr/local/bin/ezcerts"
     """systemd: absolute path of the ezcerts command."""
     extra: dict[str, str] = field(default_factory=lambda: {})
@@ -421,7 +421,7 @@ secrets:
         "nginx/crl-watch.sh": crl_watch_script(watched, d.watch_interval),
     }
     if with_ca:
-        files["ca-service/Dockerfile"] = ca_service_dockerfile(d.wheel)
+        files["ca-service/Dockerfile"] = ca_service_dockerfile(d.wheels)
         files["ca-service/empty"] = ""
     files[".gitignore"] = (
         "# The CA passphrase and the proxy secrets live here: never commit them.\nsecrets/\n"
@@ -429,16 +429,25 @@ secrets:
     return files
 
 
-def ca_service_dockerfile(wheel: str | None) -> str:
-    if wheel is not None:
+def ca_service_dockerfile(wheels: Sequence[str] = ()) -> str:
+    """The CA service image: ezcerts with its server extra from PyPI, or from the given wheels
+    (an ezcerts wheel gets the extra; without one, ezcerts itself still comes from PyPI)."""
+    for wheel in wheels:
         if not re.fullmatch(r"[A-Za-z0-9_.\-]+\.whl", wheel):
             raise EzcertsError(f"not a wheel file name: {wheel!r}")
+    targets = [
+        f"/wheels/{w}[server]" if w.startswith("ezcerts-") else f"/wheels/{w}" for w in wheels
+    ]
+    if not any(w.startswith("ezcerts-") for w in wheels):
+        targets.append(f"ezcerts[server]=={__version__}")
+    quoted = " ".join(f'"{t}"' for t in targets)
+    if wheels:
         install = (
-            f"COPY {wheel} /tmp/\n"
-            f'RUN pip install --no-cache-dir "/tmp/{wheel}[server]" && rm /tmp/{wheel}'
+            f"COPY {' '.join(wheels)} /wheels/\n"
+            f"RUN pip install --no-cache-dir {quoted} && rm -r /wheels"
         )
     else:
-        install = f'RUN pip install --no-cache-dir "ezcerts[server]=={__version__}"'
+        install = f"RUN pip install --no-cache-dir {quoted}"
     return f"""# {HEADER.format(version=__version__)}
 FROM {PYTHON_IMAGE}
 {install}

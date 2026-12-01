@@ -1,9 +1,10 @@
-"""Boot systemd in a throwaway container and run the generated ezmtls-ca.service for real.
+"""Boot systemd in a throwaway container and run the generated ezcerts-ca.service for real.
 
 Usage: uv run python .claude/skills/check-systemd-unit/systemd_check.py
-Builds a wheel of the working tree, installs it root-owned in /opt/ezmtls inside a container based
-on the pinned python image (with systemd added), runs inside.sh there, then removes the container by
-its ID. Nothing is published to the host. The container is privileged (systemd needs cgroups).
+Builds wheels of ezmtls and ezcerts from the working tree, installs them root-owned in
+/opt/ezcerts inside a container based on the pinned python image (with systemd added), runs
+inside.sh there, then removes the container by its ID. Nothing is published to the host. The
+container is privileged (systemd needs cgroups).
 """
 
 import shutil
@@ -12,7 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from ezmtls.deploy import PYTHON_IMAGE
+from ezcerts.deploy import PYTHON_IMAGE
 
 HERE = Path(__file__).parent
 REPO = HERE.parents[2]
@@ -21,26 +22,27 @@ work = Path(tempfile.mkdtemp(prefix="systemd-check-"))
 container = ""
 try:
     subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(work)],
+        ["uv", "build", "--all-packages", "--wheel", "--out-dir", str(work)],
         cwd=REPO,
         check=True,
         capture_output=True,
     )
-    wheel = next(work.glob("*.whl")).name
+    client = next(work.glob("ezmtls-1*.whl")).name
+    certs = next(work.glob("ezcerts-*.whl")).name
     shutil.copy(HERE / "inside.sh", work / "inside.sh")
     (work / "Dockerfile").write_text(f"""FROM {PYTHON_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv \
     && rm -rf /var/lib/apt/lists/*
-COPY {wheel} /tmp/
-RUN python -m venv /opt/ezmtls \
-    && /opt/ezmtls/bin/pip install --no-cache-dir "/tmp/{wheel}[server]" \
-    && ln -s /opt/ezmtls/bin/ezmtls /usr/local/bin/ezmtls && useradd --system ezmtls
+COPY {client} {certs} /tmp/
+RUN python -m venv /opt/ezcerts \
+    && /opt/ezcerts/bin/pip install --no-cache-dir "/tmp/{client}" "/tmp/{certs}[server]" \
+    && ln -s /opt/ezcerts/bin/ezcerts /usr/local/bin/ezcerts && useradd --system ezcerts
 COPY inside.sh /root/inside.sh
 STOPSIGNAL SIGRTMIN+3
 CMD ["/lib/systemd/systemd"]
 """)
     subprocess.run(
-        ["docker", "build", "-q", "-t", "ezmtls-systemd-check", str(work)],
+        ["docker", "build", "-q", "-t", "ezcerts-systemd-check", str(work)],
         check=True,
         capture_output=True,
     )
@@ -59,7 +61,7 @@ CMD ["/lib/systemd/systemd"]
             "/run/lock",
             "--network",
             "none",
-            "ezmtls-systemd-check",
+            "ezcerts-systemd-check",
         ],
         check=True,
         capture_output=True,
@@ -78,7 +80,7 @@ CMD ["/lib/systemd/systemd"]
                 container,
                 "journalctl",
                 "-u",
-                "ezmtls-ca.service",
+                "ezcerts-ca.service",
                 "--no-pager",
                 "-o",
                 "cat",

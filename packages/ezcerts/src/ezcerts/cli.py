@@ -638,9 +638,11 @@ def serve(
 )
 @click.option(
     "--wheel",
+    "wheels",
+    multiple=True,
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="compose: install the CA service image from this wheel (default: ezcerts from PyPI,"
-    " this version).",
+    help="compose: install the CA service image from these wheels (repeat; e.g. unreleased ezmtls"
+    " and ezcerts). Default: ezcerts from PyPI, this version.",
 )
 @click.option(
     "--executable",
@@ -669,7 +671,7 @@ def nginx(
     publish_all: bool,
     subnet: str,
     watch_interval: int,
-    wheel: Path | None,
+    wheels: tuple[Path, ...],
     executable: str,
     no_compose: bool,
     no_systemd: bool,
@@ -685,16 +687,15 @@ def nginx(
     from ezcerts.deploy import Deployment, write_deployment
 
     address(service_listen, "--service-listen")
-    wheel_target = None
-    if wheel is not None:
-        if no_compose or not ca_service_cert:
-            raise click.UsageError(
-                "--wheel is only used by the compose project's CA service image: drop it, or add"
-                " --ca-service-cert (and leave out --no-compose)"
-            )
-        wheel_target = out / "compose" / "ca-service" / wheel.name
-        if wheel_target.exists() and not force:
-            raise click.ClickException(f"{wheel_target} exists; pass --force to overwrite it")
+    if wheels and (no_compose or not ca_service_cert):
+        raise click.UsageError(
+            "--wheel is only used by the compose project's CA service image: drop it, or add"
+            " --ca-service-cert (and leave out --no-compose)"
+        )
+    wheel_targets = [out / "compose" / "ca-service" / w.name for w in wheels]
+    for target in wheel_targets:
+        if target.exists() and not force:
+            raise click.ClickException(f"{target} exists; pass --force to overwrite it")
     deployment = Deployment(
         app_cert=app_cert,
         app_server_name=app_name,
@@ -709,16 +710,16 @@ def nginx(
         publish_all=publish_all,
         subnet=subnet,
         watch_interval=watch_interval,
-        wheel=wheel.name if wheel else None,
+        wheels=tuple(w.name for w in wheels),
         executable=executable.replace("\\", "/"),
     )
     ca = _open(ctx, unlock=False)
     written = write_deployment(
         ca, deployment, out, compose=not no_compose, systemd=not no_systemd, force=force
     )
-    if wheel is not None and wheel_target is not None:
-        shutil.copyfile(wheel, wheel_target)
-        written.append(wheel_target)
+    for wheel, target in zip(wheels, wheel_targets, strict=True):
+        shutil.copyfile(wheel, target)
+        written.append(target)
     for path in written:
         click.echo(f"wrote {path}")
     if not no_systemd and _changeable_by_others_than_root(Path(executable)):

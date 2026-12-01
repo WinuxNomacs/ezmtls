@@ -339,8 +339,9 @@ Options:
   --watch-interval INTEGER RANGE  compose: seconds between checks for a new CRL
                                   or certificate.  [default: 30; 1<=x<=3600]
   --wheel FILE                    compose: install the CA service image from
-                                  this wheel (default: ezcerts from PyPI, this
-                                  version).
+                                  these wheels (repeat; e.g. unreleased ezmtls
+                                  and ezcerts). Default: ezcerts from PyPI, this
+                                  version.
   --executable TEXT               systemd: absolute path of the ezcerts command;
                                   it and its environment must be writable only
                                   by root.  [default: /usr/local/bin/ezcerts]
