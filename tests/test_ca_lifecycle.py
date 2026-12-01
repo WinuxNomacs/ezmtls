@@ -250,3 +250,32 @@ def test_a_ca_key_saved_as_encrypted_pem_by_an_earlier_version_still_opens(tmp_p
         reopened.issue_client("alice")
     with pytest.raises(EzmtlsError, match="wrong passphrase"):
         CertificateAuthority.open(ca.home, ca_passphrase="not the passphrase at all")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "words"),
+    [
+        ({"name": ""}, "name"),
+        ({"name": "   "}, "name"),
+        ({"name": "N" * 60}, "48 characters"),
+        ({"permitted_dns": ["*.example.com"]}, "wildcard"),
+        ({"permitted_dns": [""]}, "empty"),
+        ({"permitted_dns": ["b\u00fccher.de"]}, "A-label"),
+        ({"root_days": 10**7}, "9999"),
+    ],
+    ids=["empty-name", "blank-name", "long-name", "wildcard", "empty-dns", "idn", "root-days"],
+)
+def test_init_refuses_bad_values_before_creating_anything(
+    tmp_path: Path, kwargs: dict[str, object], words: str
+):
+    values: dict[str, object] = {"name": "Test", **kwargs}
+    name = str(values.pop("name"))
+    with pytest.raises(EzmtlsError, match=words):
+        CertificateAuthority.init(
+            tmp_path / "ca",
+            name,
+            root_passphrase=ROOT_PASS,
+            ca_passphrase=CA_PASS,
+            **values,  # type: ignore[arg-type]
+        )
+    assert not (tmp_path / "ca" / "root").exists()

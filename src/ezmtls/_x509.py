@@ -192,6 +192,7 @@ def _builder(
 ) -> x509.CertificateBuilder:
     if days < 1:
         raise EzmtlsError("a certificate must be valid for at least 1 day")
+    check_lifetime(days)
     return (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -476,6 +477,7 @@ def build_crl(
 ) -> x509.CertificateRevocationList:
     if days < 1:
         raise EzmtlsError("a CRL must be valid for at least 1 day")
+    check_lifetime(days)
     builder = (
         x509.CertificateRevocationListBuilder()
         .issuer_name(ca_cert.subject)

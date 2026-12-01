@@ -418,3 +418,41 @@ def test_an_unknown_profile_string_is_an_ezmtls_error(ca: CertificateAuthority):
         ca.sign_csr("x", _csr(["a.example"])[1], "admin")
     with pytest.raises(EzmtlsError, match="profile"):
         ca.create_token("y", "bogus")
+
+
+def _client_long(ca: CertificateAuthority) -> object:
+    return ca.issue_client("big", days=10**7)
+
+
+def _server_overflow(ca: CertificateAuthority) -> object:
+    return ca.issue_server("big", ["a.example"], days=999_999_999)
+
+
+def _crl_long(ca: CertificateAuthority) -> object:
+    return ca.crl(days=10**7)
+
+
+def _renew_long(ca: CertificateAuthority) -> object:
+    return ca.renew("alice", days=10**7)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [_client_long, _server_overflow, _crl_long, _renew_long],
+    ids=["client", "server-overflow", "crl", "renew"],
+)
+def test_a_lifetime_ending_after_9999_is_a_clear_error(
+    ca: CertificateAuthority, call: Callable[[CertificateAuthority], object]
+):
+    ca.issue_client("alice")
+    with pytest.raises(EzmtlsError, match="9999"):
+        call(ca)
+
+
+def test_a_single_string_for_sans_is_refused_not_split_into_letters(ca: CertificateAuthority):
+    with pytest.raises(EzmtlsError, match="list"):
+        ca.issue_server("web", "a.example")  # type: ignore[arg-type]
+    with pytest.raises(EzmtlsError, match="list"):
+        ca.issue_client("alice", sans="a.example")  # type: ignore[arg-type]
+    with pytest.raises(EzmtlsError, match="list"):
+        ca.create_token("dev", "server", sans="a.example")  # type: ignore[arg-type]
