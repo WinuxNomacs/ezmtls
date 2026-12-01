@@ -79,7 +79,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
         base / "ca", "E2E", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS
     )
     ca.issue_server("web", ["127.0.0.1"])
-    ca.issue_server("ca-service", ["127.0.0.1"])
+    ca.issue_server("ca-service", ["127.0.0.1", "nginx"])  # "nginx": estclient on the network
     wheels = base / "wheels"
     subprocess.run(  # noqa: S603
         ["uv", "build", "--all-packages", "--wheel", "--out-dir", str(wheels)],  # noqa: S607
@@ -99,6 +99,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
         subnet=f"10.89.{random.randint(1, 250)}.0/29",  # noqa: S311 - avoid clashing networks
         watch_interval=1,
         wheels=tuple(w.name for w in built),
+        ca_min_tls="1.2",
     )
     out = base / "deploy"
     write_deployment(ca, deployment, out, systemd=False)
@@ -109,7 +110,7 @@ def stack(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stack]:
     (secrets / "ca_passphrase").write_text(CA_PASS)
     # The stand-in app is the CA service, which checks the CA's proxy secret: send that one.
     shutil.copyfile(secrets / "proxy-secret-ca.conf", secrets / "proxy-secret-app.conf")
-    project = f"ezmtls-e2e-{os.getpid()}"
+    project = f"ezcerts-e2e-{os.getpid()}"
     stack = Stack(ca, folder, project, "", "")
     try:
         up = stack.compose("up", "-d", "--build", "--wait", "--wait-timeout", "240", check=False)
@@ -229,3 +230,121 @@ def test_the_ca_service_container_cannot_read_the_root_key(stack: Stack):
         "import pathlib; print(len(pathlib.Path('/var/lib/ezcerts/root/ca.key').read_bytes()))",
     )  # fmt: skip
     assert result.stdout.strip() == "0"
+
+
+# ----- TLS 1.2 for the CA service block only -----------------------------------------------------
+
+
+def _tls12(stack: Stack) -> ssl.SSLContext:
+    ctx = ssl.create_default_context(cafile=stack.ca.root_cert_path)
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+def test_the_ca_service_block_accepts_tls_1_2_when_asked_and_the_app_block_does_not(stack: Stack):
+    with httpx.Client(verify=_tls12(stack), timeout=10) as client:
+        assert client.get(stack.ca_url + "/ca.crt").status_code == 200
+        with pytest.raises(httpx.ConnectError):
+            client.get(stack.app_url + "/whoami")
+
+
+# ----- EST with a third-party client (globalsign/est estclient) --------------------------------
+
+#: Debian-based (has gcc): estclient needs cgo for its PKCS#11 dependency.
+GO_IMAGE = (
+    "golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437"
+)
+#: globalsign/est v1.0.7 (MIT; vetted 2026-12-01): tag commit, so the build cannot drift.
+ESTCLIENT_COMMIT = "7cf9b28096461423ed08ceb8ee36ed85502fbf5d"
+ESTCLIENT_IMAGE = f"ezcerts-estclient-test:{ESTCLIENT_COMMIT[:12]}"
+
+
+@pytest.fixture(scope="module")
+def estclient(
+    stack: Stack, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Callable[..., str]]:
+    build = tmp_path_factory.mktemp("estclient-build")
+    (build / "Dockerfile").write_text(
+        f"FROM {GO_IMAGE}\n"
+        "RUN GOBIN=/usr/local/bin go install "
+        f"github.com/globalsign/est/cmd/estclient@{ESTCLIENT_COMMIT}\n"
+        'ENTRYPOINT ["estclient"]\n'
+    )
+    built = subprocess.run(  # noqa: S603
+        ["docker", "build", "-q", "-t", ESTCLIENT_IMAGE, str(build)],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if built.returncode != 0:
+        pytest.fail(f"could not build estclient:\n{built.stderr[-3000:]}")
+    work = tmp_path_factory.mktemp("estclient-work")
+    shutil.copyfile(stack.ca.root_cert_path, work / "ca.crt")
+
+    def run(*args: str) -> str:
+        """Run estclient on the compose network against nginx; /work is a host folder."""
+        cmd = ["docker", "run", "--rm", "--network", f"{stack.project}_ezcerts",
+               "-v", f"{work}:/work", ESTCLIENT_IMAGE, args[0],
+               "-server", "nginx:8443", "-explicit", "/work/ca.crt", *args[1:]]  # fmt: skip
+        done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+        assert done.returncode == 0, f"estclient {args[0]} failed: {done.stderr}"
+        return done.stdout
+
+    run.work = work  # type: ignore[attr-defined]
+    try:
+        yield run
+    finally:
+        subprocess.run(["docker", "rmi", "-f", ESTCLIENT_IMAGE], capture_output=True, check=False)  # noqa: S603, S607
+
+
+def test_estclient_gets_the_ca_certificates_and_the_csr_attributes(
+    stack: Stack, estclient: Callable[..., str]
+):
+    cacerts = estclient("cacerts")
+    subjects = {c.subject for c in x509.load_pem_x509_certificates(cacerts.encode())}
+    assert subjects == {stack.ca.ca_cert.subject, stack.ca.root_cert.subject}
+    assert "1.2.840.10045.3.1.7" in estclient("csrattrs") or "P-256" in estclient("csrattrs")
+
+
+def test_estclient_enrolls_with_a_token_then_reenrolls_with_its_certificate(
+    stack: Stack, estclient: Callable[..., str]
+):
+    work: Path = estclient.work  # type: ignore[attr-defined]
+    key = ec.generate_private_key(ec.SECP256R1())
+    (work / "device.key").write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    token = stack.ca.create_token("est-device", "client", days=5)  # inside the renewal window
+    estclient("enroll", "-user", "est-device", "-pass", token, "-key", "/work/device.key",
+              "-cn", "est-device", "-out", "/work/device.pem")  # fmt: skip
+    enrolled = x509.load_pem_x509_certificate((work / "device.pem").read_bytes())
+    assert enrolled.public_key() == key.public_key()
+    assert stack.ca.get("est-device").serial == enrolled.serial_number
+    # Rekey: a CSR for a new key (estclient's plain reenroll keeps the key, which ezcerts refuses).
+    new_key = ec.generate_private_key(ec.SECP256R1())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(enrolled.subject)
+        .sign(new_key, hashes.SHA256())
+    )
+    (work / "rekey.csr").write_bytes(csr.public_bytes(serialization.Encoding.PEM))
+    estclient("reenroll", "-certs", "/work/device.pem", "-key", "/work/device.key",
+              "-csr", "/work/rekey.csr", "-out", "/work/renewed.pem")  # fmt: skip
+    renewed = x509.load_pem_x509_certificate((work / "renewed.pem").read_bytes())
+    assert renewed.serial_number != enrolled.serial_number
+    assert renewed.public_key() == new_key.public_key()
+    assert stack.ca.get("est-device").serial == renewed.serial_number
+
+
+def test_estclient_gets_a_key_generated_by_the_ca(stack: Stack, estclient: Callable[..., str]):
+    work: Path = estclient.work  # type: ignore[attr-defined]
+    token = stack.ca.create_token("est-sensor", "client")
+    estclient("serverkeygen", "-user", "est-sensor", "-pass", token, "-cn", "est-sensor",
+              "-out", "/work/sensor.pem", "-keyout", "/work/sensor.key")  # fmt: skip
+    cert = x509.load_pem_x509_certificate((work / "sensor.pem").read_bytes())
+    key = serialization.load_pem_private_key((work / "sensor.key").read_bytes(), None)
+    assert cert.public_key() == key.public_key()
