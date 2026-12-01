@@ -95,6 +95,8 @@ class Site:
     comment: str = ""
     proxy_secret_include: str | None = None
     """nginx file setting the proxy-secret header for this upstream (holds the secret)."""
+    tls12: bool = False
+    """Also accept TLS 1.2 (for EST devices that cannot do 1.3, such as libest-based ones)."""
 
 
 def nginx_site(site: Site) -> str:
@@ -113,6 +115,14 @@ def nginx_site(site: Site) -> str:
             f"        # Proves to the upstream that the request came through nginx ({PROXY_SECRET_HEADER}).\n"
             f"        include {include};\n"
         )
+    protocols = "    ssl_protocols       TLSv1.3;"
+    if site.tls12:
+        protocols = (
+            "    # TLS 1.2 too, for EST devices that lack 1.3 (--ca-min-tls 1.2): forward-secret AEAD only.\n"
+            "    ssl_protocols       TLSv1.2 TLSv1.3;\n"
+            "    ssl_ciphers         ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:"
+            "ECDHE-ECDSA-CHACHA20-POLY1305;"
+        )
     return f"""server {{
 {note}    listen {site.port} ssl;
     http2 on;
@@ -120,7 +130,10 @@ def nginx_site(site: Site) -> str:
 
     ssl_certificate     {cert}/fullchain.pem;
     ssl_certificate_key {cert}/key.pem;
-    ssl_protocols       TLSv1.3;
+{protocols}
+    # A resumed session skips the client certificate and CRL checks: a revoked client would get back in.
+    ssl_session_tickets off;
+    ssl_session_cache   off;
 
     # Client certificates: issued under this CA, checked against its CRLs (both CAs, nearest first).
     ssl_client_certificate {public}/chain.pem;
@@ -198,6 +211,8 @@ class Deployment:
     ca_service_cert: str | None = None
     ca_server_name: str | None = None
     ca_port: int = 8443
+    ca_min_tls: Literal["1.2", "1.3"] = "1.3"
+    """The CA service's server block only: "1.2" lets TLS 1.2 devices enroll (EST, libest)."""
     service_listen: str = "127.0.0.1:8080"
     """Where `ezcerts serve` listens on a host install (systemd, plain nginx)."""
     host_app_port: int | None = None
@@ -306,6 +321,7 @@ def compose_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
                 max_body="64k",
                 comment="The CA service: enrollment needs no client certificate; renew and whoami do.",
                 proxy_secret_include=CA_SECRET_INCLUDE,
+                tls12=d.ca_min_tls == "1.2",
             )
         )
         ports.append(port(d.host_ca_port, d.ca_port))
@@ -577,6 +593,7 @@ def host_nginx_conf(ca: CertificateAuthority, d: Deployment) -> str:
                 max_body="64k",
                 comment="The CA service: enrollment needs no client certificate; renew and whoami do.",
                 proxy_secret_include=CA_SECRET_INCLUDE,
+                tls12=d.ca_min_tls == "1.2",
             )
         )
     return nginx_conf(sites)

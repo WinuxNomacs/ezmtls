@@ -21,7 +21,8 @@ ezcerts export alice --out alice.pem
   certificates, renewal, revocation and CRLs. From the `ezcerts` command or from Python
   (`ezcerts.CertificateAuthority`).
 - **The CA service** (`ezcerts serve`): CA certificates and CRLs over HTTP, automatic CRL refresh,
-  enrollment with one-time tokens, renewal, and a loopback-only admin API.
+  enrollment with one-time tokens, renewal, EST (RFC 7030) for devices and tools that speak it, and a
+  loopback-only admin API.
 - **Deployment:** `ezcerts nginx` generates nginx server blocks that require client certificates and pass
   the verified identity to your app, plus a compose project and systemd units.
 

@@ -174,6 +174,8 @@ it fresh.
 
 Session tickets are off: a resumed session skips certificate and CRL checks, so a client
 revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
+For the same reason TLS 1.3 is the minimum when client certificates are required: TLS 1.2 also
+resumes through a server session cache that Python's ssl module cannot turn off (nginx can).
 
 ## `ezmtls.requests_adapter`
 
@@ -510,10 +512,22 @@ list them in `sans`. Only a hash of the token is stored; the token is shown once
 #### `enroll`
 
 ```python
-def enroll(token: str, csr_pem: bytes) -> IssuedCertificate
+def enroll(token: str, csr_pem: bytes, *, name: str | None = None) -> IssuedCertificate
 ```
 
 Issue the certificate a token was created for, for the key in the CSR (single use).
+With `name` (EST sends it with the token), a token created for another name is rejected
+and stays usable.
+
+#### `enroll_with_server_key`
+
+```python
+def enroll_with_server_key(token: str, *, name: str | None = None) -> IssuedCertificate
+```
+
+Like `enroll`, but the CA generates the key (EST serverkeygen, for devices that cannot).
+The key is stored unencrypted with the certificate, as for `issue_client`; hand it over
+(`IssuedCertificate.key_path`) over a protected channel only.
 
 #### `renew_with_csr`
 
@@ -535,6 +549,21 @@ fingerprint (of the DER) must match the stored certificate: a serial alone is no
 Refused unless the certificate is the current one of its name, unrevoked, unexpired, within
 `window_days` of expiry, not an admin certificate, and the CSR holds a different key. Names
 and lifetime are kept; the CSR's names are ignored.
+
+#### `renew_with_server_key`
+
+```python
+def renew_with_server_key(
+    serial: int,
+    *,
+    fingerprint_sha256: str,
+    window_days: float,
+    revoke_old: bool = False,
+) -> IssuedCertificate
+```
+
+Like `renew_with_csr`, but the CA generates the new key (EST serverkeygen), stored
+unencrypted with the certificate as for `issue_client`.
 
 #### `get`
 

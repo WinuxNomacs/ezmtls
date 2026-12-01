@@ -54,6 +54,38 @@ Windows' built-in curl checks revocation online and fails ("the revocation statu
 certificates that do not say where their CRL is: add `--ssl-no-revoke`, or create the CA with
 `--crl-url`.
 
+## EST (RFC 7030)
+
+Devices and tools that speak EST (Enrollment over Secure Transport) can use the service without ezmtls
+code: it answers at `/.well-known/est/` (an optional label segment, such as `/.well-known/est/main/`,
+is accepted and ignored).
+
+| Operation | Method | Who | What |
+|---|---|---|---|
+| `cacerts` | GET | anyone | The intermediate and root certificates. |
+| `csrattrs` | GET | anyone | What the CA wants in a CSR: an EC P-256 key, signed with ECDSA-SHA256. |
+| `simpleenroll` | POST | holder of a token | First certificate. The name and token go as HTTP Basic credentials (user = the name given to `ezcerts token create`, password = the token). |
+| `simplereenroll` | POST | client certificate | A new certificate for a **new** key (rekey), under the same rules as `/renew`. |
+| `serverkeygen` | POST | either | The CA generates the key and returns it with the certificate (for devices that cannot make keys). |
+
+```
+ezcerts token create device-7 --profile client
+estclient enroll -server ca.internal:8443 -explicit ca.crt -user device-7 -pass ezm_... \
+    -key device.key -cn device-7 -out device.pem
+```
+
+- Bodies are base64 DER, with or without line breaks; certificates come back as a PKCS#7 "certs-only"
+  structure, as RFC 7030 and RFC 8951 describe.
+- **Proof-of-possession is not checked:** a CSR carrying a `challengePassword` (the TLS `tls-unique`
+  value) is refused with an explanation. TLS 1.3 has no `tls-unique`, and behind nginx the service does
+  not see the TLS session. Configure devices to leave it out.
+- **TLS 1.2 devices** (libest-based clients cannot do TLS 1.3): put nginx in front with
+  `ezcerts nginx --ca-min-tls 1.2`. The service's own TLS listener stays TLS 1.3 only: Python cannot
+  turn off TLS 1.2 session resumption, which would let a revoked client back in.
+- **Keys made by the CA** (`serverkeygen`) are protected in transit by TLS only, and the CA keeps a
+  copy with the certificate, as it does for `ezcerts issue client`.
+- `fullcmc` is not offered (404). Tested with globalsign/est's `estclient` 1.0.7.
+
 ## The admin API
 
 Issue, revoke, list, renew, create tokens and publish CRLs over HTTPS, from processes on the CA host only:

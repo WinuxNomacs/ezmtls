@@ -15,7 +15,7 @@ people will flock to it: just look at the prevalence of dinner forks!
 
 | Package | Install it on | What it does |
 |---|---|---|
-| [ezcerts](packages/ezcerts/) | The CA host | Runs a small CA: a root and an intermediate in one folder, encrypted keys, server and client certificates, renewal, revocation and CRLs. The CA service hands out certificates and CRLs over HTTP (one-time enrollment tokens, renewal, a loopback-only admin API). `ezcerts nginx` generates nginx, compose and systemd files. |
+| [ezcerts](packages/ezcerts/) | The CA host | Runs a small CA: a root and an intermediate in one folder, encrypted keys, server and client certificates, renewal, revocation and CRLs. The CA service hands out certificates and CRLs over HTTP (one-time enrollment tokens, renewal, EST, a loopback-only admin API). `ezcerts nginx` generates nginx, compose and systemd files. |
 | [ezmtls](packages/ezmtls/) | Every client and app | A ready `ssl.SSLContext` with a client certificate for httpx, aiohttp, requests and asyncio; a server context and `peer_identity` to see who connected; `ezmtls connect` to test any mTLS endpoint. |
 | [ezmtls-server](packages/ezmtls-server/) | Apps receiving mTLS directly | Receives mTLS connections in Python when nothing (such as nginx) can sit in front. For trusted networks or behind a firewall. |
 

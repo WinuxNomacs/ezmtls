@@ -609,6 +609,14 @@ def serve(
 @click.option("--ca-name", help="Host name of the CA service (nginx server_name).")
 @click.option("--ca-port", default=8443, show_default=True, type=click.IntRange(1, 65535))
 @click.option(
+    "--ca-min-tls",
+    type=click.Choice(["1.3", "1.2"]),
+    default="1.3",
+    show_default=True,
+    help="Lowest TLS version for the CA service's server block (1.2 for EST devices that lack"
+    " 1.3, such as libest-based ones); your app's block stays TLS 1.3.",
+)
+@click.option(
     "--service-listen",
     default="127.0.0.1:8080",
     show_default=True,
@@ -665,6 +673,7 @@ def nginx(
     ca_service_cert: str | None,
     ca_name: str | None,
     ca_port: int,
+    ca_min_tls: str,
     service_listen: str,
     host_app_port: int | None,
     host_ca_port: int | None,
@@ -704,6 +713,7 @@ def nginx(
         ca_service_cert=ca_service_cert,
         ca_server_name=ca_name,
         ca_port=ca_port,
+        ca_min_tls="1.2" if ca_min_tls == "1.2" else "1.3",
         service_listen=service_listen,
         host_app_port=host_app_port,
         host_ca_port=host_ca_port,

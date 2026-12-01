@@ -328,6 +328,10 @@ Options:
   --ca-name TEXT                  Host name of the CA service (nginx
                                   server_name).
   --ca-port INTEGER RANGE         [default: 8443; 1<=x<=65535]
+  --ca-min-tls [1.3|1.2]          Lowest TLS version for the CA service's server
+                                  block (1.2 for EST devices that lack 1.3, such
+                                  as libest-based ones); your app's block stays
+                                  TLS 1.3.  [default: 1.3]
   --service-listen TEXT           Host installs: where `ezcerts serve` listens.
                                   [default: 127.0.0.1:8080]
   --host-app-port INTEGER RANGE   compose: host port for the app.  [0<=x<=65535]

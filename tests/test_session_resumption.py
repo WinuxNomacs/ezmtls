@@ -8,10 +8,12 @@ import socket
 import ssl
 import time
 
+import pytest
 from service_harness import RunningService, make_runner
 
 from ezcerts import CertificateAuthority
 from ezmtls import tls
+from ezmtls.errors import EzmtlsError
 
 
 def _get(
@@ -55,3 +57,21 @@ def test_a_revoked_client_cannot_resume_a_session_from_before_the_revocation(
         assert _get(port, client)[2] == b"", "a full handshake with the revoked certificate fails"
         _, reused, resumed = _get(port, client, session=session)
         assert (reused, resumed) == (False, b""), "the session from before must not be resumable"
+
+
+def test_a_server_requiring_client_certificates_refuses_tls_1_2(ca: CertificateAuthority):
+    # TLS 1.2 resumes through a server session cache Python cannot turn off, skipping the CRL check
+    # for a client revoked since (checked: even after the CRL reloads). nginx can turn it off.
+    web = ca.issue_server("web", ["127.0.0.1"])
+    files = (web.fullchain_path, web.key_path)
+    with pytest.raises(EzmtlsError, match="TLS 1.3"):
+        tls.server_context(*files, ca=ca.root_cert_path, minimum_version=ssl.TLSVersion.TLSv1_2)
+    with pytest.raises(EzmtlsError, match="TLS 1.3"):
+        tls.ReloadableServerContext(
+            *files, ca=ca.root_cert_path, minimum_version=ssl.TLSVersion.TLSv1_2
+        )
+    # Without client certificates there is no revocation to skip: allowed.
+    tls.server_context(
+        *files, ca=ca.root_cert_path, require_client_cert=False,
+        minimum_version=ssl.TLSVersion.TLSv1_2,
+    )  # fmt: skip

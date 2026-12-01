@@ -28,8 +28,11 @@ The first release of all three packages (dated when tagged).
   or `async`), with every request answered with a proper status; `TLSServer`, raw TLS handlers with the client's verified identity, built-in deadlines,
   a connection limit, certificate and CRL reloading and a graceful stop; `ezmtls-server echo` for
   testing non-HTTP clients (encrypted server keys supported).
+- ezcerts: EST (RFC 7030) in the CA service: cacerts, csrattrs, simpleenroll (name and token as HTTP
+  Basic), simplereenroll, serverkeygen; tested with globalsign/est's estclient.
 - ezcerts: `ezcerts nginx`: nginx server blocks requiring client certificates, a compose project with nginx and the
-  CA service, and systemd units, all reloading nginx when the CRL changes.
+  CA service, and systemd units, all reloading nginx when the CRL changes; no TLS session resumption;
+  `--ca-min-tls 1.2` for EST devices without TLS 1.3.
 - A documentation site, with CLI and API reference pages generated from the code.
 
 ### Security and robustness
@@ -38,8 +41,8 @@ The first release of all three packages (dated when tagged).
   16 characters.
 - CSRs are checked against a key policy (ECDSA P-256/P-384/P-521, Ed25519, Ed448, RSA of 2048 bits or
   more); only DNS names and IP addresses are taken from a CSR, and identities are the CA's to assign.
-- Server contexts issue no TLS session tickets, so a revoked or expired client certificate cannot resume
-  an earlier session.
+- Server contexts issue no TLS session tickets and refuse TLS below 1.3 when they require client
+  certificates, so a revoked or expired client certificate cannot resume an earlier session.
 - Behind nginx, the CA service trusts identity headers only with a shared proxy secret
   (`X-Ezmtls-Proxy-Secret`, `serve --proxy-secret-file`), which the generated deployment sets up.
 - A lock on the CA folder lets the CLI and the CA service work on one CA at once.
