@@ -376,8 +376,12 @@ Options:
 Clients:
   connect  Test a TLS endpoint with a client certificate.
 
+Certificates from a CA (EST):
+  est      Get and renew certificates from an EST server (RFC 7030), such...
+
   Example:
-    ezmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
+    ezmtls est enroll https://ca.internal:8443 device-7 --ca ca.crt --out device.pem
+    ezmtls connect https://api.internal:8443/ --cert device.pem --ca ca.crt
 
   Run 'ezmtls COMMAND --help' for a command's options. Docs:
   https://winuxnomacs.github.io/ezmtls/
@@ -412,6 +416,82 @@ Options:
   --max-body INTEGER RANGE  Bytes of the response to print (0: none).  [default:
                             2048; x>=0]
   --help                    Show this message and exit.
+```
+
+### Certificates from a CA (EST)
+
+#### `ezmtls est`
+
+```text
+Usage: ezmtls est [OPTIONS] COMMAND [ARGS]...
+
+  Get and renew certificates from an EST server (RFC 7030), such as ezcerts
+  serve.
+
+Options:
+  --help  Show this message and exit.
+
+Commands:
+  cacerts  Show the CA certificates the server at URL (https://host[:port])...
+  enroll   Get a first certificate for NAME from the server at URL with a...
+  renew    Renew the certificate in --cert with the server at URL,...
+```
+
+#### `ezmtls est cacerts`
+
+```text
+Usage: ezmtls est cacerts [OPTIONS] URL
+
+  Show the CA certificates the server at URL (https://host[:port]) publishes.
+
+Options:
+  --ca FILE   The CA certificate to trust (with ezcerts: public/ca.crt).
+              [required]
+  --out FILE  Write here (PEM).
+  --help      Show this message and exit.
+```
+
+#### `ezmtls est enroll`
+
+```text
+Usage: ezmtls est enroll [OPTIONS] URL NAME
+
+  Get a first certificate for NAME from the server at URL with a one-time token.
+
+  The token (from `ezcerts token create NAME`) is read from EZMTLS_EST_TOKEN, or
+  prompted for. The key is made here and never leaves this machine, unless
+  --server-key.
+
+Options:
+  --ca FILE       The CA certificate to trust (with ezcerts: public/ca.crt).
+                  [required]
+  --out FILE      Certificate file; with no --key-out it holds the key too
+                  (owner-only).  [required]
+  --key-out FILE  Write the key here.
+  --server-key    Let the CA make the key (for devices that cannot).
+  --encrypt-key   Encrypt the key (passphrase: EZMTLS_KEY_PASSPHRASE).
+  --help          Show this message and exit.
+```
+
+#### `ezmtls est renew`
+
+```text
+Usage: ezmtls est renew [OPTIONS] URL
+
+  Renew the certificate in --cert with the server at URL, replacing the files.
+
+  A new key is made unless --same-key; an encrypted key stays encrypted with the
+  same passphrase (from EZMTLS_KEY_PASSPHRASE, or prompted for). With one file
+  holding key and certificate, it is replaced in a single step.
+
+Options:
+  --cert FILE  The current certificate (with its key, or with --key).
+               [required]
+  --key FILE   Its key file.
+  --ca FILE    The CA certificate to trust (with ezcerts: public/ca.crt).
+               [required]
+  --same-key   Keep the key (keys in hardware; the server must allow it).
+  --help       Show this message and exit.
 ```
 
 ## `ezmtls-server`

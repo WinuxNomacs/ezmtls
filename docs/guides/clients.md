@@ -1,11 +1,42 @@
 # Clients
 
 A client needs two files from the CA: its own certificate bundle and the CA certificate it trusts.
+Either the CA's operator exports the bundle, or the client gets it from the CA service itself, with its
+key made on the client.
 
 ```
-ezcerts export alice --out alice.pem      # key + certificate + intermediate, one file
+ezcerts export alice --out alice.pem      # on the CA host: key + certificate + intermediate
 cp ~/my-ca/root/ca.crt ca.crt            # the trust anchor
 ```
+
+## Get a certificate from the CA service (EST)
+
+The device makes its own key; only a one-time token travels, created on the CA host with
+`ezcerts token create device-7 --profile client`.
+
+```
+export EZMTLS_EST_TOKEN=ezm_...           # or be prompted
+ezmtls est enroll https://ca.internal:8443 device-7 --ca ca.crt --out device.pem
+ezmtls est renew https://ca.internal:8443 --cert device.pem --ca ca.crt   # later, in its window
+```
+
+`enroll` writes one owner-only file (key, certificate, intermediate); `--key-out` writes the key
+separately, `--encrypt-key` encrypts it (passphrase from `EZMTLS_KEY_PASSPHRASE`), `--server-key` lets
+the CA make the key for devices that cannot. `renew` makes a new key and replaces the files (a single
+file in one step); an encrypted key stays encrypted. `--same-key` keeps the key, for keys in hardware,
+when the CA service allows it.
+
+From Python:
+
+```python
+from ezmtls.est import ESTClient
+
+est = ESTClient("https://ca.internal:8443", ca="ca.crt")
+est.enroll("device-7", token).save("device.pem")
+est.reenroll("device.pem").save("device.pem")
+```
+
+It speaks standard EST (RFC 7030), so it also works with other EST servers.
 
 ## Check an endpoint from the command line
 

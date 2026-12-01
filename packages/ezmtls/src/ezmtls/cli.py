@@ -5,18 +5,22 @@ from pathlib import Path
 import click
 
 from ezmtls import __version__
-from ezmtls._cli import SectionedGroup, with_key_passphrase
+from ezmtls._cli import KEY_ENV, Group, SectionedGroup, passphrase, with_key_passphrase
+from ezmtls.est import Enrollment, ESTClient
+
+TOKEN_ENV = "EZMTLS_EST_TOKEN"  # noqa: S105 (a variable name)
 
 
 class _MainGroup(SectionedGroup):
-    sections = (("Clients", ("connect",)),)
+    sections = (("Clients", ("connect",)), ("Certificates from a CA (EST)", ("est",)))
 
 
 @click.group(
     cls=_MainGroup,
     epilog="""\b
 Example:
-  ezmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
+  ezmtls est enroll https://ca.internal:8443 device-7 --ca ca.crt --out device.pem
+  ezmtls connect https://api.internal:8443/ --cert device.pem --ca ca.crt
 
 
 Run 'ezmtls COMMAND --help' for a command's options.
@@ -103,3 +107,121 @@ def connect(
         click.echo(result.data[:max_body].decode("utf-8", errors="replace"))
         if len(result.data) > max_body:
             click.echo(f"... ({len(result.data) - max_body} more bytes)")
+
+
+# ----- EST ---------------------------------------------------------------------------------------
+
+_CA_OPTION = click.option(
+    "--ca",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="The CA certificate to trust (with ezcerts: public/ca.crt).",
+)
+
+
+@main.group(cls=Group)
+def est() -> None:
+    """Get and renew certificates from an EST server (RFC 7030), such as ezcerts serve."""
+
+
+def _report(enrolled: Enrollment, written: list[Path]) -> None:
+    cert = enrolled.certificate
+    click.echo(f"certificate {cert.subject.rfc4514_string()} (serial {cert.serial_number:x})")
+    click.echo(f"  expires: {cert.not_valid_after_utc:%Y-%m-%d %H:%M} UTC")
+    click.echo(f"  files:   {', '.join(str(p) for p in written)}")
+
+
+@est.command("cacerts")
+@click.argument("url")
+@_CA_OPTION
+@click.option("--out", type=click.Path(dir_okay=False, path_type=Path), help="Write here (PEM).")
+def est_cacerts(url: str, ca: Path, out: Path | None) -> None:
+    """Show the CA certificates the server at URL (https://host[:port]) publishes."""
+    from ezmtls._files import atomic_write
+    from ezmtls._x509 import cert_pem
+
+    pem = b"".join(cert_pem(c) for c in ESTClient(url, ca=ca).cacerts())
+    if out is None:
+        click.echo(pem.decode(), nl=False)
+    else:
+        atomic_write(out, pem)
+        click.echo(f"wrote {out}")
+
+
+@est.command("enroll")
+@click.argument("url")
+@click.argument("name")
+@_CA_OPTION
+@click.option(
+    "--out",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Certificate file; with no --key-out it holds the key too (owner-only).",
+)
+@click.option(
+    "--key-out", type=click.Path(dir_okay=False, path_type=Path), help="Write the key here."
+)
+@click.option(
+    "--server-key", is_flag=True, help="Let the CA make the key (for devices that cannot)."
+)
+@click.option("--encrypt-key", is_flag=True, help=f"Encrypt the key (passphrase: {KEY_ENV}).")
+def est_enroll(
+    url: str,
+    name: str,
+    ca: Path,
+    out: Path,
+    key_out: Path | None,
+    server_key: bool,
+    encrypt_key: bool,
+) -> None:
+    """Get a first certificate for NAME from the server at URL with a one-time token.
+
+    The token (from `ezcerts token create NAME`) is read from EZMTLS_EST_TOKEN, or prompted for.
+    The key is made here and never leaves this machine, unless --server-key.
+    """
+    for path in (out, key_out):
+        if path is not None and path.exists():
+            raise click.ClickException(f"{path} exists; renew with `ezmtls est renew` instead")
+    secret = (
+        passphrase(KEY_ENV, "Passphrase for the new key", confirm=True) if encrypt_key else None
+    )
+    token = passphrase(TOKEN_ENV, f"Enrollment token for {name}")
+    client = ESTClient(url, ca=ca)
+    enrolled = client.serverkeygen(name, token) if server_key else client.enroll(name, token)
+    enrolled.save(out, key_out, key_passphrase=secret)
+    _report(enrolled, [out, *([key_out] if key_out else [])])
+
+
+@est.command("renew")
+@click.argument("url")
+@click.option(
+    "--cert",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="The current certificate (with its key, or with --key).",
+)
+@click.option(
+    "--key", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Its key file."
+)
+@_CA_OPTION
+@click.option(
+    "--same-key", is_flag=True, help="Keep the key (keys in hardware; the server must allow it)."
+)
+def est_renew(url: str, cert: Path, key: Path | None, ca: Path, same_key: bool) -> None:
+    """Renew the certificate in --cert with the server at URL, replacing the files.
+
+    A new key is made unless --same-key; an encrypted key stays encrypted with the same passphrase
+    (from EZMTLS_KEY_PASSPHRASE, or prompted for). With one file holding key and certificate, it is
+    replaced in a single step.
+    """
+    client = ESTClient(url, ca=ca)
+    used: list[str | None] = []
+
+    def renew(secret: str | None) -> Enrollment:
+        result = client.reenroll(cert, key, key_passphrase=secret, same_key=same_key)
+        used.append(secret)
+        return result
+
+    renewed = with_key_passphrase(renew, f"Passphrase for {key or cert}")
+    renewed.save(cert, key, key_passphrase=used[-1])
+    _report(renewed, [cert, *([key] if key else [])])

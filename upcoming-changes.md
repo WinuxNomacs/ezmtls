@@ -3,23 +3,30 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **E2: EST client in ezmtls.**
+1. **Client-side CRL checking in ezmtls.**
 
 ### Then
-2. **Client-side CRL checking in ezmtls.**
-3. **Docs for the three packages, ezmtls-server and EST.**
-4. **API review for 1.0** (all three packages).
-5. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+2. **Docs for the three packages, ezmtls-server and EST.**
+3. **API review for 1.0** (all three packages).
+4. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-6. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+5. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-7. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+6. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **E2: EST client in ezmtls (2026-12-01)** - `packages/ezmtls/src/ezmtls/est.py` (`ESTClient`:
+  cacerts, csrattrs, enroll, serverkeygen, reenroll; `Enrollment.save`; `ESTError`), CLI `ezmtls est
+  cacerts | enroll | renew`. Claude's calls: stdlib http.client only; a CA file is required (no blind
+  first contact); keys P-256 made locally; the saved file includes the intermediate (fetched with
+  cacerts); renewal replaces a combined file in one atomic step and keeps an encrypted key encrypted;
+  the token comes from `EZMTLS_EST_TOKEN` or a prompt. Tests: `tests/test_est_client.py` (real service:
+  enroll, serverkeygen, rekey, same-key with and without the server option, wrong token, untrusted
+  server, unreachable server, URL checks, CLI round trip with an encrypted key).
 - **E1: EST in the CA service (2026-12-01)** - `packages/ezcerts/src/ezcerts/service/est.py` (encodings,
   csrattrs DER, multipart) and the `/.well-known/est/` routes in `service/app.py`; CA methods
   `enroll_with_server_key`, `renew_with_server_key`, and `name=` on enroll (a token for another name

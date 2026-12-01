@@ -48,7 +48,9 @@ def test_help_lists_every_command_once_under_workflow_sections_in_order():
         assert heading in result.output
 
 
-@pytest.mark.parametrize(("cli", "commands"), [(ezmtls_main, ["connect"]), (server_main, ["echo"])])
+@pytest.mark.parametrize(
+    ("cli", "commands"), [(ezmtls_main, ["connect", "est"]), (server_main, ["echo"])]
+)
 def test_the_client_and_server_clis_list_their_commands(cli: click.Group, commands: list[str]):
     result = CliRunner().invoke(cli, ["--help"])
     assert result.exit_code == 0, result.output
