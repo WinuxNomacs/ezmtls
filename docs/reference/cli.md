@@ -272,7 +272,9 @@ Options:
   --tls-cert TEXT                 Serve mTLS directly with this server
                                   certificate (development; default: plain HTTP
                                   behind nginx, client identity from its
-                                  headers).
+                                  headers). An encrypted key's passphrase comes
+                                  from EZMTLS_KEY_PASSPHRASE, or is prompted
+                                  for.
   --trusted-proxy TEXT            Address or CIDR of the proxy whose identity
                                   headers are believed (default: loopback).
   --admin-listen TEXT             Admin API listener, loopback only (e.g.

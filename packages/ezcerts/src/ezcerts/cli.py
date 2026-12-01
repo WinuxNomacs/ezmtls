@@ -493,7 +493,8 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
 @click.option(
     "--tls-cert",
     help="Serve mTLS directly with this server certificate (development; default: plain HTTP"
-    " behind nginx, client identity from its headers).",
+    " behind nginx, client identity from its headers). An encrypted key's passphrase comes from"
+    " EZMTLS_KEY_PASSPHRASE, or is prompted for.",
 )
 @click.option(
     "--trusted-proxy",
@@ -590,12 +591,25 @@ def serve(
         trusted_proxies=trusted_proxies or ServiceConfig.trusted_proxies,
         proxy_secret=_read_secret_file(proxy_secret_file) if proxy_secret_file else None,
     )
+    encrypted = [
+        name
+        for name in (tls_cert, admin_cert)
+        if name is not None
+        and (key_file := config.home / "issued" / name / "key.pem").is_file()
+        and b"ENCRYPTED" in key_file.read_bytes()
+    ]
+    key_passphrase = (
+        _passphrase(KEY_ENV, f"Passphrase for the key of {', '.join(encrypted)}")
+        if encrypted
+        else None
+    )
     runner = ServiceRunner(
         config,
         public=public,
         public_tls_cert=tls_cert,
         admin=admin,
         admin_cert=admin_cert,
+        tls_key_passphrase=key_passphrase,
     )
     code = asyncio.run(runner.run())
     if runner.ca_work_abandoned:
