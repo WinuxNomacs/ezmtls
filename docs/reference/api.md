@@ -2,7 +2,7 @@
 
 # API reference
 
-The public API: everything each module lists in `__all__`, client side (`ezmtls`) first, then the CA (`ezcerts`), then `ezmtls-server`. The `ezcerts` package re-exports `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.
+The public API: everything each module lists in `__all__`, client side (`ezmtls`) first, then the CA (`ezcerts`), then `ezmtls-server`. Shortcuts at each package's root: `ezmtls` re-exports `client_context`, `server_context`, `peer_identity` and `PeerIdentity`; `ezcerts` re-exports `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`; `ezmtls_server` re-exports `TLSServer`, `Connection`, `HTTPSServer`, `Request` and `Response`.
 
 ## `ezmtls.tls`
 
@@ -228,14 +228,6 @@ class ProbeResult(
 
 ProbeResult(host: str, port: int, address: str, tls_version: str, cipher: str, server: ezmtls.tls.PeerIdentity, http_status: str | None, data: bytes, closed_by_server: bool)
 
-### `parse_target`
-
-```python
-def parse_target(target: str) -> tuple[str, int, str | None]
-```
-
-(host, port, path) where path is None for a raw TCP (host:port) target.
-
 ### `probe`
 
 ```python
@@ -343,15 +335,6 @@ def reenroll(
 A new certificate with the same names, authenticated with the current one (`cert`
 and `key`, or one file holding both). A new key is made unless `same_key` (keys that
 cannot change; the server must allow it).
-
-### `ESTError`
-
-```python
-class ESTError(EzmtlsError)
-```
-
-An EST request failed: the server refused it (`status` is its HTTP status) or could not be
-reached (`status` is None).
 
 ### `Enrollment`
 
@@ -483,14 +466,6 @@ def context(
 A client context (as `ezmtls.tls.client_context`) that refuses revoked servers. With
 stale CRLs: CRLError ("fail"), or a context without the check and a warning ("allow").
 
-### `CRLError`
-
-```python
-class CRLError(EzmtlsError)
-```
-
-The CRLs could not be fetched or are not acceptable, or the cached ones have expired.
-
 ## `ezmtls.errors`
 
 Exceptions raised by ezmtls. All derive from EzmtlsError, so callers can catch one type.
@@ -504,6 +479,23 @@ class BadPassphraseError(EzmtlsError)
 ```
 
 A key could not be unlocked with the passphrase given.
+
+### `CRLError`
+
+```python
+class CRLError(EzmtlsError)
+```
+
+The CRLs could not be fetched or are not acceptable, or the cached ones have expired.
+
+### `ESTError`
+
+```python
+class ESTError(EzmtlsError)
+```
+
+An EST request failed: the server refused it (`status` is its HTTP status) or could not be
+reached (`status` is None).
 
 ### `EzmtlsError`
 
@@ -1387,14 +1379,6 @@ class Response(
 
 What a handler may return for full control. Handlers may also return bytes
 (application/octet-stream), str (text/plain), a dict or list (JSON), or None (204).
-
-### `Route`
-
-```python
-class Route(method: str, path: str, handler: RouteHandler, pattern: re.Pattern[str])
-```
-
-A registered handler: `method` and `path` (with `{name}` segments).
 
 ## `ezmtls_server.errors`
 

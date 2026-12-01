@@ -42,7 +42,7 @@ from ezmtls.tls import PeerIdentity
 from ezmtls_server._base import DEFAULT_LISTEN, Passphrase, ServerBase, StrPath
 from ezmtls_server.errors import HTTPError
 
-__all__ = ["DEFAULT_LISTEN", "HTTPSServer", "Request", "Response", "Route"]
+__all__ = ["DEFAULT_LISTEN", "HTTPSServer", "Request", "Response"]
 
 log = logging.getLogger("ezmtls_server")
 
@@ -99,7 +99,7 @@ RouteHandler = Callable[[Request], ResponseLike | Awaitable[ResponseLike]]
 
 
 @dataclasses.dataclass(frozen=True)
-class Route:
+class _Route:
     """A registered handler: `method` and `path` (with `{name}` segments)."""
 
     method: str
@@ -198,8 +198,7 @@ class HTTPSServer(ServerBase):
         self.max_header_bytes = max_header_bytes
         self.max_body = max_body
         self.handler_timeout = handler_timeout
-        self.routes: list[Route] = []
-        """The registered handlers, in registration order (the first match wins)."""
+        self._routes: list[_Route] = []  # in registration order: the first match wins
 
     # ----- registering handlers --------------------------------------------------------------
 
@@ -210,9 +209,9 @@ class HTTPSServer(ServerBase):
         pattern = _compile(path)
 
         def register(handler: RouteHandler) -> RouteHandler:
-            if any(r.method == method and r.path == path for r in self.routes):
+            if any(r.method == method and r.path == path for r in self._routes):
                 raise ValueError(f"{method} {path} already has a handler")
-            self.routes.append(Route(method, path, handler, pattern))
+            self._routes.append(_Route(method, path, handler, pattern))
             return handler
 
         return register
@@ -238,7 +237,7 @@ class HTTPSServer(ServerBase):
         return self.route("DELETE", path)
 
     def _before_serve(self) -> None:
-        if not self.routes:
+        if not self._routes:
             raise EzmtlsError("no handlers: register one with @server.get(...), .post(...), ...")
 
     # ----- one connection --------------------------------------------------------------------
@@ -343,7 +342,7 @@ class HTTPSServer(ServerBase):
         target = head.target.decode("ascii", "replace")
         split = urlsplit(target)
         path = unquote(split.path)
-        found = [(r, m) for r in self.routes if (m := r.pattern.match(path))]
+        found = [(r, m) for r in self._routes if (m := r.pattern.match(path))]
         if not found:
             return _error(404, f"nothing at {path}")
         matching = [(r, m) for r, m in found if r.method == method]
@@ -398,7 +397,7 @@ class HTTPSServer(ServerBase):
                         writer.write(conn.send(go_on) or b"")
                     conn.receive_data(await reader.read(_READ_SIZE))
 
-    async def _call(self, route: Route, request: Request) -> Response:
+    async def _call(self, route: _Route, request: Request) -> Response:
         try:
             async with asyncio.timeout(self.handler_timeout):
                 if inspect.iscoroutinefunction(route.handler):

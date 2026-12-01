@@ -35,22 +35,13 @@ from cryptography.x509.oid import NameOID
 
 from ezmtls import _x509
 from ezmtls._files import atomic_write
-from ezmtls.errors import EzmtlsError
+from ezmtls.errors import ESTError
 from ezmtls.tls import client_context
 
-__all__ = ["ESTClient", "ESTError", "Enrollment"]
+__all__ = ["ESTClient", "Enrollment"]
 
 _StrPath = str | os.PathLike[str]
 _Passphrase = str | bytes
-
-
-class ESTError(EzmtlsError):
-    """An EST request failed: the server refused it (`status` is its HTTP status) or could not be
-    reached (`status` is None)."""
-
-    def __init__(self, message: str, status: int | None = None) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 @dataclasses.dataclass(frozen=True)

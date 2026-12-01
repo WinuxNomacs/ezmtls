@@ -1170,6 +1170,29 @@ Requests (new.md, 2026-12-01):
 - Every new package is tested on Windows and Linux in this session. The user runs macOS before the
   release, and a short how-to for that run is written as a skill.
 
+## API review for 1.0 (2026-12-01)
+Everything public at 1.0 is a promise under semantic versioning: each module's `__all__`, the three CLIs
+(commands, options, environment variables), the CA service's HTTP endpoints, the CA folder layout and
+inventory format, the identity URNs and header names. Read from the generated reference pages and the
+code.
+
+Sound, no change proposed: environment variables (`EZCERTS_*` for the CA, `EZMTLS_*` for clients:
+`EZMTLS_KEY_PASSPHRASE`, `EZMTLS_EST_TOKEN`); identities `urn:ezmtls:client:` / `admin:`; headers
+`X-SSL-Client-Verify`, `X-SSL-Client-Cert`, `X-Ezmtls-Proxy-Secret`; errors per package under one base
+(`EzmtlsError`); CLI verbs per role; EST method names follow RFC 7030 (enroll, reenroll, serverkeygen)
+while the CLI uses `renew` for people (kept deliberately).
+
+| Id | Finding | Proposal |
+|---|---|---|
+| A1 | `ESTError` (in `ezmtls.est`) and `CRLError` (in `ezmtls.crl`) break the R5-4 rule that ezmtls's errors live in `ezmtls.errors`. | Move both to `ezmtls.errors`. |
+| A2 | Public names that are internals: `ezmtls.probe.parse_target`, `ezmtls_server.https.Route` (with its regex `pattern`) and `HTTPSServer.routes`. | Make them private: fewer promises. |
+| A3 | `import ezmtls` gives only `__version__`; every example imports `ezmtls.tls`. | Optional: re-export `client_context`, `server_context`, `peer_identity`, `PeerIdentity` at the root. |
+| A4 | Two enrollment protocols on the CA service: native `/enroll` (Bearer token, PEM) and `/renew`, and EST. | Keep both (native is curl-friendly and documented) or drop native for EST only. |
+| A5 | ezcerts and ezmtls-server import ezmtls's private helpers but require only `ezmtls>=1.0.0`. | Keep the lower bound; CLAUDE.md already makes those helpers a sibling contract, kept compatible within 1.x. |
+
+Decisions (user, 2026-12-01): A1, A2 and A3 applied; A4 keep both; A5 as proposed. Full client-side
+automatic renewal goes into 1.0 (see "Client-side automatic renewal" below, now planned).
+
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.

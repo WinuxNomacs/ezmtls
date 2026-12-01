@@ -90,8 +90,11 @@ def api_page() -> str:
     out = [HEADER, "# API reference\n\n"]
     out.append(
         "The public API: everything each module lists in `__all__`, client side (`ezmtls`)"
-        " first, then the CA (`ezcerts`), then `ezmtls-server`. The `ezcerts` package re-exports"
-        " `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.\n\n"
+        " first, then the CA (`ezcerts`), then `ezmtls-server`. Shortcuts at each package's root:"
+        " `ezmtls` re-exports `client_context`, `server_context`, `peer_identity` and"
+        " `PeerIdentity`; `ezcerts` re-exports `CertificateAuthority`, `IssuedCertificate`,"
+        " `Profile` and `RevocationReason`; `ezmtls_server` re-exports `TLSServer`, `Connection`,"
+        " `HTTPSServer`, `Request` and `Response`.\n\n"
     )
     for name in API_MODULES:
         module = importlib.import_module(name)

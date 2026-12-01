@@ -35,20 +35,16 @@ from cryptography.hazmat.primitives.serialization import Encoding
 
 from ezmtls import _x509
 from ezmtls._files import atomic_write
-from ezmtls.errors import EzmtlsError
+from ezmtls.errors import CRLError
 from ezmtls.tls import client_context
 
-__all__ = ["CRLCache", "CRLError"]
+__all__ = ["CRLCache"]
 
 log = logging.getLogger(__name__)
 
 _StrPath = str | os.PathLike[str]
 _Passphrase = str | bytes
 _MARKER = b"-----BEGIN X509 CRL-----"
-
-
-class CRLError(EzmtlsError):
-    """The CRLs could not be fetched or are not acceptable, or the cached ones have expired."""
 
 
 class CRLCache:
