@@ -1,6 +1,7 @@
 # Publishes ezmtls to PyPI when a version tag (v0.1.0, ...) is pushed. Run by hand
 # (Actions > Release > Run workflow) it publishes to TestPyPI instead: the rehearsal.
 # Trusted publishing (OIDC): no API token is stored anywhere. Actions are pinned by commit.
+# A tag publishes only if it names a commit on main and equals the package version.
 name: Release
 
 on:
@@ -19,7 +20,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # main's history, to check where the tag points
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.3" # the uv that made uv.lock; setup-uv bundles its checksum
+          require-checksums: "true"
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "tag $GITHUB_REF_NAME points to a commit that is not on main" >&2
+            exit 1
+          fi
       - name: The tag matches the package version
         if: github.event_name == 'push'
         run: |

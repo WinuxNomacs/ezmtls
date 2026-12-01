@@ -45,17 +45,14 @@ from ezmtls.errors import (
     NameInUseError,
     NameNotPermittedError,
     PassphraseRequiredError,
+    PeerNotVerifiedError,
     RenewalRefusedError,
     TokenRejectedError,
     UnknownCertificateError,
+    UntrustedProxyError,
 )
 from ezmtls.service.core import CAService
-from ezmtls.tls import (
-    PeerIdentity,
-    PeerNotVerifiedError,
-    UntrustedProxyError,
-    peer_identity_from_headers,
-)
+from ezmtls.tls import PeerIdentity, peer_identity_from_headers
 
 log = logging.getLogger(__name__)
 

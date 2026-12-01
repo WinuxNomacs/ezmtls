@@ -30,7 +30,7 @@ ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
 |---|---|---|
 | `GET /ca.crt`, `/chain.pem` | anyone | The root certificate; the intermediate and root. |
 | `GET /crl.pem`, `/root-crl.pem`, `/crl-bundle.pem` | anyone | Each CRL; both, nearest first (nginx `ssl_crl`). |
-| `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezmtls crl --with-root`, where the root key is). |
+| `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezmtls crl --with-root`, where the root key is). Errors appear only by kind (such as `OSError`); the details are in the service log. |
 | `POST /enroll` | holder of a token | Body: a PEM CSR; header `Authorization: Bearer <token>`. Returns the certificate and intermediate (PEM). |
 | `POST /renew` | client certificate | Body: a PEM CSR with a **new** key. Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
 | `GET/POST /whoami` | client certificate | JSON describing the client identity that reached the application. |
@@ -88,8 +88,10 @@ keep it private.
   turns `/health` "degraded" (`listener_errors`).
 - **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
   intermediate key is unlocked.
-- **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and
-  unexpected errors a logged 500.
+- **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, a busy
+  CA 503 with `Retry-After` (another ezmtls process held the CA folder's lock for over 30 seconds, or the
+  CA worker is stuck), CA files that cannot be written (read-only, disk full) a logged 500 with a generic
+  message, and unexpected errors a logged 500.
 - **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds
   for open requests. A second Ctrl+C forces the stop: open requests are cancelled, and a CA operation
   still stuck after 10 seconds is abandoned (the process exits; every write is atomic).

@@ -11,7 +11,8 @@ from servers import IdentityServer
 
 from ezmtls import CertificateAuthority, IssuedCertificate, tls
 from ezmtls.cli import main
-from ezmtls.probe import ProbeError, parse_target
+from ezmtls.errors import ProbeError
+from ezmtls.probe import parse_target
 
 
 def _serve(ca: CertificateAuthority) -> IdentityServer:

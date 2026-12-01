@@ -16,8 +16,10 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 
 ## Structure
 - `src/ezmtls/` - the package. The CLI is a thin layer over the library API; logic goes in the library.
-  `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `service/` (CA service: Starlette +
-  uvicorn, optional extra `server`; the dev group installs it).
+  `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `errors.py` (every exception),
+  `_lock.py` (the CA folder lock), `service/` (CA service: Starlette + uvicorn, optional extra `server`;
+  the dev group installs it), `service/_net.py` (socket binding shared with `echo`, which must not need
+  the extra).
 - `tests/` - pytest. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
   random ports (`tests/service_harness.py`); never bind other interfaces in tests.
 
@@ -27,8 +29,12 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   changing `deploy.py`, the `nginx` command, the CA service or anything nginx-facing, before merging.
 - `.claude/skills/check-ca-service/` - runs the real `ezmtls serve` process against a throwaway CA and
   stops it by PID. Run it after changing the service, runner or `serve` command.
+- `.claude/skills/check-systemd-unit/` - boots systemd in a throwaway container and runs the generated
+  `ezmtls-ca.service` (sandboxing, credentials, enrollment). Run it after changing the systemd units.
 
 ## Rules specific to this repo
+- **Every operation that changes a CA holds the CA folder lock** (`CALock`, via the `_locked` decorator in
+  `ca.py`): the CLI and the service may work on one CA at once.
 - **Never commit key material.** Tests generate throwaway CAs and certificates at runtime in temp dirs;
   `.gitignore` blocks `*.pem`, `*.key`, `*.crt` and friends.
 - **Only dependency for crypto is pyca/cryptography.** No openssl/cfssl binaries at runtime.
@@ -52,11 +58,12 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 - Pushing a branch publishes nothing and starts no workflow.
 - Pushing a tag `v*` starts both workflows: `.github/workflows/release.yml` (tests, build, then publishes to
   PyPI through the `pypi` environment, which waits for the owner's approval) and `docs.yml` (builds the
-  Zensical site and deploys it to GitHub Pages). The tag must equal the package version or the release fails
-  before publishing.
+  Zensical site and deploys it to GitHub Pages). The tag must name a commit on `main` and equal the package
+  version, or the release fails before publishing.
 - Running `release.yml` by hand publishes to TestPyPI (the rehearsal); running `docs.yml` by hand deploys the
-  site from the chosen branch.
-- Actions are pinned by commit SHA; re-vet and update them deliberately.
+  site when run from `main` (from another branch it only builds).
+- Actions are pinned by commit SHA, uv by version (`setup-uv` `version:`, with its bundled checksum) and the
+  build backend exactly (`uv_build==`); re-vet and update them deliberately, together with the local uv.
 
 ## Docs site
 - `docs/` + `zensical.toml`; `uv run --group docs zensical serve` previews, `zensical build --strict` checks.

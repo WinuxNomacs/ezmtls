@@ -15,7 +15,7 @@ import os
 import time
 from pathlib import Path
 from types import TracebackType
-from typing import IO, Self
+from typing import IO
 
 from ezmtls.errors import CABusyError
 
@@ -32,11 +32,10 @@ class CALock:
         self._file: IO[bytes] | None = None
         self._depth = 0
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> None:
         if self._depth == 0:
             self._acquire()
         self._depth += 1
-        return self
 
     def __exit__(
         self,

@@ -233,8 +233,9 @@ Usage: ezmtls connect [OPTIONS] TARGET
 
   Shows the server certificate, TLS version and cipher, and for https:// the
   response. Exits with status 1 and the reason if the connection, the handshake
-  or the server's check of the client certificate fails. A key passphrase is
-  read from EZMTLS_KEY_PASSPHRASE or prompted for.
+  or the server's check of the client certificate fails. A key that needs a
+  passphrase takes it from EZMTLS_KEY_PASSPHRASE when set, otherwise it is
+  prompted for.
 
 Options:
   --cert FILE               Client certificate: the file from `export`, a
@@ -390,7 +391,9 @@ Options:
   --wheel FILE                    compose: install the CA service image from
                                   this wheel (default: ezmtls from PyPI, this
                                   version).
-  --executable TEXT               systemd: absolute path of the ezmtls command.
+  --executable TEXT               systemd: absolute path of the ezmtls command;
+                                  it and its environment must be writable only
+                                  by root.  [default: /usr/local/bin/ezmtls]
   --no-compose                    Do not write the compose project.
   --no-systemd                    Do not write the systemd units.
   --force                         Overwrite existing files in --out.

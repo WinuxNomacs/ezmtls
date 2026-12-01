@@ -190,7 +190,8 @@ def test_a_certificate_with_two_ezmtls_identities_is_not_accepted_as_anyone(
     ca: CertificateAuthority,
 ):
     from ezmtls import _x509
-    from ezmtls.tls import PeerIdentity, PeerNotVerifiedError
+    from ezmtls.errors import PeerNotVerifiedError
+    from ezmtls.tls import PeerIdentity
 
     key = ec.generate_private_key(ec.SECP256R1())
     cert = _x509.build_leaf(

@@ -3,14 +3,19 @@
 Layout of a CA home::
 
     .gitignore              "*": the folder is never committed by accident
+    .ezmtls.lock            held by every operation that changes the CA (see `ezmtls._lock`)
+    settings.json           choices made at `init` (the CRL base URL)
     inventory.sqlite3       every certificate issued, and which are revoked
     root/ca.crt             trust anchor: give this to clients and servers
     root/ca.key             encrypted with the root passphrase; can be kept offline
     root/crl.pem            revocations by the root (of intermediates)
     intermediate/ca.crt     signs all leaf certificates
     intermediate/ca.key     encrypted with the CA passphrase
+    intermediate/chain.pem  intermediate then root certificate
     intermediate/crl.pem    revocations of leaf certificates
     crl-bundle.pem          intermediate CRL then root CRL, the form nginx's ssl_crl needs
+    public/                 ca.crt, chain.pem, crl.pem, root-crl.pem, crl-bundle.pem: everything
+                            servers and containers need, kept current; mount this folder
     issued/<name>/          cert.pem, key.pem, chain.pem, fullchain.pem; archive/<serial>.pem
 """
 
@@ -24,6 +29,7 @@ import logging
 import re
 import secrets
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -34,6 +40,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.asymmetric.types import (
     CertificateIssuerPrivateKeyTypes,
+    CertificatePublicKeyTypes,
     PrivateKeyTypes,
 )
 from cryptography.hazmat.primitives.serialization import (
@@ -214,7 +221,7 @@ class CertificateAuthority:
         if ca_passphrase is not None:
             self._ca_key = self._load_ca_key()
 
-    def locked(self) -> CALock:
+    def locked(self) -> AbstractContextManager[None]:
         """Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
 
         Every operation that changes the CA takes it anyway; other ezmtls processes using the same
@@ -438,9 +445,21 @@ class CertificateAuthority:
     def _load_ca_key(self) -> CertificateIssuerPrivateKeyTypes:
         return _x509.issuer_key(self.ca_key_path.read_bytes(), self._ca_passphrase, "CA key")
 
-    def _build_leaf(self, *args: Any) -> x509.Certificate:
+    def _build_leaf(
+        self,
+        public_key: CertificatePublicKeyTypes,
+        common_name: str,
+        profile: Profile,
+        sans: Sequence[x509.GeneralName],
+        ca_cert: x509.Certificate,
+        ca_key: CertificateIssuerPrivateKeyTypes,
+        days: int,
+        at: dt.datetime,
+    ) -> x509.Certificate:
         url = f"{self.crl_base_url}/crl.pem" if self.crl_base_url else None
-        return _x509.build_leaf(*args, crl_url=url)
+        return _x509.build_leaf(
+            public_key, common_name, profile, sans, ca_cert, ca_key, days, at, crl_url=url
+        )
 
     def _signing_key(self) -> CertificateIssuerPrivateKeyTypes:
         if self._ca_key is None:

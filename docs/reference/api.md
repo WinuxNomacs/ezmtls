@@ -11,14 +11,19 @@ A small two-tier certificate authority kept in one folder (the CA home).
 Layout of a CA home:
 
     .gitignore              "*": the folder is never committed by accident
+    .ezmtls.lock            held by every operation that changes the CA (see `ezmtls._lock`)
+    settings.json           choices made at `init` (the CRL base URL)
     inventory.sqlite3       every certificate issued, and which are revoked
     root/ca.crt             trust anchor: give this to clients and servers
     root/ca.key             encrypted with the root passphrase; can be kept offline
     root/crl.pem            revocations by the root (of intermediates)
     intermediate/ca.crt     signs all leaf certificates
     intermediate/ca.key     encrypted with the CA passphrase
+    intermediate/chain.pem  intermediate then root certificate
     intermediate/crl.pem    revocations of leaf certificates
     crl-bundle.pem          intermediate CRL then root CRL, the form nginx's ssl_crl needs
+    public/                 ca.crt, chain.pem, crl.pem, root-crl.pem, crl-bundle.pem: everything
+                            servers and containers need, kept current; mount this folder
     issued/<name>/          cert.pem, key.pem, chain.pem, fullchain.pem; archive/<serial>.pem
 
 ### `CertificateAuthority`
@@ -47,7 +52,7 @@ CRLs. The root passphrase is only needed by `init` and to refresh the root CRL.
 #### `locked`
 
 ```python
-def locked() -> CALock
+def locked() -> AbstractContextManager[None]
 ```
 
 Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
@@ -404,7 +409,7 @@ PROXY_SECRET_HEADER = 'X-Ezmtls-Proxy-Secret'
 ```python
 class PeerIdentity(
     name: str | None,
-    role: str | None,
+    role: PeerRole | None,
     subject: str,
     serial: int,
     sans: tuple[str, ...],
@@ -422,13 +427,11 @@ Who is on the other end, from their verified certificate.
 def from_certificate(cert: x509.Certificate) -> PeerIdentity
 ```
 
-### `PeerNotVerifiedError`
+### `PeerRole`
 
 ```python
-class PeerNotVerifiedError(EzmtlsError)
+PeerRole = Literal['client', 'admin']
 ```
-
-The peer did not present a verified client certificate.
 
 ### `ReloadableServerContext`
 
@@ -460,14 +463,6 @@ def reload() -> None
 
 Load the files again. If that fails, the previous context stays in use and the error
 is raised.
-
-### `UntrustedProxyError`
-
-```python
-class UntrustedProxyError(EzmtlsError)
-```
-
-Identity headers came from an address that is not a trusted proxy (could be forged).
 
 ### `client_context`
 
@@ -575,14 +570,6 @@ client certificate (`cert=` is refused rather than silently ignored).
 ## `ezmtls.probe`
 
 Connect to an mTLS endpoint and report what happened (used by `ezmtls connect`).
-
-### `ProbeError`
-
-```python
-class ProbeError(EzmtlsError)
-```
-
-The connection or TLS handshake failed; the message says why.
 
 ### `ProbeResult`
 
@@ -712,6 +699,22 @@ class PassphraseRequiredError(EzmtlsError)
 
 An operation needs a passphrase (to encrypt or to unlock a key) and none was given.
 
+### `PeerNotVerifiedError`
+
+```python
+class PeerNotVerifiedError(EzmtlsError)
+```
+
+The peer did not present a verified client certificate.
+
+### `ProbeError`
+
+```python
+class ProbeError(EzmtlsError)
+```
+
+`connect`/`probe`: the connection or TLS handshake failed; the message says why.
+
 ### `RenewalRefusedError`
 
 ```python
@@ -735,3 +738,11 @@ class UnknownCertificateError(EzmtlsError)
 ```
 
 No certificate with this name (or serial) exists in the CA.
+
+### `UntrustedProxyError`
+
+```python
+class UntrustedProxyError(EzmtlsError)
+```
+
+Identity headers came from an address that is not a trusted proxy (could be forged).
