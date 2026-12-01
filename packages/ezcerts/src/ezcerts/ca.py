@@ -638,32 +638,58 @@ class CertificateAuthority:
         return token
 
     @_locked
-    def enroll(self, token: str, csr_pem: bytes) -> IssuedCertificate:
-        """Issue the certificate a token was created for, for the key in the CSR (single use)."""
+    def enroll(self, token: str, csr_pem: bytes, *, name: str | None = None) -> IssuedCertificate:
+        """Issue the certificate a token was created for, for the key in the CSR (single use).
+        With `name` (EST sends it with the token), a token created for another name is rejected
+        and stays usable."""
+        return self._enroll(token, lambda: _x509.load_csr(csr_pem).public_key(), name)
+
+    @_locked
+    def enroll_with_server_key(self, token: str, *, name: str | None = None) -> IssuedCertificate:
+        """Like `enroll`, but the CA generates the key (EST serverkeygen, for devices that cannot).
+        The key is stored unencrypted with the certificate, as for `issue_client`; hand it over
+        (`IssuedCertificate.key_path`) over a protected channel only."""
+        return self._enroll(token, None, name)
+
+    def _enroll(
+        self,
+        token: str,
+        public_key: Callable[[], CertificatePublicKeyTypes] | None,
+        name: str | None,
+    ) -> IssuedCertificate:
         self._signing_key()
         token_hash = _token_hash(token.strip())
         # The token first: a wrong token gets "rejected" (401), and no CSR work is done for it.
         record = self._inventory.take_token(token_hash, _x509.now())
         if record is None:
             raise TokenRejectedError("the enrollment token is unknown, already used or expired")
+        if name is not None and name != record.name:
+            self._inventory.release_token(token_hash)
+            raise TokenRejectedError("the enrollment token is not for this name")
         try:
-            return self._enroll(record, _x509.load_csr(csr_pem))
+            return self._issue_for_token(record, public_key)
         except BaseException:
             # Issuing failed (a disk-full write, the name taken meanwhile): give the token back so
             # the device can retry. Safe: the CA lock is held for the whole enrollment.
             self._inventory.release_token(token_hash)
             raise
 
-    def _enroll(
-        self, record: TokenRecord, csr: x509.CertificateSigningRequest
+    def _issue_for_token(
+        self, record: TokenRecord, public_key: Callable[[], CertificatePublicKeyTypes] | None
     ) -> IssuedCertificate:
         profile = Profile(record.profile)
         general = [_x509.parse_san(s) for s in record.sans]
         if profile is Profile.CLIENT:
             general.insert(0, _x509.client_identity(record.name))
         self._require_new(record.name)
+        key: ec.EllipticCurvePrivateKey | None = None
+        if public_key is None:
+            key = _x509.generate_key()
+            new_public: CertificatePublicKeyTypes = key.public_key()
+        else:
+            new_public = public_key()
         cert = self._build_leaf(
-            csr.public_key(),
+            new_public,
             record.name,
             profile,
             general,
@@ -672,7 +698,9 @@ class CertificateAuthority:
             record.days,
             _x509.now(),
         )
-        return self._store(record.name, profile, cert, key=None, key_passphrase=None, from_csr=True)
+        return self._store(
+            record.name, profile, cert, key=key, key_passphrase=None, from_csr=key is None
+        )
 
     @_locked
     def renew_with_csr(
@@ -693,6 +721,32 @@ class CertificateAuthority:
         and lifetime are kept; the CSR's names are ignored.
         """
         csr = _x509.load_csr(csr_pem)
+        return self._renew(
+            serial, csr.public_key(), fingerprint_sha256, window_days, revoke_old=revoke_old
+        )
+
+    @_locked
+    def renew_with_server_key(
+        self,
+        serial: int,
+        *,
+        fingerprint_sha256: str,
+        window_days: float,
+        revoke_old: bool = False,
+    ) -> IssuedCertificate:
+        """Like `renew_with_csr`, but the CA generates the new key (EST serverkeygen), stored
+        unencrypted with the certificate as for `issue_client`."""
+        return self._renew(serial, None, fingerprint_sha256, window_days, revoke_old=revoke_old)
+
+    def _renew(
+        self,
+        serial: int,
+        public_key: CertificatePublicKeyTypes | None,
+        fingerprint_sha256: str,
+        window_days: float,
+        *,
+        revoke_old: bool,
+    ) -> IssuedCertificate:
         self._signing_key()
         old = self._inventory.by_serial(serial)
         at = _x509.now()
@@ -718,12 +772,18 @@ class CertificateAuthority:
         stored = hashlib.sha256(current.public_bytes(Encoding.DER)).hexdigest()
         if not hmac.compare_digest(stored, fingerprint_sha256.lower()):
             raise RenewalRefusedError("the presented certificate is not the current certificate")
-        if current.public_key() == csr.public_key():
+        key: ec.EllipticCurvePrivateKey | None = None
+        if public_key is None:
+            key = _x509.generate_key()
+            new_public: CertificatePublicKeyTypes = key.public_key()
+        else:
+            new_public = public_key
+        if current.public_key() == new_public:
             raise RenewalRefusedError("the renewal request must use a new key")
         profile = Profile(old.profile)
         general = [_x509.general_name(s) for s in old.sans]
         cert = self._build_leaf(
-            csr.public_key(),
+            new_public,
             old.name,
             profile,
             general,
@@ -732,7 +792,9 @@ class CertificateAuthority:
             _lifetime_days(old),
             at,
         )
-        issued = self._store(old.name, profile, cert, key=None, key_passphrase=None, from_csr=True)
+        issued = self._store(
+            old.name, profile, cert, key=key, key_passphrase=None, from_csr=key is None
+        )
         if revoke_old:
             self._revoke_serial(old.serial, "superseded")
         return issued
