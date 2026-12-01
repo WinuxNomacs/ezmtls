@@ -29,7 +29,7 @@
   nginx turns session tickets and the session cache off. Policy, Claude's call: simpleenroll needs the
   token even when a client certificate is presented (a certificate holder uses simplereenroll).
   Tests: `tests/test_est.py`, `test_enrollment.py` additions, docker tests with estclient (enroll,
-  rekey, serverkeygen, cacerts, csrattrs) and the TLS 1.2 opt-in. Open: same-key renewal (below).
+  rekey, serverkeygen, cacerts, csrattrs) and the TLS 1.2 opt-in. Same-key renewal: opt-in (below).
 - **S3: ezmtls-server HTTPS handlers (2026-12-01)** - `packages/ezmtls-server/src/ezmtls_server/https.py`
   (`HTTPSServer`, `Request`, `Response`, `Route`; `HTTPError` in `errors.py`), on h11 (new runtime
   dependency `h11>=0.16.0`). Claude's calls within the recorded decisions: `{name}` path segments,
@@ -1087,9 +1087,11 @@ Open (to settle while building, not blocking): whether client-side automatic ren
 2026-12-01 (Claude's call): simpleenroll always needs the token; a client with a certificate uses
 simplereenroll.
 
-Open decision for the user (found 2026-12-01 by the estclient test): RFC 7030 renewal keeps the same key
-(estclient's plain `reenroll` does that; devices with keys in hardware can do nothing else), but ezcerts
-refuses same-key renewals (`/renew` and simplereenroll require a new key).
+Decided 2026-12-01 (user), found by the estclient test: RFC 7030 renewal keeps the same key (estclient's
+plain `reenroll`; devices with keys in hardware can do nothing else). Same-key renewal is an opt-in
+service setting, off by default, for `/renew` and simplereenroll alike: `ezcerts serve
+--allow-same-key-renewal` (built: `renew_with_csr(allow_same_key=)`, `ServiceConfig.allow_same_key_renewal`;
+tests in `test_enrollment.py` and `test_est.py`).
 
 ## Split into ezcerts, ezmtls and ezmtls-server (planned 2026-12-01)
 Requests (new.md, 2026-12-01):

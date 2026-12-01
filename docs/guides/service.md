@@ -32,7 +32,7 @@ ezcerts serve --listen 127.0.0.1:8443 --tls-cert ca-service
 | `GET /crl.pem`, `/root-crl.pem`, `/crl-bundle.pem` | anyone | Each CRL; both, nearest first (nginx `ssl_crl`). |
 | `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezcerts crl --with-root`, where the root key is). Errors appear only by kind (such as `OSError`); the details are in the service log. |
 | `POST /enroll` | holder of a token | Body: a PEM CSR; header `Authorization: Bearer <token>`. Returns the certificate and intermediate (PEM). |
-| `POST /renew` | client certificate | Body: a PEM CSR with a **new** key. Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
+| `POST /renew` | client certificate | Body: a PEM CSR with a **new** key (the same key only with `--allow-same-key-renewal`). Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
 | `GET/POST /whoami` | client certificate | JSON describing the client identity that reached the application. |
 
 ## Enrolling a new device
@@ -65,7 +65,7 @@ is accepted and ignored).
 | `cacerts` | GET | anyone | The intermediate and root certificates. |
 | `csrattrs` | GET | anyone | What the CA wants in a CSR: an EC P-256 key, signed with ECDSA-SHA256. |
 | `simpleenroll` | POST | holder of a token | First certificate. The name and token go as HTTP Basic credentials (user = the name given to `ezcerts token create`, password = the token). |
-| `simplereenroll` | POST | client certificate | A new certificate for a **new** key (rekey), under the same rules as `/renew`. |
+| `simplereenroll` | POST | client certificate | A new certificate, under the same rules as `/renew`: a new key (rekey), or the same key (RFC 7030 renewal) when the service runs with `--allow-same-key-renewal`. |
 | `serverkeygen` | POST | either | The CA generates the key and returns it with the certificate (for devices that cannot make keys). |
 
 ```
@@ -84,6 +84,10 @@ estclient enroll -server ca.internal:8443 -explicit ca.crt -user device-7 -pass 
   turn off TLS 1.2 session resumption, which would let a revoked client back in.
 - **Keys made by the CA** (`serverkeygen`) are protected in transit by TLS only, and the CA keeps a
   copy with the certificate, as it does for `ezcerts issue client`.
+- **Same-key renewal** is off by default: a renewal that keeps its key extends trust in a key that may
+  have leaked. Turn it on (`ezcerts serve --allow-same-key-renewal`) for devices whose key lives in
+  hardware (a TPM or secure element) and cannot change, or for EST clients that renew this way
+  (estclient's plain `reenroll`).
 - `fullcmc` is not offered (404). Tested with globalsign/est's `estclient` 1.0.7.
 
 ## The admin API

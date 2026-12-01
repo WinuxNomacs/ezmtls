@@ -503,6 +503,12 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
 )
 @click.option("--revoke-on-renew", is_flag=True, help="Revoke a certificate when it is renewed.")
 @click.option(
+    "--allow-same-key-renewal",
+    is_flag=True,
+    help="Let clients renew with their current key (keys kept in hardware; RFC 7030 renewal)."
+    " By default a renewal must bring a new key.",
+)
+@click.option(
     "--crl-days",
     default=30,
     show_default=True,
@@ -537,6 +543,7 @@ def serve(
     admin_cert: str | None,
     renew_window_days: float,
     revoke_on_renew: bool,
+    allow_same_key_renewal: bool,
     crl_days: int,
     ca_passphrase_file: Path | None,
     proxy_secret_file: Path | None,
@@ -569,6 +576,7 @@ def serve(
         ca_passphrase=_service_passphrase(ca_passphrase_file),
         renew_window_days=renew_window_days,
         revoke_on_renew=revoke_on_renew,
+        allow_same_key_renewal=allow_same_key_renewal,
         crl_days=crl_days,
         trusted_proxies=trusted_proxies or ServiceConfig.trusted_proxies,
         proxy_secret=_read_secret_file(proxy_secret_file) if proxy_secret_file else None,

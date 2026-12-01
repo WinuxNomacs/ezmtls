@@ -290,3 +290,12 @@ def test_a_token_presented_for_another_name_is_rejected_and_stays_usable(ca: Cer
     with pytest.raises(TokenRejectedError, match="not for this name"):
         ca.enroll(token, _csr(), name="device-2")
     assert ca.enroll(token, _csr(), name="device-1").name == "device-1"
+
+
+def test_renewal_with_the_same_key_is_allowed_when_the_ca_is_told_to(ca: CertificateAuthority):
+    key = ec.generate_private_key(ec.SECP256R1())
+    token = ca.create_token("tpm-device", "client", days=5)  # key in hardware: it cannot change
+    old = ca.enroll(token, _csr(key=key))
+    renewed = _renew(ca, old, _csr(key=key), window_days=15, allow_same_key=True)
+    assert renewed.serial != old.serial
+    assert load_cert(renewed.cert_path).public_key() == key.public_key()

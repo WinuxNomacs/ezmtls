@@ -38,6 +38,8 @@ class ServiceConfig:
     """Clients may renew within this many days of expiry."""
     revoke_on_renew: bool = False
     """Revoke the old certificate when a client renews (default: let it expire)."""
+    allow_same_key_renewal: bool = False
+    """Let a client renew with its current key (keys in hardware), on /renew and EST."""
     crl_days: int = 30
     """Lifetime of each published intermediate CRL."""
     crl_check_interval: float = 3600.0

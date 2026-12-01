@@ -231,3 +231,39 @@ def test_serverkeygen_with_a_certificate_gives_it_a_new_key(
     key, cert = _server_key_parts(response)
     assert cert.public_key() == key.public_key()
     assert cert.serial_number != alice.serial
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_simplereenroll_with_the_same_key_follows_the_service_setting(
+    ca: CertificateAuthority, allowed: bool
+):
+    ca.issue_server("ca-service", ["127.0.0.1"])
+    key = _key()
+    token = ca.create_token("tpm-device", "client", days=5)
+    device = ca.enroll(token, _csr_pem(key))
+    runner = make_runner(ca, public_tls_cert="ca-service", allow_same_key_renewal=allowed)
+    with RunningService(runner) as service, _http(ca, service, None) as anonymous:
+        assert anonymous.get(f"{EST}/cacerts").status_code == 200
+        ctx = tls.client_context(
+            device.fullchain_path, _write_key(device, key), ca=ca.root_cert_path
+        )
+        with httpx.Client(base_url=service.public_url, verify=ctx, timeout=10) as http:
+            response = http.post(f"{EST}/simplereenroll", content=_csr(key))
+    assert response.status_code == (200 if allowed else 403), response.text
+
+
+def _csr_pem(key: ec.EllipticCurvePrivateKey) -> bytes:
+    der = base64.b64decode(b"".join(_csr(key).split()))
+    return x509.load_der_x509_csr(der).public_bytes(serialization.Encoding.PEM)
+
+
+def _write_key(device: IssuedCertificate, key: ec.EllipticCurvePrivateKey) -> str:
+    path = device.folder / "device-key.pem"
+    path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return str(path)

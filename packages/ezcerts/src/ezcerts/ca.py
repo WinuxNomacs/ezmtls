@@ -711,18 +711,25 @@ class CertificateAuthority:
         fingerprint_sha256: str,
         window_days: float,
         revoke_old: bool = False,
+        allow_same_key: bool = False,
     ) -> IssuedCertificate:
         """Renew the certificate with this serial for a new key, under the renewal policy.
 
         Used by the service for a client authenticated with its current certificate, whose SHA-256
         fingerprint (of the DER) must match the stored certificate: a serial alone is not proof.
         Refused unless the certificate is the current one of its name, unrevoked, unexpired, within
-        `window_days` of expiry, not an admin certificate, and the CSR holds a different key. Names
-        and lifetime are kept; the CSR's names are ignored.
+        `window_days` of expiry, not an admin certificate, and the CSR holds a different key
+        (unless `allow_same_key`: for keys in hardware, RFC 7030's "renewal"). Names and lifetime
+        are kept; the CSR's names are ignored.
         """
         csr = _x509.load_csr(csr_pem)
         return self._renew(
-            serial, csr.public_key(), fingerprint_sha256, window_days, revoke_old=revoke_old
+            serial,
+            csr.public_key(),
+            fingerprint_sha256,
+            window_days,
+            revoke_old=revoke_old,
+            allow_same_key=allow_same_key,
         )
 
     @_locked
@@ -746,6 +753,7 @@ class CertificateAuthority:
         window_days: float,
         *,
         revoke_old: bool,
+        allow_same_key: bool = False,
     ) -> IssuedCertificate:
         self._signing_key()
         old = self._inventory.by_serial(serial)
@@ -778,8 +786,11 @@ class CertificateAuthority:
             new_public: CertificatePublicKeyTypes = key.public_key()
         else:
             new_public = public_key
-        if current.public_key() == new_public:
-            raise RenewalRefusedError("the renewal request must use a new key")
+        if current.public_key() == new_public and not allow_same_key:
+            raise RenewalRefusedError(
+                "the renewal request must use a new key (this CA service does not allow renewing"
+                " with the same key)"
+            )
         profile = Profile(old.profile)
         general = [_x509.general_name(s) for s in old.sans]
         cert = self._build_leaf(
