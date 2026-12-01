@@ -3,21 +3,24 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Docs for the three packages, ezmtls-server and EST.**
+1. **API review for 1.0** (all three packages).
 
 ### Then
-2. **API review for 1.0** (all three packages).
-3. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+2. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-4. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+3. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-5. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+4. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **Docs for the three packages (2026-12-01)** - written along with each phase (install, home page,
+  guides for the CA service, clients, nginx, ezmtls-server, EST, security notes, READMEs); this phase
+  added `docs/guides/devices.md` (token, EST enrollment, renewal, CRL checks, revoking, other EST
+  clients), linked from getting started, and audited the pages for stale statements (none left).
 - **Client-side CRL checking (2026-12-01)** - `client_context(crl=...)` in `ezmtls/tls.py`;
   `packages/ezmtls/src/ezmtls/crl.py` (`CRLCache`, `CRLError`); CLI `ezmtls crl fetch`, `ezmtls connect
   --crl`. The user's decision: `on_stale="fail" | "allow"`, fail closed by default. Claude's calls: the

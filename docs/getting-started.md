@@ -82,4 +82,7 @@ Stop the server with Ctrl+C.
 - [The CA](guides/ca.md): lifetimes, renewal, name constraints and the CRL schedule.
 - [Clients](guides/clients.md): contexts for httpx, aiohttp, requests and asyncio, and checking clients in
   your own server.
+- [Devices](guides/devices.md): devices that enroll with a one-time token, renew themselves, and check
+  servers against the CA's CRLs.
+- [Receiving mTLS directly](guides/server.md): ezmtls-server, when nothing can sit in front of your app.
 - [nginx in front of your app](guides/nginx.md): the production setup.
