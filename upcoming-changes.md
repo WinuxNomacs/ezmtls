@@ -18,7 +18,9 @@
    "ezmtls-server" below). Not yet planned with the user.
 8. **Client-side automatic renewal** (the server half is in the CA service).
 9. **EST compatibility** for the service, if wanted (see "CA service" below).
-10. **Go client library** - its own repository, not this one.
+10. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
+    to this one, approached only once the Python release is feature complete. How to manage the repos and
+    sessions is to be discussed then.
 
 ### Done
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
@@ -63,7 +65,8 @@ library and from the CLI.
   gets a docs mention as the path for larger setups.
 - Old dev keys deleted, not purged from history (they were only test keys). Tests generate keys at runtime;
   no key material is committed.
-- Go: a separate repository later. Python first.
+- Go (and, requested 2026-11-30, Rust): separate projects later, once the Python release is feature
+  complete.
 - Revocation: short-lived certificates by default plus a CRL. Duration is never enforced: the developer decides.
 - bash/ and cfssl/ scripts deleted.
 - Python >= 3.12 supported (oldest available here for testing); development on 3.14 (latest stable; 3.15 only rc1 on 2026-11-30).
@@ -661,7 +664,8 @@ mounts; passphrases never on command lines or printed; workflow permissions mini
 Request (new.md): "a simple, yet hardened module known as ezmtls-server that allows for simple setup of
 a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make clear
 that it's only recommended for use behind a properly configured firewall or trusted network where unable
-to use [a reverse proxy] such as nginx."
+to use [a reverse proxy] such as nginx. The idea is to be the coded server side of ezmtls when developers
+must use python code to serve mtls connections directly."
 
 Builds on: `tls.server_context` / `ReloadableServerContext` (mTLS, CRL reload, no session tickets),
 `peer_identity`, the service runner's hardening (bound sockets, supervised tasks, signals, graceful stop,
