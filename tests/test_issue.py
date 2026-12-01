@@ -384,3 +384,30 @@ def test_exporting_an_encrypted_key_with_the_wrong_passphrase_fails_clearly(
     ca.issue_client("alice", key_passphrase="right")
     with pytest.raises(BadPassphraseError):
         ca.export("alice", key_passphrase="wrong")
+
+
+@pytest.mark.parametrize("name", ["web.", "web..", "nul", "CON", "com1", "lpt9.pem", "aux.txt"])
+def test_names_windows_cannot_store_as_their_own_folder_are_refused(
+    ca: CertificateAuthority, name: str
+):
+    from ezmtls.errors import InvalidNameError
+
+    with pytest.raises(InvalidNameError):
+        ca.issue_client(name)
+
+
+def test_a_name_differing_from_an_existing_one_only_in_case_is_refused(ca: CertificateAuthority):
+    from ezmtls.errors import NameInUseError
+
+    bob = ca.issue_client("bob")
+    with pytest.raises(NameInUseError, match="only in case"):
+        ca.issue_client("Bob")
+    assert load_cert(ca.get("bob").cert_path).serial_number == bob.serial  # files untouched
+
+
+@pytest.mark.parametrize("reason", ["remove_from_crl", "certificate_hold", "made_up"])
+def test_only_the_documented_revocation_reasons_are_accepted(ca: CertificateAuthority, reason: str):
+    ca.issue_client("alice")
+    with pytest.raises(EzmtlsError, match="revocation reason"):
+        ca.revoke("alice", reason=reason)  # type: ignore[arg-type]
+    assert not ca.get("alice").revoked

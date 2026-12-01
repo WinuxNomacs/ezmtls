@@ -253,6 +253,15 @@ class Inventory:
             raise LookupError(f"serial {serial:x} is not in the inventory")
         return record
 
+    def name_ignoring_case(self, name: str) -> str | None:
+        """Another stored name equal to `name` when case is ignored (folders on Windows and
+        macOS ignore case), or None."""
+        row = self._conn.execute(
+            "SELECT name FROM certificates WHERE lower(name) = lower(?) AND name != ? LIMIT 1",
+            (name, name),
+        ).fetchone()
+        return str(row[0]) if row else None
+
     def name_exists(self, name: str) -> bool:
         row = self._conn.execute("SELECT 1 FROM certificates WHERE name = ?", (name,)).fetchone()
         return row is not None
