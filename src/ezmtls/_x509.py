@@ -100,7 +100,9 @@ def load_key(pem: bytes, passphrase: str | bytes | None, what: str) -> PrivateKe
         raise EzmtlsError(f"the {what} is not encrypted but a passphrase was given") from exc
     except ValueError as exc:
         if password is None:
-            raise EzmtlsError(f"the {what} could not be read: {exc}") from exc
+            raise EzmtlsError(
+                f"the {what} could not be read: it is not a PEM private key, or it is damaged"
+            ) from exc
         raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
 
 
@@ -164,7 +166,11 @@ def parse_san(value: str) -> x509.GeneralName:
     try:
         return x509.DNSName(text.lower())
     except ValueError as exc:
-        raise EzmtlsError(f"not a valid DNS name or IP address: {value!r} ({exc})") from exc
+        if not value.isascii():
+            raise EzmtlsError(
+                f"{value!r}: write international domain names in their punycode form (xn--...)"
+            ) from exc
+        raise EzmtlsError(f"not a valid DNS name or IP address: {value!r}") from exc
 
 
 def san_to_str(name: x509.GeneralName) -> str:
@@ -419,7 +425,7 @@ def load_csr(pem: bytes) -> x509.CertificateSigningRequest:
     try:
         csr = x509.load_pem_x509_csr(pem)
     except ValueError as exc:
-        raise EzmtlsError(f"not a PEM certificate signing request: {exc}") from exc
+        raise EzmtlsError("not a PEM certificate signing request (or it is damaged)") from exc
     if not csr.is_signature_valid:
         raise EzmtlsError("the certificate signing request's signature is invalid")
     check_public_key(csr.public_key())

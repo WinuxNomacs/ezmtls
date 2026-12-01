@@ -320,7 +320,7 @@ def test_revoking_needs_the_ca_passphrase(ca: CertificateAuthority):
 
 @pytest.mark.parametrize("bad", ["", "two words", "a/b", "éxample.com", "10.0.0.0/8"])
 def test_values_that_are_neither_dns_names_nor_ips_are_refused(ca: CertificateAuthority, bad: str):
-    with pytest.raises(EzmtlsError, match="not a valid DNS name or IP"):
+    with pytest.raises(EzmtlsError, match="not a valid DNS name or IP|punycode"):
         ca.issue_server("web", [bad])
     assert ca.list() == []
 
@@ -456,3 +456,14 @@ def test_a_single_string_for_sans_is_refused_not_split_into_letters(ca: Certific
         ca.issue_client("alice", sans="a.example")  # type: ignore[arg-type]
     with pytest.raises(EzmtlsError, match="list"):
         ca.create_token("dev", "server", sans="a.example")  # type: ignore[arg-type]
+
+
+def test_messages_do_not_carry_the_crypto_library_s_internals(ca: CertificateAuthority):
+    with pytest.raises(EzmtlsError) as csr_error:
+        ca.sign_csr("x", b"-----BEGIN CERTIFICATE REQUEST-----\nbroken", "client")
+    with pytest.raises(EzmtlsError) as idn_error:
+        ca.issue_server("y", ["b\u00fccher.example"])
+    for error in (csr_error, idn_error):
+        assert "cryptography.io" not in str(error.value)
+        assert "A-label string" not in str(error.value)
+    assert "punycode" in str(idn_error.value)
