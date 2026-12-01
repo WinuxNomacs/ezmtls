@@ -174,6 +174,8 @@ it fresh.
 
 Session tickets are off: a resumed session skips certificate and CRL checks, so a client
 revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
+For the same reason TLS 1.3 is the minimum when client certificates are required: TLS 1.2 also
+resumes through a server session cache that Python's ssl module cannot turn off (nginx can).
 
 ## `ezmtls.requests_adapter`
 

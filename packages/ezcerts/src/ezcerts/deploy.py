@@ -121,6 +121,9 @@ def nginx_site(site: Site) -> str:
     ssl_certificate     {cert}/fullchain.pem;
     ssl_certificate_key {cert}/key.pem;
     ssl_protocols       TLSv1.3;
+    # A resumed session skips the client certificate and CRL checks: a revoked client would get back in.
+    ssl_session_tickets off;
+    ssl_session_cache   off;
 
     # Client certificates: issued under this CA, checked against its CRLs (both CAs, nearest first).
     ssl_client_certificate {public}/chain.pem;

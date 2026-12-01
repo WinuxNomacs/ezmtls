@@ -912,6 +912,16 @@ not where the CA API lives: the CA service stays behind nginx, a firewall, or on
   - Renewal: authenticated with the client certificate.
 - **EST TLS:** TLS 1.3 by default. An explicit opt-in lowers the CA service's listener to TLS 1.2, for
   libest-based devices.
+  - **Revised 2026-12-01 (user): nginx only.** Tested: with TLS 1.2 a revoked client resumes an
+    earlier session on a Python server, even after the CRL reloads (OpenSSL looks sessions up in the
+    listener's original context's cache, which Python's ssl module cannot turn off; disabling tickets
+    is not enough). So TLS 1.2 is offered only by nginx in front of the CA service (`ezcerts nginx
+    --ca-min-tls 1.2`); `ezmtls.tls.server_context` refuses a minimum below TLS 1.3 when it requires
+    client certificates (this closed the same hole for any library user passing TLSv1_2), and the
+    generated nginx config turns session tickets and the session cache off everywhere.
+  - Consequence: proof-of-possession (tls-unique in challengePassword) can never be verified (direct
+    mode is TLS 1.3, which has no tls-unique; behind nginx the service does not see the TLS session),
+    so a CSR carrying challengePassword is refused with an explanation.
 - **EST client in ezmtls:** a Python EST client and CLI commands. It is also the base for client-side
   automatic renewal.
 

@@ -1,6 +1,7 @@
 """The generated nginx, compose and systemd files: content and safety (the docker test runs it)."""
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from ezcerts.deploy import (
     Site,
     ca_service_dockerfile,
     compose_files,
+    host_nginx_conf,
     nginx_site,
     systemd_files,
     write_deployment,
@@ -347,3 +349,14 @@ def test_the_ca_service_image_installs_every_given_wheel_with_the_server_extra_o
     assert '"ezcerts[server]==' in only_client  # ezcerts itself still comes from PyPI
     with pytest.raises(EzmtlsError, match="wheel"):
         ca_service_dockerfile(("evil; rm -rf /.whl",))
+
+
+def test_nginx_never_resumes_tls_sessions(ca: CertificateAuthority, deployment: Deployment):
+    # A resumed session skips the client certificate and CRL checks (a revoked client gets back in).
+    for conf in (
+        compose_files(ca, deployment)["nginx/conf.d/ezcerts.conf"],
+        host_nginx_conf(ca, deployment),
+    ):
+        servers = conf.count("server {")
+        assert len(re.findall(r"ssl_session_tickets\s+off;", conf)) == servers
+        assert len(re.findall(r"ssl_session_cache\s+off;", conf)) == servers
