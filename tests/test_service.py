@@ -420,6 +420,42 @@ def _crl_next_update(http: httpx.Client) -> dt.datetime:
     return dt.datetime.fromisoformat(http.get("/health").json()["crl_next_update"])
 
 
+@pytest.mark.parametrize(
+    ("days_left", "status", "state"), [(20, 200, "degraded"), (0.5, 503, "failing")]
+)
+def test_health_warns_before_the_root_crl_expires_and_fails_when_it_does(
+    tmp_path: Path, days_left: float, status: int, state: str
+):
+    import math
+
+    ca = CA.init(
+        tmp_path / "ca",
+        "Root CRL",
+        root_passphrase="root passphrase for tests",
+        ca_passphrase=CA_PASS,
+        root_crl_days=max(1, math.ceil(days_left)),
+    )
+    try:
+        if days_left < 1:  # shorten it below a day by publishing with a past "now"
+            from ezmtls import _x509
+
+            real = _x509.now
+            _x509.now = lambda: real() - dt.timedelta(hours=12)  # type: ignore[assignment]
+            try:
+                ca.crl(root_passphrase="root passphrase for tests", root_days=1)
+            finally:
+                _x509.now = real  # type: ignore[assignment]
+        with RunningService(make_runner(ca)) as running:
+            response = httpx.get(f"{running.public_url}/health", timeout=10)
+        assert response.status_code == status
+        body = response.json()
+        assert body["status"] == state
+        assert body["root_crl_next_update"] is not None
+        assert "ezmtls crl --with-root" in body["root_crl_hint"]
+    finally:
+        ca.close()
+
+
 def test_a_crl_close_to_expiry_is_republished_automatically(
     ca: CertificateAuthority, http: httpx.Client
 ):
