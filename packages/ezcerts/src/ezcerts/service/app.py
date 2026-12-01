@@ -6,6 +6,11 @@ Public app (behind nginx, or serving mTLS itself in development):
     POST /enroll      Authorization: Bearer <token>, body: PEM CSR -> PEM certificate + chain
     POST /renew       client certificate required, body: PEM CSR   -> PEM certificate + chain
     GET|POST /whoami  client certificate required -> JSON: the identity that reached the app
+    /.well-known/est/[<label>/]<operation>                EST (RFC 7030), see `est.py`:
+        GET  cacerts, csrattrs                            no authentication
+        POST simpleenroll    Authorization: Basic <name>:<token>, body: base64 DER CSR
+        POST simplereenroll  client certificate required, body: base64 DER CSR
+        POST serverkeygen    either of the above; the CA generates the key
 
 Admin app (loopback only, admin client certificate required):
     GET  /admin/certificates[?all=1]
@@ -45,7 +50,9 @@ from ezcerts.errors import (
     TokenRejectedError,
     UnknownCertificateError,
 )
+from ezcerts.service import est
 from ezcerts.service.core import CAService
+from ezmtls import _x509
 from ezmtls._files import read_bytes
 from ezmtls.errors import (
     BadPassphraseError,
@@ -297,6 +304,61 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
             }
         )
 
+    async def est_operation(request: Request) -> Response:
+        op = cast(str, request.path_params["op"])
+        label = cast(str | None, request.path_params.get("label"))
+        if op not in est.OPERATIONS or label in est.OPERATIONS:
+            raise HTTPException(404, f"no EST operation {op!r} here")
+        reads = op in ("cacerts", "csrattrs")
+        if reads != (request.method == "GET"):
+            raise HTTPException(405, f"EST {op} takes {'GET' if reads else 'POST'}")
+        base64_body = {"Content-Transfer-Encoding": "base64"}
+        if op == "cacerts":
+            certs = est.certs_only([ca.ca_cert, ca.root_cert])
+            return Response(certs, media_type=est.CACERTS, headers=base64_body)
+        if op == "csrattrs":
+            return Response(est.csr_attributes(), media_type=est.CSRATTRS, headers=base64_body)
+        csr = est.csr_pem(await _body(request, service))
+        credentials = est.basic_credentials(request.headers.get("authorization", ""))
+        challenge = {"WWW-Authenticate": 'Basic realm="ezcerts enrollment"'}
+        try:
+            if op == "simpleenroll":
+                if credentials is None:
+                    raise HTTPException(
+                        401, "send the name and enrollment token as HTTP Basic credentials",
+                        headers=challenge,
+                    )  # fmt: skip
+                user, token = credentials
+                issued = await service.call(service.ca.enroll, token, csr, name=user)
+            elif op == "simplereenroll":
+                who = identity(request)
+                issued = await service.call(
+                    service.ca.renew_with_csr, who.serial, csr,
+                    fingerprint_sha256=who.fingerprint_sha256,
+                    window_days=service.config.renew_window_days,
+                    revoke_old=service.config.revoke_on_renew,
+                )  # fmt: skip
+            elif credentials is not None:  # serverkeygen, first enrollment
+                user, token = credentials
+                issued = await service.call(service.ca.enroll_with_server_key, token, name=user)
+            else:  # serverkeygen, a new key for a current certificate
+                who = identity(request)
+                issued = await service.call(
+                    service.ca.renew_with_server_key, who.serial,
+                    fingerprint_sha256=who.fingerprint_sha256,
+                    window_days=service.config.renew_window_days,
+                    revoke_old=service.config.revoke_on_renew,
+                )  # fmt: skip
+        except TokenRejectedError as exc:
+            raise HTTPException(401, str(exc), headers=challenge) from exc
+        cert = x509.load_pem_x509_certificate(await asyncio.to_thread(read_bytes, issued.cert_path))
+        log.info("EST %s: %s certificate %r", op, issued.profile.value, issued.name)
+        if op != "serverkeygen":
+            return Response(est.certs_only([cert]), media_type=est.CERTS_ONLY, headers=base64_body)
+        key = _x509.load_key(await asyncio.to_thread(read_bytes, issued.key_path), None, "new key")
+        body, content_type = est.server_key_response(key, cert)
+        return Response(body, media_type=content_type)
+
     ca = service.ca
     routes = [
         Route("/ca.crt", file_route(lambda: ca.root_cert_path)),
@@ -308,6 +370,8 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
         Route("/enroll", enroll, methods=["POST"]),
         Route("/renew", renew, methods=["POST"]),
         Route("/whoami", whoami, methods=["GET", "POST"]),
+        Route("/.well-known/est/{op}", est_operation, methods=["GET", "POST"]),
+        Route("/.well-known/est/{label}/{op}", est_operation, methods=["GET", "POST"]),
     ]
     return Starlette(routes=routes, exception_handlers=_HANDLERS, middleware=_MIDDLEWARE)
 
