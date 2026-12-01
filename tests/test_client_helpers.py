@@ -273,3 +273,20 @@ def test_a_failed_reload_keeps_the_previous_context(ca: CertificateAuthority, tm
     with pytest.raises(EzmtlsError, match="no usable CRL"):
         reloadable.reload()
     assert handshake(reloadable.context, client_context(ca.root_cert_path, alice)).ok
+
+
+def test_missing_files_given_to_the_tls_helpers_are_named(ca: CertificateAuthority, tmp_path: Path):
+    alice = ca.issue_client("alice")
+    missing = tmp_path / "nope.pem"
+    with pytest.raises(EzmtlsError, match="nope.pem"):
+        tls.client_context(missing, ca=ca.root_cert_path)
+    with pytest.raises(EzmtlsError, match="nope.pem"):
+        tls.client_context(alice.fullchain_path, missing, ca=ca.root_cert_path)
+    headers = {
+        "X-SSL-Client-Verify": "SUCCESS",
+        "X-SSL-Client-Cert": quote(alice.cert_path.read_text()),
+    }
+    with pytest.raises(EzmtlsError, match="nope.pem"):
+        tls.peer_identity_from_headers(headers, "127.0.0.1", ca=missing)
+    with pytest.raises(EzmtlsError, match="no CA certificate"):
+        tls.peer_identity_from_headers(headers, "127.0.0.1", ca=alice.key_path)

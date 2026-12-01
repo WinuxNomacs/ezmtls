@@ -46,6 +46,10 @@ class _Group(click.Group):
             return super().invoke(ctx)
         except EzmtlsError as exc:
             raise click.ClickException(str(exc)) from exc
+        except OSError as exc:
+            # A file that cannot be read or written: say which and why, not a traceback.
+            where = f"{exc.filename}: " if exc.filename else ""
+            raise click.ClickException(f"{where}{exc.strerror or exc}") from exc
 
 
 # Top-level help lists the commands in the order they are used, under these headings.
