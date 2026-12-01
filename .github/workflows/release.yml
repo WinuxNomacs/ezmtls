@@ -1,13 +1,20 @@
-# Publishes ezmtls to PyPI when a version tag (v0.1.0, ...) is pushed. Run by hand
-# (Actions > Release > Run workflow) it publishes to TestPyPI instead: the rehearsal.
+# Publishes one package to PyPI when its version tag is pushed: ezmtls-v1.0.0, ezcerts-v1.0.0 or
+# ezmtls-server-v1.0.0. Run by hand (Actions > Release > Run workflow, pick the package) it publishes
+# to TestPyPI instead: the rehearsal.
 # Trusted publishing (OIDC): no API token is stored anywhere. Actions are pinned by commit.
-# A tag publishes only if it names a commit on main and equals the package version.
+# A tag publishes only if it names a commit on main and equals that package's version.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["ezmtls-v*", "ezcerts-v*", "ezmtls-server-v*"]
   workflow_dispatch:
+    inputs:
+      package:
+        description: Package to publish to TestPyPI
+        required: true
+        type: choice
+        options: [ezmtls, ezcerts, ezmtls-server]
 
 permissions:
   contents: read
@@ -16,6 +23,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      package: ${{ steps.package.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +34,18 @@ jobs:
         with:
           version: "0.12.3" # the uv that made uv.lock; setup-uv bundles its checksum
           require-checksums: "true"
+      - name: Which package
+        id: package
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ inputs.package }}
+        run: |
+          if [ "$EVENT" = "push" ]; then name="${GITHUB_REF_NAME%-v*}"; else name="$INPUT"; fi
+          case "$name" in
+            ezmtls|ezcerts|ezmtls-server) ;;
+            *) echo "not a package of this repo: $name" >&2; exit 1 ;;
+          esac
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: The tagged commit is on main
         if: github.event_name == 'push'
         run: |
@@ -34,17 +55,22 @@ jobs:
           fi
       - name: The tag matches the package version
         if: github.event_name == 'push'
+        env:
+          PACKAGE: ${{ steps.package.outputs.name }}
         run: |
-          version="$(uv version --short)"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME does not match the package version $version" >&2
+          version="$(uv version --short --package "$PACKAGE")"
+          if [ "$PACKAGE-v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match $PACKAGE's version $version" >&2
             exit 1
           fi
       - run: uv sync --locked
       - run: uv run pytest
       - run: uv run ruff check .
       - run: uv run pyright
-      - run: uv build
+      - name: Build
+        env:
+          PACKAGE: ${{ steps.package.outputs.name }}
+        run: uv build --package "$PACKAGE" --out-dir dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -58,7 +84,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: pypi
-      url: https://pypi.org/project/ezmtls/
+      url: https://pypi.org/project/${{ needs.build.outputs.package }}/
     permissions:
       id-token: write
     steps:
@@ -75,7 +101,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: testpypi
-      url: https://test.pypi.org/project/ezmtls/
+      url: https://test.pypi.org/project/${{ needs.build.outputs.package }}/
     permissions:
       id-token: write
     steps:

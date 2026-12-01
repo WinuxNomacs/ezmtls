@@ -2,16 +2,313 @@
 
 # API reference
 
-The public API: everything each module lists in `__all__`. The `ezmtls` package itself re-exports `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.
+The public API: everything each module lists in `__all__`, client side (`ezmtls`) first, then the CA (`ezcerts`). The `ezcerts` package itself re-exports `CertificateAuthority`, `IssuedCertificate`, `Profile` and `RevocationReason`.
 
-## `ezmtls.ca`
+## `ezmtls.tls`
+
+Ready-made mTLS contexts for clients and servers, and reading who the peer is.
+
+Everything here uses the standard library `ssl` module, so the contexts work with httpx
+(`verify=ctx`), aiohttp (`ssl=ctx`), asyncio streams (`ssl=ctx`) and anything else that accepts an
+`ssl.SSLContext`. For requests, see `ezmtls.requests_adapter`.
+
+### `CLIENT_CERT_HEADER`
+
+```python
+CLIENT_CERT_HEADER = 'X-SSL-Client-Cert'
+```
+
+### `CLIENT_VERIFY_HEADER`
+
+```python
+CLIENT_VERIFY_HEADER = 'X-SSL-Client-Verify'
+```
+
+### `DEFAULT_TRUSTED_PROXIES`
+
+```python
+DEFAULT_TRUSTED_PROXIES = ('127.0.0.1/32', '::1/128')
+```
+
+### `PROXY_SECRET_HEADER`
+
+```python
+PROXY_SECRET_HEADER = 'X-Ezmtls-Proxy-Secret'
+```
+
+### `PeerIdentity`
+
+```python
+class PeerIdentity(
+    name: str | None,
+    role: PeerRole | None,
+    subject: str,
+    serial: int,
+    sans: tuple[str, ...],
+    not_after: dt.datetime,
+    fingerprint_sha256: str,
+)
+```
+
+Who is on the other end, from their verified certificate.
+
+#### `from_certificate`
+
+```python
+@classmethod
+def from_certificate(cert: x509.Certificate) -> PeerIdentity
+```
+
+### `PeerRole`
+
+```python
+PeerRole = Literal['client', 'admin']
+```
+
+### `ReloadableServerContext`
+
+```python
+class ReloadableServerContext(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    crl: StrPath | None = None,
+    key_passphrase: Passphrase | None = None,
+    require_client_cert: bool = True,
+    minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
+)
+```
+
+A server context whose certificate and CRL can be reloaded while the server keeps running.
+
+Hand `context` to the server once. After a new CRL is published (or the certificate renewed),
+call `reload()`: new handshakes use the fresh files; open connections are not affected. This
+works by switching each new connection to the latest context in the TLS server-name callback,
+which runs for every handshake, with or without SNI.
+
+#### `reload`
+
+```python
+def reload() -> None
+```
+
+Load the files again. If that fails, the previous context stays in use and the error
+is raised.
+
+### `client_context`
+
+```python
+def client_context(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    key_passphrase: Passphrase | None = None,
+    minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
+) -> ssl.SSLContext
+```
+
+An SSL context that presents a client certificate and trusts only `ca`.
+
+`cert` may be:
+- the single file written by `ezmtls export` (private key, certificate and intermediate),
+- a certificate chain (`fullchain.pem`) with its private key in `key`,
+- a PKCS#12 file (`.p12` / `.pfx`), unlocked with `key_passphrase`.
+
+Server hostnames are checked; only certificates issued under `ca` are accepted.
+
+### `peer_identity`
+
+```python
+def peer_identity(conn: ssl.SSLSocket | ssl.SSLObject) -> PeerIdentity
+```
+
+The verified peer of a TLS connection made with `server_context` (or `client_context`).
+
+### `peer_identity_from_headers`
+
+```python
+def peer_identity_from_headers(
+    headers: Mapping[str, str],
+    peer_address: str,
+    *,
+    trusted_proxies: Iterable[str] = ('127.0.0.1/32', '::1/128'),
+    ca: StrPath | None = None,
+    proxy_secret: str | None = None,
+) -> PeerIdentity
+```
+
+The client identity forwarded by nginx in front of this application.
+
+The headers are only believed when the connection comes from a trusted proxy address
+(loopback by default): anyone reaching the application directly could forge them. On a shared
+host every local process connects from loopback, so pass `proxy_secret` too (the secret
+`ezmtls nginx` generated for your app): the request must then carry it in
+`X-Ezmtls-Proxy-Secret`, which only nginx sets. With `ca` (the CA's
+`intermediate/chain.pem`), the forwarded certificate must also chain to that CA (revocation
+is left to nginx).
+
+### `server_context`
+
+```python
+def server_context(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    crl: StrPath | None = None,
+    key_passphrase: Passphrase | None = None,
+    require_client_cert: bool = True,
+    minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
+) -> ssl.SSLContext
+```
+
+An SSL context for a server that requires client certificates issued under `ca`.
+
+With `crl` (the CA's `crl-bundle.pem`), revocation is checked for every certificate in the
+client's chain, as nginx does with `ssl_crl`. An expired CRL makes every handshake fail, so keep
+it fresh.
+
+Session tickets are off: a resumed session skips certificate and CRL checks, so a client
+revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
+
+## `ezmtls.requests_adapter`
+
+mTLS for the requests library, which cannot take an `ssl.SSLContext` directly.
+
+Importing this module imports requests; ezmtls itself does not depend on it:
+
+    import requests
+    from ezmtls.requests_adapter import MTLSAdapter
+    from ezmtls.tls import client_context
+
+    session = requests.Session()
+    session.mount("https://", MTLSAdapter(client_context("alice.pem", ca="ca.crt")))
+    session.get("https://api.internal/")
+
+### `MTLSAdapter`
+
+```python
+class MTLSAdapter(ssl_context: ssl.SSLContext, **kwargs: Any)
+```
+
+An HTTPAdapter whose connections use the given SSL context for every request.
+
+The context decides everything: trust (only its CAs; requests' certifi bundle, `verify=` and
+`REQUESTS_CA_BUNDLE` are ignored, and `verify=False` cannot turn verification off) and the
+client certificate (`cert=` is refused rather than silently ignored).
+
+## `ezmtls.probe`
+
+Connect to an mTLS endpoint and report what happened (used by `ezmtls connect`).
+
+### `ProbeResult`
+
+```python
+class ProbeResult(
+    host: str,
+    port: int,
+    address: str,
+    tls_version: str,
+    cipher: str,
+    server: PeerIdentity,
+    http_status: str | None,
+    data: bytes,
+    closed_by_server: bool,
+)
+```
+
+ProbeResult(host: str, port: int, address: str, tls_version: str, cipher: str, server: ezmtls.tls.PeerIdentity, http_status: str | None, data: bytes, closed_by_server: bool)
+
+### `parse_target`
+
+```python
+def parse_target(target: str) -> tuple[str, int, str | None]
+```
+
+(host, port, path) where path is None for a raw TCP (host:port) target.
+
+### `probe`
+
+```python
+def probe(
+    target: str,
+    ctx: ssl.SSLContext,
+    *,
+    server_name: str | None = None,
+    timeout: float = 10.0,
+    read_limit: int = 65536,
+) -> ProbeResult
+```
+
+Connect with `ctx` (normally from `client_context`), make one request, report the result.
+
+For https:// targets a GET is sent and the response read. For host:port targets nothing is
+sent; whatever the server sends first within a short wait is returned.
+
+## `ezmtls.errors`
+
+Exceptions raised by ezmtls. All derive from EzmtlsError, so callers can catch one type.
+
+ezcerts and ezmtls-server derive their errors from EzmtlsError too.
+
+### `BadPassphraseError`
+
+```python
+class BadPassphraseError(EzmtlsError)
+```
+
+A key could not be unlocked with the passphrase given.
+
+### `EzmtlsError`
+
+```python
+class EzmtlsError(Exception)
+```
+
+Base class for every error the ezmtls packages raise on purpose.
+
+### `PassphraseRequiredError`
+
+```python
+class PassphraseRequiredError(EzmtlsError)
+```
+
+An operation needs a passphrase (to encrypt or to unlock a key) and none was given.
+
+### `PeerNotVerifiedError`
+
+```python
+class PeerNotVerifiedError(EzmtlsError)
+```
+
+The peer did not present a verified client certificate.
+
+### `ProbeError`
+
+```python
+class ProbeError(EzmtlsError)
+```
+
+`connect`/`probe`: the connection or TLS handshake failed; the message says why.
+
+### `UntrustedProxyError`
+
+```python
+class UntrustedProxyError(EzmtlsError)
+```
+
+Identity headers came from an address that is not a trusted proxy (could be forged).
+
+## `ezcerts.ca`
 
 A small two-tier certificate authority kept in one folder (the CA home).
 
 Layout of a CA home:
 
     .gitignore              "*": the folder is never committed by accident
-    .ezmtls.lock            held by every operation that changes the CA (see `ezmtls._lock`)
+    .ezcerts.lock            held by every operation that changes the CA (see `ezcerts._lock`)
     settings.json           choices made at `init` (the CRL base URL)
     inventory.sqlite3       every certificate issued, and which are revoked
     root/ca.crt             trust anchor: give this to clients and servers
@@ -57,8 +354,8 @@ def locked() -> AbstractContextManager[None]
 
 Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
 
-Every operation that changes the CA takes it anyway; other ezmtls processes using the same
-folder wait for it (see `ezmtls._lock`).
+Every operation that changes the CA takes it anyway; other ezcerts processes using the same
+folder wait for it (see `ezcerts._lock`).
 
 #### `init`
 
@@ -372,265 +669,16 @@ RevocationReason = Literal[
 ]
 ```
 
-## `ezmtls.tls`
-
-Ready-made mTLS contexts for clients and servers, and reading who the peer is.
-
-Everything here uses the standard library `ssl` module, so the contexts work with httpx
-(`verify=ctx`), aiohttp (`ssl=ctx`), asyncio streams (`ssl=ctx`) and anything else that accepts an
-`ssl.SSLContext`. For requests, see `ezmtls.requests_adapter`.
-
-### `CLIENT_CERT_HEADER`
-
-```python
-CLIENT_CERT_HEADER = 'X-SSL-Client-Cert'
-```
-
-### `CLIENT_VERIFY_HEADER`
-
-```python
-CLIENT_VERIFY_HEADER = 'X-SSL-Client-Verify'
-```
-
-### `DEFAULT_TRUSTED_PROXIES`
-
-```python
-DEFAULT_TRUSTED_PROXIES = ('127.0.0.1/32', '::1/128')
-```
-
-### `PROXY_SECRET_HEADER`
-
-```python
-PROXY_SECRET_HEADER = 'X-Ezmtls-Proxy-Secret'
-```
-
-### `PeerIdentity`
-
-```python
-class PeerIdentity(
-    name: str | None,
-    role: PeerRole | None,
-    subject: str,
-    serial: int,
-    sans: tuple[str, ...],
-    not_after: dt.datetime,
-    fingerprint_sha256: str,
-)
-```
-
-Who is on the other end, from their verified certificate.
-
-#### `from_certificate`
-
-```python
-@classmethod
-def from_certificate(cert: x509.Certificate) -> PeerIdentity
-```
-
-### `PeerRole`
-
-```python
-PeerRole = Literal['client', 'admin']
-```
-
-### `ReloadableServerContext`
-
-```python
-class ReloadableServerContext(
-    cert: StrPath,
-    key: StrPath | None = None,
-    *,
-    ca: StrPath,
-    crl: StrPath | None = None,
-    key_passphrase: Passphrase | None = None,
-    require_client_cert: bool = True,
-    minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
-)
-```
-
-A server context whose certificate and CRL can be reloaded while the server keeps running.
-
-Hand `context` to the server once. After a new CRL is published (or the certificate renewed),
-call `reload()`: new handshakes use the fresh files; open connections are not affected. This
-works by switching each new connection to the latest context in the TLS server-name callback,
-which runs for every handshake, with or without SNI.
-
-#### `reload`
-
-```python
-def reload() -> None
-```
-
-Load the files again. If that fails, the previous context stays in use and the error
-is raised.
-
-### `client_context`
-
-```python
-def client_context(
-    cert: StrPath,
-    key: StrPath | None = None,
-    *,
-    ca: StrPath,
-    key_passphrase: Passphrase | None = None,
-    minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
-) -> ssl.SSLContext
-```
-
-An SSL context that presents a client certificate and trusts only `ca`.
-
-`cert` may be:
-- the single file written by `ezmtls export` (private key, certificate and intermediate),
-- a certificate chain (`fullchain.pem`) with its private key in `key`,
-- a PKCS#12 file (`.p12` / `.pfx`), unlocked with `key_passphrase`.
-
-Server hostnames are checked; only certificates issued under `ca` are accepted.
-
-### `peer_identity`
-
-```python
-def peer_identity(conn: ssl.SSLSocket | ssl.SSLObject) -> PeerIdentity
-```
-
-The verified peer of a TLS connection made with `server_context` (or `client_context`).
-
-### `peer_identity_from_headers`
-
-```python
-def peer_identity_from_headers(
-    headers: Mapping[str, str],
-    peer_address: str,
-    *,
-    trusted_proxies: Iterable[str] = ('127.0.0.1/32', '::1/128'),
-    ca: StrPath | None = None,
-    proxy_secret: str | None = None,
-) -> PeerIdentity
-```
-
-The client identity forwarded by nginx in front of this application.
-
-The headers are only believed when the connection comes from a trusted proxy address
-(loopback by default): anyone reaching the application directly could forge them. On a shared
-host every local process connects from loopback, so pass `proxy_secret` too (the secret
-`ezmtls nginx` generated for your app): the request must then carry it in
-`X-Ezmtls-Proxy-Secret`, which only nginx sets. With `ca` (the CA's
-`intermediate/chain.pem`), the forwarded certificate must also chain to that CA (revocation
-is left to nginx).
-
-### `server_context`
-
-```python
-def server_context(
-    cert: StrPath,
-    key: StrPath | None = None,
-    *,
-    ca: StrPath,
-    crl: StrPath | None = None,
-    key_passphrase: Passphrase | None = None,
-    require_client_cert: bool = True,
-    minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
-) -> ssl.SSLContext
-```
-
-An SSL context for a server that requires client certificates issued under `ca`.
-
-With `crl` (the CA's `crl-bundle.pem`), revocation is checked for every certificate in the
-client's chain, as nginx does with `ssl_crl`. An expired CRL makes every handshake fail, so keep
-it fresh.
-
-Session tickets are off: a resumed session skips certificate and CRL checks, so a client
-revoked after its first handshake could otherwise keep resuming for the ticket's lifetime.
-
-## `ezmtls.requests_adapter`
-
-mTLS for the requests library, which cannot take an `ssl.SSLContext` directly.
-
-Importing this module imports requests; ezmtls itself does not depend on it:
-
-    import requests
-    from ezmtls.requests_adapter import MTLSAdapter
-    from ezmtls.tls import client_context
-
-    session = requests.Session()
-    session.mount("https://", MTLSAdapter(client_context("alice.pem", ca="ca.crt")))
-    session.get("https://api.internal/")
-
-### `MTLSAdapter`
-
-```python
-class MTLSAdapter(ssl_context: ssl.SSLContext, **kwargs: Any)
-```
-
-An HTTPAdapter whose connections use the given SSL context for every request.
-
-The context decides everything: trust (only its CAs; requests' certifi bundle, `verify=` and
-`REQUESTS_CA_BUNDLE` are ignored, and `verify=False` cannot turn verification off) and the
-client certificate (`cert=` is refused rather than silently ignored).
-
-## `ezmtls.probe`
-
-Connect to an mTLS endpoint and report what happened (used by `ezmtls connect`).
-
-### `ProbeResult`
-
-```python
-class ProbeResult(
-    host: str,
-    port: int,
-    address: str,
-    tls_version: str,
-    cipher: str,
-    server: PeerIdentity,
-    http_status: str | None,
-    data: bytes,
-    closed_by_server: bool,
-)
-```
-
-ProbeResult(host: str, port: int, address: str, tls_version: str, cipher: str, server: ezmtls.tls.PeerIdentity, http_status: str | None, data: bytes, closed_by_server: bool)
-
-### `parse_target`
-
-```python
-def parse_target(target: str) -> tuple[str, int, str | None]
-```
-
-(host, port, path) where path is None for a raw TCP (host:port) target.
-
-### `probe`
-
-```python
-def probe(
-    target: str,
-    ctx: ssl.SSLContext,
-    *,
-    server_name: str | None = None,
-    timeout: float = 10.0,
-    read_limit: int = 65536,
-) -> ProbeResult
-```
-
-Connect with `ctx` (normally from `client_context`), make one request, report the result.
-
-For https:// targets a GET is sent and the response read. For host:port targets nothing is
-sent; whatever the server sends first within a short wait is returned.
-
-## `ezmtls.errors`
-
-Exceptions raised by ezmtls. All derive from EzmtlsError, so callers can catch one type.
-
-### `BadPassphraseError`
-
-```python
-class BadPassphraseError(EzmtlsError)
-```
-
-A key could not be unlocked with the passphrase given.
+## `ezcerts.errors`
+
+Exceptions raised by ezcerts. All derive from EzcertsError, itself an
+`ezmtls.errors.EzmtlsError`, so callers can catch one type for every ezmtls package. Passphrase
+errors come from `ezmtls.errors`.
 
 ### `CABusyError`
 
 ```python
-class CABusyError(EzmtlsError)
+class CABusyError(EzcertsError)
 ```
 
 A CA operation did not finish in time (the CA service's worker is stuck): try again.
@@ -638,39 +686,39 @@ A CA operation did not finish in time (the CA service's worker is stuck): try ag
 ### `CAExistsError`
 
 ```python
-class CAExistsError(EzmtlsError)
+class CAExistsError(EzcertsError)
 ```
 
 `init` was asked to create a CA where one (or other files) already exists.
 
-### `CAStorageError`
-
-```python
-class CAStorageError(EzmtlsError)
-```
-
-The CA's files or inventory cannot be written right now (read-only, disk full).
-
 ### `CANotFoundError`
 
 ```python
-class CANotFoundError(EzmtlsError)
+class CANotFoundError(EzcertsError)
 ```
 
 The given home folder does not hold a CA.
 
-### `EzmtlsError`
+### `CAStorageError`
 
 ```python
-class EzmtlsError(Exception)
+class CAStorageError(EzcertsError)
 ```
 
-Base class for every error this package raises on purpose.
+The CA's files or inventory cannot be written right now (read-only, disk full).
+
+### `EzcertsError`
+
+```python
+class EzcertsError(EzmtlsError)
+```
+
+Base class for every error ezcerts raises on purpose.
 
 ### `InvalidNameError`
 
 ```python
-class InvalidNameError(EzmtlsError)
+class InvalidNameError(EzcertsError)
 ```
 
 A certificate name is not allowed (it is also used as a folder name).
@@ -678,7 +726,7 @@ A certificate name is not allowed (it is also used as a folder name).
 ### `NameInUseError`
 
 ```python
-class NameInUseError(EzmtlsError)
+class NameInUseError(EzcertsError)
 ```
 
 A certificate with this name already exists; renew it instead.
@@ -686,39 +734,15 @@ A certificate with this name already exists; renew it instead.
 ### `NameNotPermittedError`
 
 ```python
-class NameNotPermittedError(EzmtlsError)
+class NameNotPermittedError(EzcertsError)
 ```
 
 A subject alternative name falls outside the CA's name constraints.
 
-### `PassphraseRequiredError`
-
-```python
-class PassphraseRequiredError(EzmtlsError)
-```
-
-An operation needs a passphrase (to encrypt or to unlock a key) and none was given.
-
-### `PeerNotVerifiedError`
-
-```python
-class PeerNotVerifiedError(EzmtlsError)
-```
-
-The peer did not present a verified client certificate.
-
-### `ProbeError`
-
-```python
-class ProbeError(EzmtlsError)
-```
-
-`connect`/`probe`: the connection or TLS handshake failed; the message says why.
-
 ### `RenewalRefusedError`
 
 ```python
-class RenewalRefusedError(EzmtlsError)
+class RenewalRefusedError(EzcertsError)
 ```
 
 A renewal request does not meet the renewal policy (window, revocation, key reuse...).
@@ -726,7 +750,7 @@ A renewal request does not meet the renewal policy (window, revocation, key reus
 ### `TokenRejectedError`
 
 ```python
-class TokenRejectedError(EzmtlsError)
+class TokenRejectedError(EzcertsError)
 ```
 
 An enrollment token is unknown, already used or expired.
@@ -734,15 +758,7 @@ An enrollment token is unknown, already used or expired.
 ### `UnknownCertificateError`
 
 ```python
-class UnknownCertificateError(EzmtlsError)
+class UnknownCertificateError(EzcertsError)
 ```
 
 No certificate with this name (or serial) exists in the CA.
-
-### `UntrustedProxyError`
-
-```python
-class UntrustedProxyError(EzmtlsError)
-```
-
-Identity headers came from an address that is not a trusted proxy (could be forged).

@@ -1,29 +1,29 @@
 # The CA
 
-ezmtls runs a two-tier certificate authority in one folder: a root CA (the trust anchor) and an
+ezcerts runs a two-tier certificate authority in one folder: a root CA (the trust anchor) and an
 intermediate CA that signs every server and client certificate. Both keys are encrypted, each with its
 own passphrase.
 
 ## Command line
 
 ```
-export EZMTLS_HOME=~/my-ca                 # the CA folder (or pass --home)
-ezmtls init "My Project"                   # prompts for root and CA passphrases (16+ characters)
-ezmtls issue server web --san localhost --san 127.0.0.1
-ezmtls issue client alice
-ezmtls list
-ezmtls revoke alice --reason key_compromise
-ezmtls export alice --format pkcs12 --encrypt --out alice.p12
+export EZCERTS_HOME=~/my-ca                 # the CA folder (or pass --home)
+ezcerts init "My Project"                   # prompts for root and CA passphrases (16+ characters)
+ezcerts issue server web --san localhost --san 127.0.0.1
+ezcerts issue client alice
+ezcerts list
+ezcerts revoke alice --reason key_compromise
+ezcerts export alice --format pkcs12 --encrypt --out alice.p12
 ```
 
-Passphrases are prompted for (hidden), or read from `EZMTLS_ROOT_PASSPHRASE`, `EZMTLS_CA_PASSPHRASE`,
-`EZMTLS_KEY_PASSPHRASE` and `EZMTLS_EXPORT_PASSPHRASE` for scripts. Every command and option is in the
+Passphrases are prompted for (hidden), or read from `EZCERTS_ROOT_PASSPHRASE`, `EZCERTS_CA_PASSPHRASE`,
+`EZMTLS_KEY_PASSPHRASE` and `EZCERTS_EXPORT_PASSPHRASE` for scripts. Every command and option is in the
 [CLI reference](../reference/cli.md).
 
 ## Python
 
 ```python
-from ezmtls import CertificateAuthority
+from ezcerts import CertificateAuthority
 
 ca = CertificateAuthority.init(
     "my-ca", "My Project", root_passphrase=root_pass, ca_passphrase=ca_pass
@@ -38,7 +38,7 @@ ca.revoke("alice", reason="key_compromise")
 ```
 
 Read passphrases from your environment or a secret manager; never write them into code. The whole API is
-in the [API reference](../reference/api.md#ezmtlsca).
+in the [API reference](../reference/api.md#ezcertsca).
 
 ## What is in the CA folder
 
@@ -74,9 +74,9 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
 Servers that check revocation (nginx with `ssl_crl`, `server_context(crl=...)`) reject **every** client
 once a CRL is past its expiry, so CRLs must be republished on a schedule:
 
-- `ezmtls crl` refreshes the intermediate CRL (valid 30 days by default). Run it from cron or a scheduled
+- `ezcerts crl` refreshes the intermediate CRL (valid 30 days by default). Run it from cron or a scheduled
   task well inside that window, or let the [CA service](service.md) do it.
-- `ezmtls crl --with-root` also refreshes the root CRL (valid a year), which needs the root passphrase.
+- `ezcerts crl --with-root` also refreshes the root CRL (valid a year), which needs the root passphrase.
 - **CRL URL:** `init --crl-url http://ca.internal` makes every certificate name where its CRL is
   published (`/crl.pem` for leaves, `/root-crl.pem` for the intermediate), so verifiers that fetch CRLs
   themselves can. Use the CA service's address, preferably plain `http://` (CRLs are signed, and fetching
@@ -85,9 +85,9 @@ once a CRL is past its expiry, so CRLs must be republished on a schedule:
 ## Several processes, one CA
 
 The CLI and the CA service can use the same CA folder at once: every operation that changes the CA
-holds a lock (`.ezmtls.lock` in the folder), so the others wait a moment (up to 30 seconds) instead of
+holds a lock (`.ezcerts.lock` in the folder), so the others wait a moment (up to 30 seconds) instead of
 interleaving. If publishing a CRL fails after a revocation, the revocation is still recorded: run
-`ezmtls crl`, or let the CA service, which republishes by itself. The lock may not work across
+`ezcerts crl`, or let the CA service, which republishes by itself. The lock may not work across
 Docker Desktop's shared folders (a VM in between): there, prefer one writer at a time.
 
 ## Windows

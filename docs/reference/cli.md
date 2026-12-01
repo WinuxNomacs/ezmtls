@@ -2,18 +2,22 @@
 
 # CLI reference
 
+Three programs, one per package: `ezcerts` runs the CA, `ezmtls` makes client connections, `ezmtls-server` receives them.
+
+## `ezcerts`
+
 ```text
-Usage: ezmtls [OPTIONS] COMMAND [ARGS]...
+Usage: ezcerts [OPTIONS] COMMAND [ARGS]...
 
   Set up and manage a small CA and mTLS certificates.
 
-  Passphrases are read from EZMTLS_ROOT_PASSPHRASE, EZMTLS_CA_PASSPHRASE,
-  EZMTLS_KEY_PASSPHRASE and EZMTLS_EXPORT_PASSPHRASE when set, otherwise
+  Passphrases are read from EZCERTS_ROOT_PASSPHRASE, EZCERTS_CA_PASSPHRASE,
+  EZMTLS_KEY_PASSPHRASE and EZCERTS_EXPORT_PASSPHRASE when set, otherwise
   prompted for.
 
 Options:
   --version         Show the version and exit.
-  --home DIRECTORY  The CA folder (or set EZMTLS_HOME).
+  --home DIRECTORY  The CA folder (or set EZCERTS_HOME).
   --help            Show this message and exit.
 
 Run the CA:
@@ -26,34 +30,30 @@ Run the CA:
   crl       Publish fresh CRLs.
   export    Write key, certificate and intermediate to one file.
 
-Clients:
-  connect   Test a TLS endpoint with a client certificate.
-
 CA service:
   token     One-time enrollment tokens for the CA service.
-  serve     Run the CA service (needs: pip install "ezmtls[server]").
-  echo      Raw TCP mTLS echo server for testing non-HTTP clients.
+  serve     Run the CA service (needs: pip install "ezcerts[server]").
 
 Server side:
   nginx     Generate nginx, compose and systemd files for this CA.
 
   Example:
-    export EZMTLS_HOME=~/my-ca
-    ezmtls init "My Project"
-    ezmtls issue server web --san localhost --san 127.0.0.1
-    ezmtls issue client alice
-    ezmtls export alice --out alice.pem
+    export EZCERTS_HOME=~/my-ca
+    ezcerts init "My Project"
+    ezcerts issue server web --san localhost --san 127.0.0.1
+    ezcerts issue client alice
+    ezcerts export alice --out alice.pem
 
-  Run 'ezmtls COMMAND --help' for a command's options.
+  Run 'ezcerts COMMAND --help' for a command's options.
   Docs: https://winuxnomacs.github.io/ezmtls/
 ```
 
-## Run the CA
+### Run the CA
 
-### `ezmtls init`
+#### `ezcerts init`
 
 ```text
-Usage: ezmtls init [OPTIONS] NAME
+Usage: ezcerts init [OPTIONS] NAME
 
   Create a new CA (root and intermediate) in the CA folder.
 
@@ -73,10 +73,10 @@ Options:
   --help                     Show this message and exit.
 ```
 
-### `ezmtls issue`
+#### `ezcerts issue`
 
 ```text
-Usage: ezmtls issue [OPTIONS] COMMAND [ARGS]...
+Usage: ezcerts issue [OPTIONS] COMMAND [ARGS]...
 
   Issue a server or client certificate.
 
@@ -89,10 +89,10 @@ Commands:
   server  Issue a certificate for a TLS server.
 ```
 
-### `ezmtls issue admin`
+#### `ezcerts issue admin`
 
 ```text
-Usage: ezmtls issue admin [OPTIONS] NAME
+Usage: ezcerts issue admin [OPTIONS] NAME
 
   Issue an admin client certificate for the CA service's loopback admin API.
 
@@ -102,10 +102,10 @@ Options:
   --help                Show this message and exit.
 ```
 
-### `ezmtls issue client`
+#### `ezcerts issue client`
 
 ```text
-Usage: ezmtls issue client [OPTIONS] NAME
+Usage: ezcerts issue client [OPTIONS] NAME
 
   Issue a certificate for a TLS client.
 
@@ -116,10 +116,10 @@ Options:
   --help                Show this message and exit.
 ```
 
-### `ezmtls issue server`
+#### `ezcerts issue server`
 
 ```text
-Usage: ezmtls issue server [OPTIONS] NAME
+Usage: ezcerts issue server [OPTIONS] NAME
 
   Issue a certificate for a TLS server.
 
@@ -130,10 +130,10 @@ Options:
   --help                Show this message and exit.
 ```
 
-### `ezmtls sign-csr`
+#### `ezcerts sign-csr`
 
 ```text
-Usage: ezmtls sign-csr [OPTIONS] NAME CSR_FILE
+Usage: ezcerts sign-csr [OPTIONS] NAME CSR_FILE
 
   Issue a certificate for a key the requester keeps (from a PEM CSR).
 
@@ -145,10 +145,10 @@ Options:
   --help                     Show this message and exit.
 ```
 
-### `ezmtls list`
+#### `ezcerts list`
 
 ```text
-Usage: ezmtls list [OPTIONS]
+Usage: ezcerts list [OPTIONS]
 
   List issued certificates.
 
@@ -157,10 +157,10 @@ Options:
   --help  Show this message and exit.
 ```
 
-### `ezmtls renew`
+#### `ezcerts renew`
 
 ```text
-Usage: ezmtls renew [OPTIONS] NAME
+Usage: ezcerts renew [OPTIONS] NAME
 
   Replace a certificate with a new key and the same names.
 
@@ -171,10 +171,10 @@ Options:
   --help                Show this message and exit.
 ```
 
-### `ezmtls revoke`
+#### `ezcerts revoke`
 
 ```text
-Usage: ezmtls revoke [OPTIONS] NAME
+Usage: ezcerts revoke [OPTIONS] NAME
 
   Revoke a certificate and publish the updated CRL.
 
@@ -187,10 +187,10 @@ Options:
   --help                          Show this message and exit.
 ```
 
-### `ezmtls crl`
+#### `ezcerts crl`
 
 ```text
-Usage: ezmtls crl [OPTIONS]
+Usage: ezcerts crl [OPTIONS]
 
   Publish fresh CRLs. Run this on a schedule: servers reject clients once a CRL
   expires.
@@ -205,10 +205,10 @@ Options:
   --help                     Show this message and exit.
 ```
 
-### `ezmtls export`
+#### `ezcerts export`
 
 ```text
-Usage: ezmtls export [OPTIONS] NAME
+Usage: ezcerts export [OPTIONS] NAME
 
   Write key, certificate and intermediate to one file (PEM or PKCS#12).
 
@@ -221,43 +221,12 @@ Options:
   --help                 Show this message and exit.
 ```
 
-## Clients
+### CA service
 
-### `ezmtls connect`
-
-```text
-Usage: ezmtls connect [OPTIONS] TARGET
-
-  Connect to TARGET (https://host:port/path or host:port) with a client
-  certificate.
-
-  Shows the server certificate, TLS version and cipher, and for https:// the
-  response. Exits with status 1 and the reason if the connection, the handshake
-  or the server's check of the client certificate fails. A key that needs a
-  passphrase takes it from EZMTLS_KEY_PASSPHRASE when set, otherwise it is
-  prompted for.
-
-Options:
-  --cert FILE               Client certificate: the file from `export`, a
-                            fullchain.pem (with --key) or a .p12.  [required]
-  --key FILE                Private key file.
-  --ca FILE                 The CA certificate to trust (the CA's root/ca.crt).
-                            [required]
-  --server-name TEXT        Name to verify the server against (default: the
-                            target host).
-  --timeout FLOAT RANGE     Seconds to wait for the connection, the handshake
-                            and the response.  [default: 10.0; x>=0.1]
-  --max-body INTEGER RANGE  Bytes of the response to print (0: none).  [default:
-                            2048; x>=0]
-  --help                    Show this message and exit.
-```
-
-## CA service
-
-### `ezmtls token`
+#### `ezcerts token`
 
 ```text
-Usage: ezmtls token [OPTIONS] COMMAND [ARGS]...
+Usage: ezcerts token [OPTIONS] COMMAND [ARGS]...
 
   One-time enrollment tokens for the CA service.
 
@@ -268,10 +237,10 @@ Commands:
   create  Create a single-use token with which NAME can enroll through the...
 ```
 
-### `ezmtls token create`
+#### `ezcerts token create`
 
 ```text
-Usage: ezmtls token create [OPTIONS] NAME
+Usage: ezcerts token create [OPTIONS] NAME
 
   Create a single-use token with which NAME can enroll through the service.
 
@@ -287,12 +256,12 @@ Options:
   --help                     Show this message and exit.
 ```
 
-### `ezmtls serve`
+#### `ezcerts serve`
 
 ```text
-Usage: ezmtls serve [OPTIONS]
+Usage: ezcerts serve [OPTIONS]
 
-  Run the CA service (needs: pip install "ezmtls[server]").
+  Run the CA service (needs: pip install "ezcerts[server]").
 
   Serves the CA certificates and CRLs, enrollment with tokens, renewal for
   clients holding a current certificate, and /whoami. Keeps the CRL fresh by
@@ -318,42 +287,23 @@ Options:
                                   (renewed after a third of it).  [default: 30;
                                   x>=2]
   --ca-passphrase-file FILE       Read the CA passphrase from this file (else
-                                  EZMTLS_CA_PASSPHRASE, else a prompt).
+                                  EZCERTS_CA_PASSPHRASE, else a prompt).
   --proxy-secret-file FILE        Proxy mode: believe identity headers only with
                                   the secret in this file, which nginx sends
-                                  (`ezmtls nginx` generates it). Without it, any
-                                  local process can pose as nginx.
+                                  (`ezcerts nginx` generates it). Without it,
+                                  any local process can pose as nginx.
   --log-level [debug|info|warning|error]
                                   Lowest level of log messages printed.
                                   [default: info]
   --help                          Show this message and exit.
 ```
 
-### `ezmtls echo`
+### Server side
+
+#### `ezcerts nginx`
 
 ```text
-Usage: ezmtls echo [OPTIONS]
-
-  Raw TCP mTLS echo server for testing non-HTTP clients.
-
-  Sends the verified client identity as one JSON line, then echoes each line
-  back.
-
-Options:
-  --listen TEXT               Address and port to listen on.  [default:
-                              127.0.0.1:9443]
-  --cert TEXT                 Server certificate name in the CA.  [required]
-  --idle-timeout FLOAT RANGE  Close a connection after this many seconds without
-                              data.  [default: 60.0; x>=1]
-  --help                      Show this message and exit.
-```
-
-## Server side
-
-### `ezmtls nginx`
-
-```text
-Usage: ezmtls nginx [OPTIONS]
+Usage: ezcerts nginx [OPTIONS]
 
   Generate nginx server blocks, a compose project and systemd units for this CA.
 
@@ -378,7 +328,7 @@ Options:
   --ca-name TEXT                  Host name of the CA service (nginx
                                   server_name).
   --ca-port INTEGER RANGE         [default: 8443; 1<=x<=65535]
-  --service-listen TEXT           Host installs: where `ezmtls serve` listens.
+  --service-listen TEXT           Host installs: where `ezcerts serve` listens.
                                   [default: 127.0.0.1:8080]
   --host-app-port INTEGER RANGE   compose: host port for the app.  [0<=x<=65535]
   --host-ca-port INTEGER RANGE    compose: host port for the CA.  [0<=x<=65535]
@@ -389,13 +339,122 @@ Options:
   --watch-interval INTEGER RANGE  compose: seconds between checks for a new CRL
                                   or certificate.  [default: 30; 1<=x<=3600]
   --wheel FILE                    compose: install the CA service image from
-                                  this wheel (default: ezmtls from PyPI, this
-                                  version).
-  --executable TEXT               systemd: absolute path of the ezmtls command;
+                                  these wheels (repeat; e.g. unreleased ezmtls
+                                  and ezcerts). Default: ezcerts from PyPI, this
+                                  version.
+  --executable TEXT               systemd: absolute path of the ezcerts command;
                                   it and its environment must be writable only
-                                  by root.  [default: /usr/local/bin/ezmtls]
+                                  by root.  [default: /usr/local/bin/ezcerts]
   --no-compose                    Do not write the compose project.
   --no-systemd                    Do not write the systemd units.
   --force                         Overwrite existing files in --out.
   --help                          Show this message and exit.
+```
+
+## `ezmtls`
+
+```text
+Usage: ezmtls [OPTIONS] COMMAND [ARGS]...
+
+  Make mTLS connections with a client certificate.
+
+  Certificates come from your CA (ezcerts or another). A key that needs a
+  passphrase takes it from EZMTLS_KEY_PASSPHRASE when set, otherwise it is
+  prompted for.
+
+Options:
+  --version  Show the version and exit.
+  --help     Show this message and exit.
+
+Clients:
+  connect  Test a TLS endpoint with a client certificate.
+
+  Example:
+    ezmtls connect https://api.internal:8443/ --cert alice.pem --ca ca.crt
+
+  Run 'ezmtls COMMAND --help' for a command's options. Docs:
+  https://winuxnomacs.github.io/ezmtls/
+```
+
+### Clients
+
+#### `ezmtls connect`
+
+```text
+Usage: ezmtls connect [OPTIONS] TARGET
+
+  Connect to TARGET (https://host:port/path or host:port) with a client
+  certificate.
+
+  Shows the server certificate, TLS version and cipher, and for https:// the
+  response. Exits with status 1 and the reason if the connection, the handshake
+  or the server's check of the client certificate fails. A key that needs a
+  passphrase takes it from EZMTLS_KEY_PASSPHRASE when set, otherwise it is
+  prompted for.
+
+Options:
+  --cert FILE               Client certificate: the file from `ezcerts export`,
+                            a fullchain.pem (with --key) or a .p12.  [required]
+  --key FILE                Private key file.
+  --ca FILE                 The CA certificate to trust (with ezcerts:
+                            public/ca.crt in the CA folder).  [required]
+  --server-name TEXT        Name to verify the server against (default: the
+                            target host).
+  --timeout FLOAT RANGE     Seconds to wait for the connection, the handshake
+                            and the response.  [default: 10.0; x>=0.1]
+  --max-body INTEGER RANGE  Bytes of the response to print (0: none).  [default:
+                            2048; x>=0]
+  --help                    Show this message and exit.
+```
+
+## `ezmtls-server`
+
+```text
+Usage: ezmtls-server [OPTIONS] COMMAND [ARGS]...
+
+  Receive mTLS connections directly in Python.
+
+  Meant for a trusted network or behind a firewall, when nothing such as nginx
+  can sit in front.
+
+Options:
+  --version  Show the version and exit.
+  --help     Show this message and exit.
+
+Testing:
+  echo  Raw TCP mTLS echo server for testing non-HTTP clients.
+
+  Example (files from an ezcerts CA folder):
+    ezmtls-server echo --cert ca/issued/web/fullchain.pem --key ca/issued/web/key.pem \
+        --ca ca/public/ca.crt --crl ca/public/crl-bundle.pem
+
+  Run 'ezmtls-server COMMAND --help' for a command's options. Docs:
+  https://winuxnomacs.github.io/ezmtls/
+```
+
+### Testing
+
+#### `ezmtls-server echo`
+
+```text
+Usage: ezmtls-server echo [OPTIONS]
+
+  Raw TCP mTLS echo server for testing non-HTTP clients.
+
+  Sends the verified client identity as one JSON line, then echoes each line
+  back.
+
+Options:
+  --listen TEXT               Address and port to listen on.  [default:
+                              127.0.0.1:9443]
+  --cert FILE                 Server certificate chain (fullchain.pem).
+                              [required]
+  --key FILE                  Its private key (unencrypted), unless --cert holds
+                              it.
+  --ca FILE                   CA certificate that issues the clients.
+                              [required]
+  --crl FILE                  CRL bundle; reloaded when it changes.
+  --idle-timeout FLOAT RANGE  Close a connection after this many seconds without
+                              data.  [default: 60.0; x>=1]
+  --help                      Show this message and exit.
 ```

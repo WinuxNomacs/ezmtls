@@ -9,7 +9,9 @@ import pytest
 from click.testing import CliRunner, Result
 from servers import IdentityServer
 
-from ezmtls import CertificateAuthority, IssuedCertificate, tls
+from ezcerts import CertificateAuthority, IssuedCertificate
+from ezcerts.cli import main as ezcerts_main
+from ezmtls import tls
 from ezmtls.cli import main
 from ezmtls.errors import ProbeError
 from ezmtls.probe import parse_target
@@ -159,10 +161,10 @@ def test_a_key_passphrase_in_the_environment_does_not_break_unencrypted_keys(
     ca: CertificateAuthority, tmp_path: Path
 ):
     alice = ca.issue_client("alice")
-    env = {"EZMTLS_KEY_PASSPHRASE": "for keys that need one 123", "EZMTLS_CA_PASSPHRASE": ""}
+    env = {"EZMTLS_KEY_PASSPHRASE": "for keys that need one 123", "EZCERTS_CA_PASSPHRASE": ""}
     exported = tmp_path / "alice.pem"
     result = CliRunner().invoke(
-        main, ["--home", str(ca.home), "export", "alice", "--out", str(exported)], env=env
+        ezcerts_main, ["--home", str(ca.home), "export", "alice", "--out", str(exported)], env=env
     )
     assert result.exit_code == 0, result.output
     with _serve(ca) as server:
@@ -180,9 +182,11 @@ def test_a_wrong_key_passphrase_in_the_environment_still_fails_for_encrypted_key
     ca: CertificateAuthority, tmp_path: Path
 ):
     ca.issue_client("bob", key_passphrase="the right passphrase 1")
-    env = {"EZMTLS_KEY_PASSPHRASE": "the wrong passphrase 2", "EZMTLS_EXPORT_PASSPHRASE": ""}
+    env = {"EZMTLS_KEY_PASSPHRASE": "the wrong passphrase 2", "EZCERTS_EXPORT_PASSPHRASE": ""}
     result = CliRunner().invoke(
-        main, ["--home", str(ca.home), "export", "bob", "--out", str(tmp_path / "b.pem")], env=env
+        ezcerts_main,
+        ["--home", str(ca.home), "export", "bob", "--out", str(tmp_path / "b.pem")],
+        env=env,
     )
     assert result.exit_code == 1
     assert "wrong passphrase" in result.output

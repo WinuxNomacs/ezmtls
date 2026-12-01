@@ -2,6 +2,30 @@ version = 1
 revision = 3
 requires-python = ">=3.12"
 
+[manifest]
+members = [
+    "ezcerts",
+    "ezmtls",
+    "ezmtls-server",
+]
+
+[manifest.dependency-groups]
+dev = [
+    { name = "aiohttp", specifier = "==3.14.5" },
+    { name = "ezcerts", extras = ["server"], editable = "packages/ezcerts" },
+    { name = "ezmtls", editable = "packages/ezmtls" },
+    { name = "ezmtls-server", editable = "packages/ezmtls-server" },
+    { name = "httpx", specifier = "==0.29.0" },
+    { name = "prek", specifier = "==0.5.12" },
+    { name = "pyright", extras = ["nodejs"], specifier = "==1.1.414" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "pytest-cov", specifier = "==7.1.0" },
+    { name = "requests", specifier = "==2.34.2" },
+    { name = "ruff", specifier = "==0.17.6" },
+    { name = "types-requests", specifier = "==2.33.0.20261030" },
+]
+docs = [{ name = "zensical", specifier = "==0.1.4" }]
+
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -606,12 +630,13 @@ wheels = [
 ]
 
 [[package]]
-name = "ezmtls"
-version = "0.1.0"
-source = { editable = "." }
+name = "ezcerts"
+version = "1.0.0"
+source = { editable = "packages/ezcerts" }
 dependencies = [
     { name = "click" },
     { name = "cryptography" },
+    { name = "ezmtls" },
 ]
 
 [package.optional-dependencies]
@@ -620,46 +645,47 @@ server = [
     { name = "uvicorn" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "aiohttp" },
-    { name = "ezmtls", extra = ["server"] },
-    { name = "httpx" },
-    { name = "prek" },
-    { name = "pyright", extra = ["nodejs"] },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "requests" },
-    { name = "ruff" },
-    { name = "types-requests" },
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "cryptography", specifier = ">=50.0.2" },
+    { name = "ezmtls", editable = "packages/ezmtls" },
+    { name = "starlette", marker = "extra == 'server'", specifier = ">=1.10.0" },
+    { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.55.0" },
 ]
-docs = [
-    { name = "zensical" },
+provides-extras = ["server"]
+
+[[package]]
+name = "ezmtls"
+version = "1.0.0"
+source = { editable = "packages/ezmtls" }
+dependencies = [
+    { name = "click" },
+    { name = "cryptography" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
     { name = "cryptography", specifier = ">=50.0.2" },
-    { name = "starlette", marker = "extra == 'server'", specifier = ">=1.10.0" },
-    { name = "uvicorn", marker = "extra == 'server'", specifier = ">=0.55.0" },
 ]
-provides-extras = ["server"]
 
-[package.metadata.requires-dev]
-dev = [
-    { name = "aiohttp", specifier = "==3.14.5" },
-    { name = "ezmtls", extras = ["server"] },
-    { name = "httpx", specifier = "==0.29.0" },
-    { name = "prek", specifier = "==0.5.12" },
-    { name = "pyright", extras = ["nodejs"], specifier = "==1.1.414" },
-    { name = "pytest", specifier = "==9.2.0" },
-    { name = "pytest-cov", specifier = "==7.1.0" },
-    { name = "requests", specifier = "==2.34.2" },
-    { name = "ruff", specifier = "==0.17.6" },
-    { name = "types-requests", specifier = "==2.33.0.20261030" },
+[[package]]
+name = "ezmtls-server"
+version = "1.0.0"
+source = { editable = "packages/ezmtls-server" }
+dependencies = [
+    { name = "click" },
+    { name = "cryptography" },
+    { name = "ezmtls" },
 ]
-docs = [{ name = "zensical", specifier = "==0.1.4" }]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = ">=8.5.1" },
+    { name = "cryptography", specifier = ">=50.0.2" },
+    { name = "ezmtls", editable = "packages/ezmtls" },
+]
 
 [[package]]
 name = "frozenlist"

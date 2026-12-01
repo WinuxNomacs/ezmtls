@@ -8,9 +8,10 @@ import datetime as dt
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
 from helpers import CA_PASS, ROOT_PASS, client_context, handshake, server_context
 
-from ezmtls import CertificateAuthority, _x509
+from ezcerts import CertificateAuthority, _x509
 
 
 def test_a_client_with_a_valid_certificate_completes_the_handshake(ca: CertificateAuthority):
@@ -80,9 +81,7 @@ def test_an_expired_crl_makes_the_server_reject_even_good_clients(ca: Certificat
     long_ago = _x509.now() - dt.timedelta(days=40)
     ca_key = _x509.issuer_key(ca.ca_key_path.read_bytes(), CA_PASS, "CA key")
     stale = _x509.build_crl(ca.ca_cert, ca_key, [], 999, days=1, at=long_ago)
-    ca.crl_bundle_path.write_bytes(
-        stale.public_bytes(_x509.serialization.Encoding.PEM) + ca.root_crl_path.read_bytes()
-    )
+    ca.crl_bundle_path.write_bytes(stale.public_bytes(Encoding.PEM) + ca.root_crl_path.read_bytes())
     result = handshake(server_context(ca, server), client_context(ca.root_cert_path, client))
     assert result.server_error is not None
     assert "expired" in str(result.server_error).lower()

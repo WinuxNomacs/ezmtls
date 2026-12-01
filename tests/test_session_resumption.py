@@ -10,7 +10,8 @@ import time
 
 from service_harness import RunningService, make_runner
 
-from ezmtls import CertificateAuthority, tls
+from ezcerts import CertificateAuthority
+from ezmtls import tls
 
 
 def _get(

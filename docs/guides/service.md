@@ -1,13 +1,13 @@
 # The CA service
 
-`ezmtls serve` publishes the CA certificates and CRLs over HTTP, keeps the CRL fresh, enrolls new devices
+`ezcerts serve` publishes the CA certificates and CRLs over HTTP, keeps the CRL fresh, enrolls new devices
 with one-time tokens, renews certificates for clients that hold a current one, and shows the client
-identity that reached it on `/whoami`. It needs the optional extra: `pip install "ezmtls[server]"`.
+identity that reached it on `/whoami`. It needs the optional extra: `pip install "ezcerts[server]"`.
 
 ```
-export EZMTLS_HOME=~/my-ca
-export EZMTLS_CA_PASSPHRASE=...           # or --ca-passphrase-file; the root key is never needed
-ezmtls serve                              # plain HTTP on 127.0.0.1:8080, behind nginx
+export EZCERTS_HOME=~/my-ca
+export EZCERTS_CA_PASSPHRASE=...           # or --ca-passphrase-file; the root key is never needed
+ezcerts serve                              # plain HTTP on 127.0.0.1:8080, behind nginx
 ```
 
 In production it runs behind nginx, which handles TLS and checks client certificates, and forwards the
@@ -15,13 +15,13 @@ verified client to the service (`X-SSL-Client-Verify`, `X-SSL-Client-Cert`). The
 those headers from trusted proxy addresses (`--trusted-proxy`, loopback by default), when they carry the
 proxy secret nginx sends (`--proxy-secret-file`), and when the forwarded certificate was issued by this
 CA. Without a proxy secret any local process could pose as nginx, and the service warns at start.
-[`ezmtls nginx`](nginx.md) generates that setup, secret included.
+[`ezcerts nginx`](nginx.md) generates that setup, secret included.
 
 For development the service can do mTLS itself:
 
 ```
-ezmtls issue server ca-service --san 127.0.0.1 --san localhost
-ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
+ezcerts issue server ca-service --san 127.0.0.1 --san localhost
+ezcerts serve --listen 127.0.0.1:8443 --tls-cert ca-service
 ```
 
 ## Endpoints
@@ -30,7 +30,7 @@ ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
 |---|---|---|
 | `GET /ca.crt`, `/chain.pem` | anyone | The root certificate; the intermediate and root. |
 | `GET /crl.pem`, `/root-crl.pem`, `/crl-bundle.pem` | anyone | Each CRL; both, nearest first (nginx `ssl_crl`). |
-| `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezmtls crl --with-root`, where the root key is). Errors appear only by kind (such as `OSError`); the details are in the service log. |
+| `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezcerts crl --with-root`, where the root key is). Errors appear only by kind (such as `OSError`); the details are in the service log. |
 | `POST /enroll` | holder of a token | Body: a PEM CSR; header `Authorization: Bearer <token>`. Returns the certificate and intermediate (PEM). |
 | `POST /renew` | client certificate | Body: a PEM CSR with a **new** key. Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
 | `GET/POST /whoami` | client certificate | JSON describing the client identity that reached the application. |
@@ -39,7 +39,7 @@ ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
 
 ```
 # On the CA host: a single-use token, valid 24 hours; the certificate's names are fixed here.
-ezmtls token create device-7 --profile client
+ezcerts token create device-7 --profile client
 # On the device: make a key and CSR (it never leaves the device), then send the CSR with the token.
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout device.key \
     -subj /CN=device-7 -out device.csr
@@ -59,9 +59,9 @@ certificates that do not say where their CRL is: add `--ssl-no-revoke`, or creat
 Issue, revoke, list, renew, create tokens and publish CRLs over HTTPS, from processes on the CA host only:
 
 ```
-ezmtls issue server admin-api --san 127.0.0.1
-ezmtls issue admin ops
-ezmtls serve --admin-listen 127.0.0.1:8444 --admin-cert admin-api
+ezcerts issue server admin-api --san 127.0.0.1
+ezcerts issue admin ops
+ezcerts serve --admin-listen 127.0.0.1:8444 --admin-cert admin-api
 ```
 
 The admin listener refuses to bind anything but loopback, re-checks the peer address on every request,
@@ -89,7 +89,7 @@ keep it private.
 - **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
   intermediate key is unlocked.
 - **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, a busy
-  CA 503 with `Retry-After` (another ezmtls process held the CA folder's lock for over 30 seconds, or the
+  CA 503 with `Retry-After` (another ezcerts process held the CA folder's lock for over 30 seconds, or the
   CA worker is stuck), CA files that cannot be written (read-only, disk full) a logged 500 with a generic
   message, and unexpected errors a logged 500.
 - **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds

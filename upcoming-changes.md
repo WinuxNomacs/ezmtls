@@ -3,30 +3,38 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **P1: split into ezcerts, ezmtls and ezmtls-server** (uv workspace under `packages/`; see "Split into
-   ezcerts, ezmtls and ezmtls-server" below). Replaces S1.
+1. **Windows: document securing private files** (decided 2026-12-01: documentation only, with example
+   PowerShell commands; no ACL code). See "Cross-platform work" below.
 
 ### Then
-2. **Windows ACLs for private files** (cross-platform).
-3. **S2: ezmtls-server core and raw TLS handlers** (see "ezmtls-server and EST").
-4. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
-5. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
+2. **S2: ezmtls-server core and raw TLS handlers** (see "ezmtls-server and EST").
+3. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
+4. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
    serverkeygen; TLS 1.2 opt-in; estclient interop test).
-6. **E2: EST client in ezmtls.**
-7. **Client-side CRL checking in ezmtls.**
-8. **Docs for the three packages, ezmtls-server and EST.**
-9. **API review for 1.0** (all three packages).
-10. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+5. **E2: EST client in ezmtls.**
+6. **Client-side CRL checking in ezmtls.**
+7. **Docs for the three packages, ezmtls-server and EST.**
+8. **API review for 1.0** (all three packages).
+9. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-11. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+10. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-12. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+11. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
     to this one, approached only once the Python release is feature complete. How to manage the repos and
     sessions is to be discussed then.
 
 ### Done
+- **P1: split into ezcerts, ezmtls and ezmtls-server (2026-12-01)** - uv workspace with the three
+  distributions under `packages/` (all 1.0.0, unreleased). ezmtls keeps the client side and the private
+  helpers the siblings share (`_x509`, `_files`, `_net`, `_cli`); ezcerts has the CA, inventory, lock,
+  service, deploy and its CLI (variables `EZCERTS_*`, generated names `ezcerts-*`, errors under
+  `EzcertsError(EzmtlsError)`); ezmtls-server has `echo` (now taking files). `ezcerts nginx --wheel` is
+  repeatable (unreleased ezmtls and ezcerts wheels). Release workflow per package tag (`ezmtls-v*`,
+  `ezcerts-v*`, `ezmtls-server-v*`, package choice for the TestPyPI run). Docs, READMEs (root and one per
+  package), CHANGELOG (1.0.0) and CLAUDE.md updated. Tests: one root suite (`tests/`); checked on 3.14 and
+  3.12, `-m docker`, check-ca-service, check-systemd-unit, actionlint, the three builds.
 - **Code review R1-R5 (2026-11-30 to 2026-12-01)** - reports and fix status under "Code review before
   going public". All highs and mediums of R2-R4, the R4 lows, all of R5, and R2-13/17/18 fixed, each with
   a test seen failing first where code changed. New checks: `tests/test_ca_concurrency.py`,
@@ -454,11 +462,13 @@ Steps (branch `phase-release-0.1.0`, then `release/0.1.0`):
    Merge into `main`.
 
 What the user does (Claude cannot):
-- On pypi.org and test.pypi.org: add a pending trusted publisher (project `ezmtls`, owner `WinuxNomacs`,
-  repo `ezmtls`, workflow `release.yml`, environments `pypi` / `testpypi`).
+- On pypi.org and test.pypi.org: add a pending trusted publisher for each of the three projects
+  (`ezmtls`, `ezcerts`, `ezmtls-server`; owner `WinuxNomacs`, repo `ezmtls`, workflow `release.yml`,
+  environments `pypi` / `testpypi`). Updated for the split, 2026-12-01.
 - On GitHub: create the `pypi` environment with yourself as required reviewer (a gate before anything
-  publishes) and "Deployment branches and tags" limited to tags `v*`; the `testpypi` environment; limit
-  the `github-pages` environment to `main` and tags `v*`; a tag ruleset so only you can create `v*` tags;
+  publishes) and "Deployment branches and tags" limited to the tags `ezmtls-v*`, `ezcerts-v*` and
+  `ezmtls-server-v*`; the `testpypi` environment; limit the `github-pages` environment to `main` and those
+  tags; a tag ruleset so only you can create them;
   set Pages to "GitHub Actions"; make the repo public.
 - Before going public: Claude scans the whole history for key material and secret-like strings and reports
   what it finds (the dev keys removed in phase 1 are still in history: that was decided while private).
@@ -1050,8 +1060,8 @@ Requests (new.md, 2026-12-01):
 - **macOS:** the user runs the suite on their Mac before the release. No macOS runner on GitHub.
 - **Client-side CRL checking:** ezmtls clients check the server's certificate against the CA's CRLs.
   Part of 1.0.0.
-- **Cross-platform:** a goal for all three packages. Windows gets owner-only ACLs for key files and the CA
-  folder, because `chmod 0600` does almost nothing there.
+- **Cross-platform:** a goal for all three packages. On Windows `chmod 0600` does almost nothing; the user
+  secures private files themselves, guided by the docs (PowerShell examples), decided 2026-12-01.
 
 ### Proposed layout (Claude's proposal; object before P1 if needed)
 | Distribution | Import | CLI | Contains | Depends on |
@@ -1089,8 +1099,8 @@ Requests (new.md, 2026-12-01):
   - **Where the cache lives.**
 
 ### Cross-platform work
-- Windows ACLs on private files (`_files.py` private writes, and the CA folder at `init`), with a test
-  that reads the ACL back.
+- Windows (decided 2026-12-01): no ACL code. The docs tell the user to secure the CA folder and key files
+  themselves, with example PowerShell commands (`icacls` to remove inheritance and grant only the owner).
 - Every new package is tested on Windows and Linux in this session. The user runs macOS before the
   release, and a short how-to for that run is written as a skill.
 

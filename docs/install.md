@@ -1,34 +1,42 @@
 # Install
 
-ezmtls needs Python 3.12 or later. Its only dependencies are
-[cryptography](https://cryptography.io) and [click](https://click.palletsprojects.com).
+Three packages, each for one role. All need Python 3.12 or later and depend only on
+[cryptography](https://cryptography.io) and [click](https://click.palletsprojects.com) (plus each other).
+
+| Package | Install it on | Gives you |
+|---|---|---|
+| `ezcerts` | The CA host | The CA and the `ezcerts` command; the extra `server` adds the CA service (Starlette and uvicorn) |
+| `ezmtls` | Every client and app | Client and server SSL contexts, peer identities, `ezmtls connect` |
+| `ezmtls-server` | Apps receiving mTLS directly | The `ezmtls-server` command (and soon its handler API) |
 
 === "pip"
 
     ```
-    pip install ezmtls
-    pip install "ezmtls[server]"     # with the CA service (Starlette and uvicorn)
+    pip install ezcerts                # the CA
+    pip install "ezcerts[server]"      # the CA with the CA service
+    pip install ezmtls                 # clients and app code
+    pip install ezmtls-server          # receiving mTLS directly
     ```
 
 === "uv"
 
     ```
-    uv add ezmtls                    # as a dependency of your project
-    uv add "ezmtls[server]"
-    uv tool install ezmtls           # only the ezmtls command
+    uv add ezmtls                      # as a dependency of your project
+    uv tool install ezcerts            # only the ezcerts command
+    uv tool install "ezcerts[server]"  # with the CA service
     ```
 
-The `server` extra is only needed for `ezmtls serve` (the CA service). The CA, the client and server
-helpers, `connect`, `echo` and `nginx` work without it.
+ezcerts installs ezmtls too. The `server` extra is only needed for `ezcerts serve` (the CA service); the
+CA itself and `nginx` work without it.
 
 Check it works:
 
 ```
-ezmtls --version
+ezcerts --version
 ezmtls --help
 ```
 
 ## Platforms
 
-ezmtls is pure Python and runs on Linux, macOS and Windows. On Windows, key files inherit the folder's
+All three are pure Python and run on Linux, macOS and Windows. On Windows, key files inherit the folder's
 permissions instead of being made owner-only: keep the CA folder somewhere only you can read.

@@ -4,7 +4,7 @@ import pytest
 from cryptography import x509
 from helpers import CA_PASS
 
-from ezmtls import CertificateAuthority
+from ezcerts import CertificateAuthority
 
 
 def _corrupt(path: Path) -> None:
@@ -84,7 +84,7 @@ def test_an_inventory_from_a_newer_version_is_refused_and_left_untouched(ca: Cer
         conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema'")
     conn.close()
     before = ca.inventory_path.read_bytes()
-    with pytest.raises(EzmtlsError, match="upgrade ezmtls"):
+    with pytest.raises(EzmtlsError, match="upgrade ezcerts"):
         CertificateAuthority.open(ca.home)
     assert ca.inventory_path.read_bytes() == before
     assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
@@ -165,7 +165,7 @@ def test_a_failed_commit_rolls_back_so_later_writes_still_work(
 ):
     import sqlite3
 
-    from ezmtls import _inventory
+    from ezcerts import _inventory
     from ezmtls.errors import EzmtlsError
 
     ca.close()
@@ -187,7 +187,7 @@ def test_a_locked_inventory_is_reported_not_moved_aside(
 ):
     import sqlite3
 
-    from ezmtls import _inventory
+    from ezcerts import _inventory
     from ezmtls.errors import EzmtlsError
 
     ca.close()

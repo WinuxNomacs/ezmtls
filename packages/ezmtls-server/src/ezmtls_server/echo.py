@@ -15,7 +15,6 @@ from pathlib import Path
 
 from cryptography import x509
 
-from ezmtls.ca import CertificateAuthority
 from ezmtls.errors import EzmtlsError
 from ezmtls.tls import PeerIdentity, ReloadableServerContext
 
@@ -27,21 +26,19 @@ MAX_LINE = 64 * 1024
 class EchoServer:
     def __init__(
         self,
-        home: Path,
-        cert_name: str,
+        cert: Path,
+        key: Path | None = None,
         *,
+        ca: Path,
+        crl: Path | None = None,
         idle_timeout: float = 60.0,
         crl_poll_interval: float = 30.0,
     ) -> None:
-        with CertificateAuthority.open(home) as ca:
-            cert = ca.get(cert_name)
-            self._crl = ca.crl_bundle_path
-            self.tls = ReloadableServerContext(
-                cert.fullchain_path, cert.key_path, ca=ca.root_cert_path, crl=self._crl
-            )
+        self.tls = ReloadableServerContext(cert, key, ca=ca, crl=crl)
+        self._crl = crl
         self._idle = idle_timeout
         self._poll = crl_poll_interval
-        self._crl_mtime = self._crl.stat().st_mtime_ns
+        self._crl_mtime = crl.stat().st_mtime_ns if crl is not None else 0
 
     async def serve(
         self,
@@ -61,7 +58,8 @@ class EchoServer:
                 self._handle, host, port, ssl=self.tls.context, limit=MAX_LINE
             )
         self.port = int(server.sockets[0].getsockname()[1])
-        watcher = asyncio.create_task(self._watch_crl())
+        crl = self._crl
+        watcher = asyncio.create_task(self._watch_crl(crl) if crl else asyncio.Event().wait())
         try:
             async with server:
                 if started is not None:
@@ -72,11 +70,11 @@ class EchoServer:
             with contextlib.suppress(asyncio.CancelledError):
                 await watcher
 
-    async def _watch_crl(self) -> None:
+    async def _watch_crl(self, crl: Path) -> None:
         while True:
             await asyncio.sleep(self._poll)
             try:
-                mtime = self._crl.stat().st_mtime_ns
+                mtime = crl.stat().st_mtime_ns
                 if mtime != self._crl_mtime:
                     self.tls.reload()
                     self._crl_mtime = mtime

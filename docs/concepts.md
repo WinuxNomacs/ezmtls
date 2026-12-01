@@ -19,14 +19,14 @@ A session, in short:
 Both sides can then be sure they are dealing with the system they claim to be, and the server knows
 exactly which client it is talking to, without passwords or API keys.
 
-## How ezmtls maps onto this
+## How the ezmtls packages map onto this
 
-| Ingredient | In ezmtls |
+| Ingredient | In the ezmtls packages |
 |---|---|
-| CA | `ezmtls init`: a root CA (the trust anchor, `root/ca.crt`) and an intermediate CA that signs everything else. |
-| Server certificate | `ezmtls issue server NAME --san HOST` |
-| Client certificate | `ezmtls issue client NAME`, or enrollment through the CA service |
-| Programs | `client_context` / `server_context` for Python, the generated nginx config for everything else |
+| CA | `ezcerts init`: a root CA (the trust anchor, `root/ca.crt`) and an intermediate CA that signs everything else. |
+| Server certificate | `ezcerts issue server NAME --san HOST` |
+| Client certificate | `ezcerts issue client NAME`, or enrollment through the CA service |
+| Programs | ezmtls's `client_context` / `server_context` for Python, ezmtls-server to receive connections directly, the generated nginx config for everything else |
 
 Revocation lists (CRLs) let the CA withdraw a certificate before it expires; see
 [the CA guide](guides/ca.md#revocation-lists-crls).

@@ -15,17 +15,37 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed448, ed25519, rsa
 from cryptography.hazmat.primitives.asymmetric.types import (
     CertificateIssuerPrivateKeyTypes,
     CertificatePublicKeyTypes,
-    PrivateKeyTypes,
 )
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from ezmtls.errors import (
-    BadPassphraseError,
-    EzmtlsError,
-    NameNotPermittedError,
-    PassphraseRequiredError,
+from ezcerts.errors import EzcertsError, NameNotPermittedError
+from ezmtls._x509 import (
+    ADMIN_URN_PREFIX,
+    CLIENT_URN_PREFIX,
+    cert_pem,
+    generate_key,
+    key_to_pem,
+    load_key,
+    now,
+    san_to_str,
+    sans_of,
+    to_passphrase,
 )
+from ezmtls.errors import BadPassphraseError, PassphraseRequiredError
+
+__all__ = [  # the shared helpers are re-exported: ezcerts code uses them as _x509.<name>
+    "ADMIN_URN_PREFIX",
+    "CLIENT_URN_PREFIX",
+    "cert_pem",
+    "generate_key",
+    "key_to_pem",
+    "load_key",
+    "now",
+    "san_to_str",
+    "sans_of",
+    "to_passphrase",
+]
 
 # Certificates start a few minutes in the past, so a peer whose clock runs behind accepts them.
 CLOCK_SKEW = dt.timedelta(minutes=5)
@@ -51,59 +71,10 @@ class NameConstraints:
         return bool(self.dns or self.ips)
 
 
-def now() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)
-
-
-def generate_key() -> ec.EllipticCurvePrivateKey:
-    """A new ECDSA P-256 private key."""
-    return ec.generate_private_key(ec.SECP256R1())
-
-
 #: PBKDF2-HMAC-SHA256 rounds for the CA keys (OWASP Password Storage Cheat Sheet, 2026-11-30).
 CA_KEY_KDF_ROUNDS = 600_000
 #: The root and CA passphrases protect keys that can be attacked offline once copied.
 MIN_CA_PASSPHRASE = 16
-
-
-def to_passphrase(passphrase: str | bytes | None) -> bytes | None:
-    if passphrase is None:
-        return None
-    data = passphrase.encode() if isinstance(passphrase, str) else passphrase
-    return data or None
-
-
-def key_to_pem(key: PrivateKeyTypes, passphrase: str | bytes | None) -> bytes:
-    """PKCS#8 PEM, encrypted when a passphrase is given."""
-    password = to_passphrase(passphrase)
-    encryption: serialization.KeySerializationEncryption = (
-        serialization.BestAvailableEncryption(password)
-        if password
-        else serialization.NoEncryption()
-    )
-    return key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
-    )
-
-
-def load_key(pem: bytes, passphrase: str | bytes | None, what: str) -> PrivateKeyTypes:
-    """Load a PEM private key, turning cryptography's errors into ones a user can act on."""
-    password = to_passphrase(passphrase)
-    try:
-        return serialization.load_pem_private_key(pem, password)
-    except TypeError as exc:
-        # Raised both for "encrypted but no password" and "not encrypted but password given".
-        if password is None:
-            raise PassphraseRequiredError(
-                f"the {what} is encrypted: a passphrase is required"
-            ) from exc
-        raise EzmtlsError(f"the {what} is not encrypted but a passphrase was given") from exc
-    except ValueError as exc:
-        if password is None:
-            raise EzmtlsError(
-                f"the {what} could not be read: it is not a PEM private key, or it is damaged"
-            ) from exc
-        raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
 
 
 def ca_key_bytes(key: ec.EllipticCurvePrivateKey, passphrase: str | bytes) -> bytes:
@@ -140,7 +111,7 @@ def issuer_key(
                 f"wrong passphrase for the {what} (or the file is damaged)"
             ) from exc
     if not isinstance(key, ec.EllipticCurvePrivateKey):
-        raise EzmtlsError(f"the {what} is not an ECDSA key")
+        raise EzcertsError(f"the {what} is not an ECDSA key")
     return key
 
 
@@ -151,7 +122,7 @@ def check_lifetime(days: int) -> None:
     except OverflowError:
         end = None
     if end is None or end.year > 9998:
-        raise EzmtlsError(f"a lifetime of {days} days ends after the year 9999: choose fewer days")
+        raise EzcertsError(f"a lifetime of {days} days ends after the year 9999: choose fewer days")
 
 
 def parse_san(value: str) -> x509.GeneralName:
@@ -162,23 +133,15 @@ def parse_san(value: str) -> x509.GeneralName:
     except ValueError:
         pass
     if not text or any(c.isspace() for c in text) or "/" in text:
-        raise EzmtlsError(f"not a valid DNS name or IP address: {value!r}")
+        raise EzcertsError(f"not a valid DNS name or IP address: {value!r}")
     try:
         return x509.DNSName(text.lower())
     except ValueError as exc:
         if not value.isascii():
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"{value!r}: write international domain names in their punycode form (xn--...)"
             ) from exc
-        raise EzmtlsError(f"not a valid DNS name or IP address: {value!r}") from exc
-
-
-def san_to_str(name: x509.GeneralName) -> str:
-    if isinstance(name, x509.IPAddress):
-        return str(name.value)
-    if isinstance(name, (x509.DNSName, x509.UniformResourceIdentifier, x509.RFC822Name)):
-        return name.value
-    return str(name)
+        raise EzcertsError(f"not a valid DNS name or IP address: {value!r}") from exc
 
 
 def _name(common_name: str, organization: str | None) -> x509.Name:
@@ -197,7 +160,7 @@ def _builder(
     at: dt.datetime,
 ) -> x509.CertificateBuilder:
     if days < 1:
-        raise EzmtlsError("a certificate must be valid for at least 1 day")
+        raise EzcertsError("a certificate must be valid for at least 1 day")
     check_lifetime(days)
     return (
         x509.CertificateBuilder()
@@ -306,10 +269,6 @@ def name_constraints_of(ca_cert: x509.Certificate) -> NameConstraints:
     return NameConstraints(dns=dns, ips=tuple(ips))
 
 
-CLIENT_URN_PREFIX = "urn:ezmtls:client:"
-ADMIN_URN_PREFIX = "urn:ezmtls:admin:"
-
-
 def admin_identity(name: str) -> x509.UniformResourceIdentifier:
     """The URI SAN of an admin certificate (accepted only by the service's admin API)."""
     return x509.UniformResourceIdentifier(f"{ADMIN_URN_PREFIX}{name}")
@@ -373,7 +332,7 @@ def build_leaf(
     crl_url: str | None = None,
 ) -> x509.Certificate:
     if profile is Profile.SERVER and not sans:
-        raise EzmtlsError("a server certificate needs at least one DNS name or IP address")
+        raise EzcertsError("a server certificate needs at least one DNS name or IP address")
     check_constraints(sans, name_constraints_of(ca_cert))
     usage = (
         ExtendedKeyUsageOID.SERVER_AUTH
@@ -410,24 +369,17 @@ def check_crl_base_url(url: str) -> str:
 
     parts = urlsplit(url.strip())
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.query or parts.fragment:
-        raise EzmtlsError(f"the CRL URL must be http(s)://host[/path], not {url!r}")
+        raise EzcertsError(f"the CRL URL must be http(s)://host[/path], not {url!r}")
     return url.strip().rstrip("/")
-
-
-def sans_of(cert: x509.Certificate) -> list[x509.GeneralName]:
-    try:
-        return list(cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
-    except x509.ExtensionNotFound:
-        return []
 
 
 def load_csr(pem: bytes) -> x509.CertificateSigningRequest:
     try:
         csr = x509.load_pem_x509_csr(pem)
     except ValueError as exc:
-        raise EzmtlsError("not a PEM certificate signing request (or it is damaged)") from exc
+        raise EzcertsError("not a PEM certificate signing request (or it is damaged)") from exc
     if not csr.is_signature_valid:
-        raise EzmtlsError("the certificate signing request's signature is invalid")
+        raise EzcertsError("the certificate signing request's signature is invalid")
     check_public_key(csr.public_key())
     return csr
 
@@ -441,19 +393,19 @@ def check_public_key(key: object) -> None:
     Ed25519 and Ed448 (no DSA, small or unusual curves)."""
     if isinstance(key, ec.EllipticCurvePublicKey):
         if not isinstance(key.curve, _CURVES):
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"the CSR's key uses the {key.curve.name} curve: use P-256, P-384 or P-521"
             )
         return
     if isinstance(key, rsa.RSAPublicKey):
         if key.key_size < MIN_RSA_BITS:
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"the CSR's RSA key has {key.key_size} bits: at least {MIN_RSA_BITS} are needed"
             )
         return
     if isinstance(key, ed25519.Ed25519PublicKey | ed448.Ed448PublicKey):
         return
-    raise EzmtlsError(
+    raise EzcertsError(
         f"the CSR's key type ({type(key).__name__}) is not accepted: use an EC (P-256), RSA or"
         " Ed25519 key"
     )
@@ -482,7 +434,7 @@ def build_crl(
     at: dt.datetime,
 ) -> x509.CertificateRevocationList:
     if days < 1:
-        raise EzmtlsError("a CRL must be valid for at least 1 day")
+        raise EzcertsError("a CRL must be valid for at least 1 day")
     check_lifetime(days)
     builder = (
         x509.CertificateRevocationListBuilder()
@@ -507,9 +459,5 @@ def build_crl(
 def next_update(crl: x509.CertificateRevocationList) -> dt.datetime:
     value = crl.next_update_utc
     if value is None:
-        raise EzmtlsError("the CRL has no next-update time")
+        raise EzcertsError("the CRL has no next-update time")
     return value
-
-
-def cert_pem(cert: x509.Certificate) -> bytes:
-    return cert.public_bytes(serialization.Encoding.PEM)

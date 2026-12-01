@@ -1,4 +1,4 @@
-"""Run the real `ezmtls serve` process on loopback, use it, then stop it gracefully by PID.
+"""Run the real `ezcerts serve` process on loopback, use it, then stop it gracefully by PID.
 
 Usage: uv run python .claude/skills/check-ca-service/serve_check.py [SCRATCH_DIR]
 Creates a throwaway CA in SCRATCH_DIR (default: the system temp folder) and deletes it at the end.
@@ -22,7 +22,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from ezmtls import CertificateAuthority, tls
+from ezcerts import CertificateAuthority
+from ezmtls import tls
 
 
 def free_port() -> int:
@@ -35,14 +36,14 @@ work = Path(tempfile.mkdtemp(prefix="serve-check-", dir=scratch))
 home = work / "ca"
 env = {
     **os.environ,
-    "EZMTLS_HOME": str(home),
-    "EZMTLS_ROOT_PASSPHRASE": "scratch root passphrase",
-    "EZMTLS_CA_PASSPHRASE": "scratch ca passphrase",
+    "EZCERTS_HOME": str(home),
+    "EZCERTS_ROOT_PASSPHRASE": "scratch root passphrase",
+    "EZCERTS_CA_PASSPHRASE": "scratch ca passphrase",
 }
 
 
 def cli(*args: str) -> str:
-    result = subprocess.run(["ezmtls", *args], env=env, capture_output=True, text=True)
+    result = subprocess.run(["ezcerts", *args], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     return result.stdout
 
@@ -59,7 +60,7 @@ try:
 
     proc = subprocess.Popen(
         [
-            "ezmtls",
+            "ezcerts",
             "serve",
             "--listen",
             f"127.0.0.1:{pub}",

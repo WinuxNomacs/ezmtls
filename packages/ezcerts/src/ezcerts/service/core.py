@@ -20,9 +20,10 @@ from typing import Any, TypeVar
 
 from cryptography import x509
 
-from ezmtls import _x509
-from ezmtls.ca import CertificateAuthority
-from ezmtls.errors import CABusyError, EzmtlsError
+from ezcerts import _x509
+from ezcerts.ca import CertificateAuthority
+from ezcerts.errors import CABusyError, EzcertsError
+from ezmtls.errors import EzmtlsError
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ class CAService:
     crl: CRLHealth = field(default_factory=CRLHealth)
     _listeners: list["_Listener"] = field(default_factory=lambda: [])
     _executor: ThreadPoolExecutor = field(
-        default_factory=lambda: ThreadPoolExecutor(max_workers=1, thread_name_prefix="ezmtls-ca")
+        default_factory=lambda: ThreadPoolExecutor(max_workers=1, thread_name_prefix="ezcerts-ca")
     )
     _ca: CertificateAuthority | None = None
     _busy_since: float | None = None
@@ -122,7 +123,7 @@ class CAService:
     @property
     def ca(self) -> CertificateAuthority:
         if self._ca is None:
-            raise EzmtlsError("the CA service is not running")
+            raise EzcertsError("the CA service is not running")
         return self._ca
 
     def add_listener(self, name: str, reload: Callable[[], None], files: Sequence[Path]) -> None:
@@ -286,7 +287,7 @@ class CAService:
         if root is not None and root - now < ROOT_CRL_WARNING:
             body["root_crl_hint"] = (
                 f"the root CRL expires {root:%Y-%m-%d %H:%M} UTC; every client is refused after"
-                " that. Refresh it where the root key is: ezmtls crl --with-root"
+                " that. Refresh it where the root key is: ezcerts crl --with-root"
             )
         if next_update is None or next_update - now < dt.timedelta(days=1):
             body["status"] = "failing"

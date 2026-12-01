@@ -6,15 +6,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 from helpers import CA_PASS, ROOT_PASS
 
-from ezmtls import CertificateAuthority
-from ezmtls.errors import (
-    BadPassphraseError,
-    CAExistsError,
-    CANotFoundError,
-    EzmtlsError,
-    NameNotPermittedError,
-    PassphraseRequiredError,
-)
+from ezcerts import CertificateAuthority
+from ezcerts.errors import CAExistsError, CANotFoundError, NameNotPermittedError
+from ezmtls.errors import BadPassphraseError, EzmtlsError, PassphraseRequiredError
 
 
 def test_init_creates_a_root_and_an_intermediate_signed_by_it(ca: CertificateAuthority):
@@ -206,7 +200,7 @@ def _pbkdf2_iterations(der: bytes) -> int:
 def test_ca_keys_are_stored_with_600000_pbkdf2_sha256_rounds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    from ezmtls import _x509
+    from ezcerts import _x509
 
     monkeypatch.setattr(_x509, "CA_KEY_KDF_ROUNDS", 600_000)  # the real default (see conftest)
     ca = CertificateAuthority.init(

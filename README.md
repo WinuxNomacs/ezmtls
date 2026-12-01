@@ -11,37 +11,27 @@ bunker it was left in. Certificates and TLS are hard for admins and engineers al
 trusted, encrypted, mutually authenticated connection as simple to pick up and wield as a dinner fork. And
 people will flock to it: just look at the prevalence of dinner forks!
 
-## What it does
+## Three packages
 
-- **Runs a small CA:** a root and an intermediate CA in one folder, encrypted keys, server and client
-  certificates, renewal, revocation and CRLs. From the `ezmtls` command or from Python.
-- **Gives your code a ready `ssl.SSLContext`:** for httpx, aiohttp, requests and asyncio on the client
-  side; a server context and `peer_identity` to see who connected on the server side.
-- **Runs the CA as a service:** CA certificates and CRLs over HTTP, automatic CRL refresh, enrollment with
-  one-time tokens, renewal, `/whoami`, and a loopback-only admin API.
-- **Configures the server side:** `ezmtls nginx` generates nginx server blocks that require client
-  certificates and pass the verified identity to your app, plus a compose project and systemd units.
+| Package | Install it on | What it does |
+|---|---|---|
+| [ezcerts](packages/ezcerts/) | The CA host | Runs a small CA: a root and an intermediate in one folder, encrypted keys, server and client certificates, renewal, revocation and CRLs. The CA service hands out certificates and CRLs over HTTP (one-time enrollment tokens, renewal, a loopback-only admin API). `ezcerts nginx` generates nginx, compose and systemd files. |
+| [ezmtls](packages/ezmtls/) | Every client and app | A ready `ssl.SSLContext` with a client certificate for httpx, aiohttp, requests and asyncio; a server context and `peer_identity` to see who connected; `ezmtls connect` to test any mTLS endpoint. |
+| [ezmtls-server](packages/ezmtls-server/) | Apps receiving mTLS directly | Receives mTLS connections in Python when nothing (such as nginx) can sit in front. For trusted networks or behind a firewall. |
 
 Nothing to install outside Python: everything uses [pyca/cryptography](https://cryptography.io). Secure
 by default: ECDSA P-256, TLS 1.3, strict certificate roles, trust in your CA only, short lifetimes.
-
-## Install
-
-```
-pip install ezmtls
-pip install "ezmtls[server]"     # with the CA service
-```
-
 Python 3.12 or later, on Linux, macOS and Windows.
 
 ## Quick start
 
 ```
-export EZMTLS_HOME=~/my-ca
-ezmtls init "My Project"                                  # asks for root and CA passphrases (16+ chars)
-ezmtls issue server web --san localhost --san 127.0.0.1
-ezmtls issue client alice
-ezmtls export alice --out alice.pem
+pip install ezcerts ezmtls
+export EZCERTS_HOME=~/my-ca
+ezcerts init "My Project"                                # asks for root and CA passphrases (16+ chars)
+ezcerts issue server web --san localhost --san 127.0.0.1
+ezcerts issue client alice
+ezcerts export alice --out alice.pem
 ```
 
 ```python
@@ -49,7 +39,7 @@ import httpx
 
 from ezmtls.tls import client_context
 
-ctx = client_context("alice.pem", ca="/home/me/my-ca/root/ca.crt")
+ctx = client_context("alice.pem", ca="/home/me/my-ca/public/ca.crt")
 with httpx.Client(verify=ctx) as client:
     client.get("https://localhost:8443/")  # any server that requires client certificates
 ```
@@ -67,7 +57,8 @@ requires client certificates and connects to it in ten minutes.
 
 ## Development
 
-Requires [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/). The repo is a uv workspace: the three packages live under
+`packages/`, with one lock file and one test suite (`tests/`).
 
 ```
 uv sync

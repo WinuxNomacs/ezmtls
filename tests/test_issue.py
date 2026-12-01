@@ -11,14 +11,9 @@ from cryptography.x509 import verification
 from cryptography.x509.oid import NameOID
 from helpers import load_cert, verify_client, verify_server
 
-from ezmtls import CertificateAuthority, Profile
-from ezmtls.errors import (
-    EzmtlsError,
-    InvalidNameError,
-    NameInUseError,
-    PassphraseRequiredError,
-    UnknownCertificateError,
-)
+from ezcerts import CertificateAuthority, Profile
+from ezcerts.errors import InvalidNameError, NameInUseError, UnknownCertificateError
+from ezmtls.errors import EzmtlsError, PassphraseRequiredError
 
 
 def test_a_server_certificate_verifies_for_each_of_its_names(ca: CertificateAuthority):
@@ -189,7 +184,7 @@ def test_a_client_csr_may_list_its_own_identity_which_always_comes_first(
 def test_a_certificate_with_two_ezmtls_identities_is_not_accepted_as_anyone(
     ca: CertificateAuthority,
 ):
-    from ezmtls import _x509
+    from ezcerts import _x509
     from ezmtls.errors import PeerNotVerifiedError
     from ezmtls.tls import PeerIdentity
 
@@ -391,14 +386,14 @@ def test_exporting_an_encrypted_key_with_the_wrong_passphrase_fails_clearly(
 def test_names_windows_cannot_store_as_their_own_folder_are_refused(
     ca: CertificateAuthority, name: str
 ):
-    from ezmtls.errors import InvalidNameError
+    from ezcerts.errors import InvalidNameError
 
     with pytest.raises(InvalidNameError):
         ca.issue_client(name)
 
 
 def test_a_name_differing_from_an_existing_one_only_in_case_is_refused(ca: CertificateAuthority):
-    from ezmtls.errors import NameInUseError
+    from ezcerts.errors import NameInUseError
 
     bob = ca.issue_client("bob")
     with pytest.raises(NameInUseError, match="only in case"):
