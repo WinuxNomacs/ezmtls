@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric.types import (
     CertificatePublicKeyTypes,
     PrivateKeyTypes,
 )
+from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from ezmtls.errors import (
@@ -59,6 +60,12 @@ def generate_key() -> ec.EllipticCurvePrivateKey:
     return ec.generate_private_key(ec.SECP256R1())
 
 
+#: PBKDF2-HMAC-SHA256 rounds for the CA keys (OWASP Password Storage Cheat Sheet, 2026-11-30).
+CA_KEY_KDF_ROUNDS = 600_000
+#: The root and CA passphrases protect keys that can be attacked offline once copied.
+MIN_CA_PASSPHRASE = 16
+
+
 def to_passphrase(passphrase: str | bytes | None) -> bytes | None:
     if passphrase is None:
         return None
@@ -97,10 +104,36 @@ def load_key(pem: bytes, passphrase: str | bytes | None, what: str) -> PrivateKe
         raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
 
 
+def ca_key_bytes(key: ec.EllipticCurvePrivateKey, passphrase: str | bytes) -> bytes:
+    """A CA key as a key-only PKCS#12 file: PBKDF2-HMAC-SHA256 with `CA_KEY_KDF_ROUNDS` rounds and
+    AES-256. (PKCS#8 PEM, used for other keys, is fixed at 2048 rounds by cryptography.)"""
+    password = to_passphrase(passphrase)
+    if not password:
+        raise PassphraseRequiredError("a CA key needs a passphrase")
+    encryption = (
+        serialization.PrivateFormat.PKCS12.encryption_builder()
+        .kdf_rounds(CA_KEY_KDF_ROUNDS)
+        .key_cert_algorithm(pkcs12.PBES.PBESv2SHA256AndAES256CBC)
+        .hmac_hash(hashes.SHA256())
+        .build(password)
+    )
+    return pkcs12.serialize_key_and_certificates(None, key, None, None, encryption)
+
+
 def issuer_key(
-    pem: bytes, passphrase: str | bytes | None, what: str
+    data: bytes, passphrase: str | bytes | None, what: str
 ) -> CertificateIssuerPrivateKeyTypes:
-    key = load_key(pem, passphrase, what)
+    """A CA key: PKCS#12 (current) or encrypted PEM (CA folders made by earlier versions)."""
+    if data.lstrip().startswith(b"-----BEGIN"):
+        key = load_key(data, passphrase, what)
+    else:
+        password = to_passphrase(passphrase)
+        if password is None:
+            raise PassphraseRequiredError(f"the {what} is encrypted: a passphrase is required")
+        try:
+            key = pkcs12.load_key_and_certificates(data, password)[0]
+        except ValueError as exc:
+            raise BadPassphraseError(f"wrong passphrase for the {what}") from exc
     if not isinstance(key, ec.EllipticCurvePrivateKey):
         raise EzmtlsError(f"the {what} is not an ECDSA key")
     return key

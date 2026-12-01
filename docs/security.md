@@ -53,7 +53,7 @@ limit how long a missed revocation matters.
 | Keys | ECDSA P-256 |
 | Keys certified from CSRs | EC P-256, P-384, P-521; RSA of 2048 bits or more; Ed25519, Ed448 (others refused) |
 | TLS | 1.3 minimum (contexts accept `minimum_version=` to lower it) |
-| CA keys | Encrypted, each with its own passphrase |
+| CA keys | Encrypted, each with its own passphrase of at least 16 characters: PKCS#12 with PBKDF2-HMAC-SHA256 at 600,000 rounds (the OWASP figure) and AES-256 |
 | Key files | Owner-only (0600) on Linux and macOS; on Windows they inherit the folder's permissions |
 | Lifetimes | Root 10 years, intermediate 5 years, servers 90 days, clients 30 days, CRLs 30 days |
 

@@ -209,8 +209,8 @@ def test_a_forwarded_certificate_not_issued_by_this_ca_is_refused(
     other = CA.init(
         tmp_path_factory.mktemp("other") / "ca",
         "Other",
-        root_passphrase="other-root-1",
-        ca_passphrase="other-ca-2",
+        root_passphrase="other root passphrase 1",
+        ca_passphrase="other ca passphrase 2",
     )
     try:
         stranger = other.issue_client("victim", days=5)

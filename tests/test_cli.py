@@ -111,12 +111,22 @@ def test_a_wrong_ca_passphrase_is_reported_clearly(home: Path):
 
 def test_passphrases_are_prompted_for_when_not_in_the_environment(home: Path):
     no_env = {"EZMTLS_ROOT_PASSPHRASE": "", "EZMTLS_CA_PASSPHRASE": ""}
-    answers = "root-pass\nroot-pass\nca-pass\nca-pass\n"
+    root, ca = "a long root passphrase", "a long ca passphrase"
+    answers = f"{root}\n{root}\n{ca}\n{ca}\n"
     result = run(home, "init", "Acme", env=no_env, input=answers)
     assert result.exit_code == 0, result.output
-    assert "root-pass" not in result.output  # hidden input is not echoed
-    issued = run(home, "issue", "client", "alice", env=no_env, input="ca-pass\n")
+    assert root not in result.output  # hidden input is not echoed
+    issued = run(home, "issue", "client", "alice", env=no_env, input=f"{ca}\n")
     assert issued.exit_code == 0, issued.output
+
+
+def test_init_refuses_a_short_passphrase_as_soon_as_it_is_typed(home: Path):
+    no_env = {"EZMTLS_ROOT_PASSPHRASE": "", "EZMTLS_CA_PASSPHRASE": ""}
+    result = run(home, "init", "Acme", env=no_env, input="short\nshort\n")
+    assert result.exit_code == 2
+    assert "at least 16 characters" in result.output
+    assert "New CA passphrase" not in result.output  # not asked for the second one
+    assert not (home / "root").exists()
 
 
 def test_init_warns_when_root_and_ca_passphrases_match(home: Path):
