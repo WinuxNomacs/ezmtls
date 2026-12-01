@@ -3,23 +3,26 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **S1: workspace for ezmtls-server** (see "ezmtls-server and EST" below for the plan and decisions).
+1. **P1: split into ezcerts, ezmtls and ezmtls-server** (uv workspace under `packages/`; see "Split into
+   ezcerts, ezmtls and ezmtls-server" below). Replaces S1.
 
 ### Then
-2. **S2: ezmtls-server core and raw TLS handlers.**
-3. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
-4. **E1: EST in the CA service** (cacerts, simpleenroll, simplereenroll, csrattrs, serverkeygen; TLS 1.2
-   opt-in; estclient interop test).
-5. **E2: EST client in ezmtls.**
-6. **Docs for ezmtls-server and EST.**
-7. **API review for 1.0.**
-8. **Release v1.0.0** (ezmtls and ezmtls-server) - release machinery built (see "Release 0.1.0", now
-   v1.0.0); also waits for the remaining review lows the user picks, the user's PyPI/GitHub steps and the
-   history decision.
-9. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+2. **Windows ACLs for private files** (cross-platform).
+3. **S2: ezmtls-server core and raw TLS handlers** (see "ezmtls-server and EST").
+4. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
+5. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
+   serverkeygen; TLS 1.2 opt-in; estclient interop test).
+6. **E2: EST client in ezmtls.**
+7. **Client-side CRL checking in ezmtls.**
+8. **Docs for the three packages, ezmtls-server and EST.**
+9. **API review for 1.0** (all three packages).
+10. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+    "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
+    steps and the history decision.
+11. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-10. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
+12. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
     to this one, approached only once the Python release is feature complete. How to manage the repos and
     sessions is to be discussed then.
 
@@ -999,6 +1002,10 @@ not where the CA API lives: the CA service stays behind nginx, a firewall, or on
 
 Each item gets a test that injects it.
 
+Superseded in part by "Split into ezcerts, ezmtls and ezmtls-server" (2026-12-01): S1 became P1 (three
+packages), EST server code lives in ezcerts, the EST client in ezmtls. Current order: the phase list at
+the top.
+
 ### Proposed phases
 1. **S1 Workspace:**
    - `packages/ezmtls-server/` skeleton;
@@ -1028,13 +1035,72 @@ Open (to settle while building, not blocking): whether client-side automatic ren
 simpleenroll from a client that already holds a valid certificate for that name is treated as reenroll or
 refused.
 
+## Split into ezcerts, ezmtls and ezmtls-server (planned 2026-12-01)
+Requests (new.md, 2026-12-01):
+- Maximum compatibility with Windows, macOS and Linux.
+- Trust the system CA store as well as path-based chains.
+- Break the CA functionality out into an `ezcerts` package: the developer runs and manages the CA on a
+  server with ezcerts; the ezmtls client connects to ezcerts to obtain and renew certificates and for CRL
+  checks; ezmtls and ezmtls-server stay focused on making client and server mTLS connections simple.
+
+### Decisions (user, 2026-12-01)
+- **The split:** yes. It comes before ezmtls-server and EST are built, because both build on the new layout.
+- **System trust store:** left out for now. It does not suit mTLS and needs system verification outside
+  this project's scope. Trust stays the CA paths the developer gives; a path may be any bundle.
+- **macOS:** the user runs the suite on their Mac before the release. No macOS runner on GitHub.
+- **Client-side CRL checking:** ezmtls clients check the server's certificate against the CA's CRLs.
+  Part of 1.0.0.
+- **Cross-platform:** a goal for all three packages. Windows gets owner-only ACLs for key files and the CA
+  folder, because `chmod 0600` does almost nothing there.
+
+### Proposed layout (Claude's proposal; object before P1 if needed)
+| Distribution | Import | CLI | Contains | Depends on |
+|---|---|---|---|---|
+| `ezmtls` | `ezmtls` | `ezmtls` | Client contexts, `peer_identity` and `PeerIdentity`, the identity URNs, errors, the EST client, CRL fetching, renewal, `connect` | cryptography, click |
+| `ezcerts` | `ezcerts` | `ezcerts` | The CA (`CertificateAuthority`, inventory, lock), its CLI, the CA service with EST and admin API (extra `server`), and nginx/compose/systemd generation | ezmtls, (starlette, uvicorn) |
+| `ezmtls-server` | `ezmtls_server` | `ezmtls-server` (`echo`) | The listener with HTTPS and raw TLS handlers | ezmtls, h11 |
+
+- **Repo:** a uv workspace with all three under `packages/`. One lock file, one test run, one docs site,
+  shared tooling.
+- **Tags:** `ezmtls-v*`, `ezcerts-v*` and `ezmtls-server-v*`, each publishing one distribution with the
+  main-only and version-match gates. All three start at 1.0.0.
+- **Code moves:**
+  - CA files move to ezcerts: `ca.py`, `_inventory.py`, `_lock.py`, `service/`, `deploy.py`, and the CA
+    commands from `cli.py`.
+  - `_x509.py` and `_files.py` are split by who uses them. What both need stays in ezmtls as
+    semi-internal API, documented for ezcerts' use.
+  - `echo` moves to ezmtls-server.
+- **Environment variables:** `EZMTLS_HOME`, `EZMTLS_ROOT_PASSPHRASE` and `EZMTLS_CA_PASSPHRASE` become
+  `EZCERTS_*`. `EZMTLS_KEY_PASSPHRASE` stays (client keys).
+- **Unchanged:**
+  - the identities: `urn:ezmtls:client:` and `urn:ezmtls:admin:` (the protocol, shared by all three);
+  - the generated container and unit names, `ezmtls-ca.service` and friends, which become `ezcerts-*`.
+- **PyPI names:** `ezcerts`, `ezmtls` and `ezmtls-server` were all unclaimed on 2026-12-01 (PyPI JSON
+  404). PyPI may still refuse a name too similar to an existing one; that only shows at the first upload.
+  The TestPyPI rehearsal claims nothing on PyPI.
+
+### Client-side CRL checking (ezmtls, for 1.0)
+- `client_context(..., crl=)` accepts a CRL file.
+- A fetching helper downloads the CRLs from the CA service (`/crl-bundle.pem`) or from the certificate's
+  CRL URL, and refreshes them before `next_update`.
+- Open, settled when building:
+  - **Fail closed or open when the CRL cannot be fetched.** Proposal: fail closed once the cached CRL
+    expires.
+  - **Where the cache lives.**
+
+### Cross-platform work
+- Windows ACLs on private files (`_files.py` private writes, and the CA folder at `init`), with a test
+  that reads the ACL back.
+- Every new package is tested on Windows and Linux in this session. The user runs macOS before the
+  release, and a short how-to for that run is written as a skill.
+
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
-- The first release is v1.0.0, once ezmtls and ezmtls-server (a separate distribution) are feature
-  complete, EST included (user, 2026-12-01). Open: whether client-side automatic renewal is in 1.0. The
+- The first release is v1.0.0 of ezmtls, ezcerts and ezmtls-server, once they are feature complete, EST
+  and client CRL checks included (user, 2026-12-01). Open: whether client-side automatic renewal is in 1.0. The
   CHANGELOG entry ("0.1.0 - not yet released") becomes 1.0.0 at the release.
 - Going public and tagging v0.1.0 are deferred (2026-11-30): more work comes first. The user may cut git
   history when going public (a fresh root commit); decided then. If it happens, do it before the v0.1.0
