@@ -102,15 +102,19 @@ class CAService:
     async def stop(self, timeout: float | None = None) -> bool:
         """Close the CA and its worker. With `timeout`, give up waiting for a stuck CA operation
         after that many seconds; returns False when it had to be abandoned."""
+        ca, self._ca = self._ca, None
         try:
             async with asyncio.timeout(timeout):
-                if self._ca is not None:
-                    ca, self._ca = self._ca, None
+                if ca is not None:
                     await self._run(ca.close)
                 await asyncio.to_thread(self._executor.shutdown, wait=True)
         except TimeoutError:
             log.critical("a CA operation is still running after %s s; abandoning it", timeout)
-            # Not waiting, but the queued close still runs if the stuck operation ever finishes.
+            # The timeout cancelled the queued close along with its asyncio future: queue it again
+            # directly, so it runs (on the CA thread, which owns the SQLite connection) if the
+            # stuck operation ever finishes, instead of leaving the connection to the GC.
+            if ca is not None:
+                self._executor.submit(ca.close)
             self._executor.shutdown(wait=False)
             return False
         return True

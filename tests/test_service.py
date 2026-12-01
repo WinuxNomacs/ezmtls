@@ -572,7 +572,15 @@ def test_a_forced_stop_ends_the_service_promptly_despite_a_hung_ca_call(
 ):
     import threading
 
-    monkeypatch.setattr(CA, "enroll", _slow_enroll(8.0))
+    monkeypatch.setattr(CA, "enroll", _slow_enroll(2.5))
+    real_close = CA.close
+    closes = {"n": 0}
+
+    def counting_close(self: CA) -> None:
+        closes["n"] += 1
+        real_close(self)
+
+    monkeypatch.setattr(CA, "close", counting_close)
     runner = make_runner(ca, ca_call_timeout=30.0)
     runner.stop_timeout = 1.0
     running = RunningService(runner).__enter__()
@@ -594,6 +602,8 @@ def test_a_forced_stop_ends_the_service_promptly_despite_a_hung_ca_call(
     running.wait_stopped(timeout=6)
     assert time.monotonic() - started < 5
     assert runner.ca_work_abandoned
+    # Once the stuck operation ends, the abandoned CA is still closed (not left to the GC).
+    assert _wait_for(lambda: closes["n"] >= 1, timeout=6)
 
 
 def test_a_ca_held_by_another_process_gets_a_503_not_a_400(
