@@ -3,20 +3,24 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **API review for 1.0** (all three packages).
-
-### Then
-2. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
-    "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
-    steps and the history decision.
-3. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+1. **Release v1.0.0** of all three - feature complete (2026-12-01). Waits for: the user's choice of the
+   remaining review lows to fix first, the macOS run on the user's Mac, the history decision, and the
+   user's PyPI/GitHub steps (listed under "Release 0.1.0"). Claude then prepares the release branch.
 
 ### Later
-4. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+2. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **API review for 1.0 (2026-12-01)** - report and decisions under "API review for 1.0"; A1-A3 applied
+  (errors in `ezmtls.errors`, internals private, root shortcuts in `ezmtls`).
+- **Client-side automatic renewal (2026-12-01)** - `packages/ezmtls/src/ezmtls/renew.py` (`Renewer`),
+  CLI `ezmtls est keep` and `ezmtls est renew --if-due`; design and failure list under "Client-side
+  automatic renewal". Tests: `tests/test_renew.py` (not due without contacting the CA, renewal and
+  callback, unreachable CA with retry timing and the expired-certificate error, refusal reason, failed
+  save, failing callback, thread surviving an unexpected error and stopping promptly, `--if-due`, the
+  real `ezmtls est keep` process stopped by a signal).
 - **Docs for the three packages (2026-12-01)** - written along with each phase (install, home page,
   guides for the CA service, clients, nginx, ezmtls-server, EST, security notes, READMEs); this phase
   added `docs/guides/devices.md` (token, EST enrollment, renewal, CRL checks, revoking, other EST
@@ -1193,9 +1197,28 @@ while the CLI uses `renew` for people (kept deliberately).
 Decisions (user, 2026-12-01): A1, A2 and A3 applied; A4 keep both; A5 as proposed. Full client-side
 automatic renewal goes into 1.0 (see "Client-side automatic renewal" below, now planned).
 
-## Later: client-side automatic renewal
-A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
-unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
+## Client-side automatic renewal (planned 2026-12-01, in 1.0 by the user's decision)
+Design (Claude's calls): `ezmtls.renew.Renewer(client, cert, key=None, *, key_passphrase, same_key,
+renew_within=1/3, check_every=3600, retry_every=300, on_renewed=None)`, over EST simplereenroll.
+`check()` renews when under a third of the certificate's lifetime is left (the default 30-day client
+certificates then renew in the CA service's default 10-day window), saves atomically, calls
+`on_renewed(enrollment)`; `start()`/`stop()` run it in a daemon thread, `run()` in the foreground;
+`last_error`, `last_check`, `next_check` for an app's health check. CLI: `ezmtls est renew --if-due`
+(cron) and `ezmtls est keep` (long-running; SIGTERM, Ctrl+C, Ctrl+Break stop it). Only client
+certificates: a server certificate cannot authenticate as a TLS client (strict EKUs), so servers renew
+with `ezcerts renew` on the CA host.
+
+Unattended failure list:
+| What fails | What happens |
+|---|---|
+| CA service unreachable | Logged (warning; error once the certificate has expired), retried every `retry_every` |
+| Renewal refused (window not open, revoked, same key not allowed) | Logged with the server's reason, retried later |
+| Writing the new files fails (disk full, permissions) | Logged; the old files are untouched (atomic writes); retried |
+| A crash or restart mid-renewal | Each file is replaced atomically; the next start checks again |
+| `on_renewed` raises | Logged; the renewal stands |
+| Anything unexpected in the loop | Logged with the traceback; the loop goes on (never a silently dead thread) |
+| Clock skew | Due-ness uses the local clock against the certificate's own dates |
+| Stop requested | The wait ends at once; a renewal in progress finishes (bounded by the request timeout) |
 
 ## Open decisions
 - The first release is v1.0.0 of ezmtls, ezcerts and ezmtls-server, once they are feature complete, EST

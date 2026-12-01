@@ -216,7 +216,14 @@ def est_enroll(
 @click.option(
     "--same-key", is_flag=True, help="Keep the key (keys in hardware; the server must allow it)."
 )
-def est_renew(url: str, cert: Path, key: Path | None, ca: Path, same_key: bool) -> None:
+@click.option(
+    "--if-due",
+    is_flag=True,
+    help="Only when less than a third of the certificate's lifetime is left (a daily cron job).",
+)
+def est_renew(
+    url: str, cert: Path, key: Path | None, ca: Path, same_key: bool, if_due: bool
+) -> None:
     """Renew the certificate in --cert with the server at URL, replacing the files.
 
     A new key is made unless --same-key; an encrypted key stays encrypted with the same passphrase
@@ -231,9 +238,79 @@ def est_renew(url: str, cert: Path, key: Path | None, ca: Path, same_key: bool) 
         used.append(secret)
         return result
 
+    if if_due:
+        from ezmtls.renew import Renewer
+
+        when = Renewer(client, cert, key)
+        if not when.due():
+            click.echo(f"not due: renewal starts {when.renew_at():%Y-%m-%d %H:%M} UTC")
+            return
     renewed = with_key_passphrase(renew, f"Passphrase for {key or cert}")
     renewed.save(cert, key, key_passphrase=used[-1])
     _report(renewed, [cert, *([key] if key else [])])
+
+
+@est.command("keep")
+@click.argument("url")
+@click.option(
+    "--cert",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="The certificate to keep renewed (with its key, or with --key).",
+)
+@click.option(
+    "--key", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Its key file."
+)
+@_CA_OPTION
+@click.option(
+    "--same-key", is_flag=True, help="Keep the key (keys in hardware; the server must allow it)."
+)
+@click.option(
+    "--interval",
+    default=3600.0,
+    show_default=True,
+    type=click.FloatRange(1),
+    help="Seconds between checks (after a failure: 5 minutes, or this if shorter).",
+)
+def est_keep(
+    url: str, cert: Path, key: Path | None, ca: Path, same_key: bool, interval: float
+) -> None:
+    """Keep renewing the certificate in --cert with the server at URL, until stopped.
+
+    For a service (systemd, a container): it renews once a third of the lifetime is left, logs
+    each step, retries failures, and stops on SIGTERM, Ctrl+C or Ctrl+Break.
+    """
+    import logging
+    import signal
+
+    from ezmtls.est import _load_key  # pyright: ignore[reportPrivateUsage]
+    from ezmtls.renew import Renewer
+
+    logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    def unlock(secret: str | None) -> str | None:
+        _load_key(key or cert, secret)  # fails now, not at the first renewal
+        return secret
+
+    secret = with_key_passphrase(unlock, f"Passphrase for {key or cert}")
+    renewer = Renewer(
+        ESTClient(url, ca=ca), cert, key, key_passphrase=secret, same_key=same_key,
+        check_every=interval, retry_every=min(300.0, interval),
+    )  # fmt: skip
+
+    def stop(sig: int, frame: object) -> None:
+        click.echo(f"stopping (signal {sig})", err=True)
+        renewer.stop()
+
+    handled = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGBREAK"):
+        handled.append(signal.SIGBREAK)  # Windows: Ctrl+Break
+    for sig in handled:
+        signal.signal(sig, stop)
+    click.echo(
+        f"keeping {cert} renewed; renewal starts {renewer.renew_at():%Y-%m-%d %H:%M} UTC", err=True
+    )
+    renewer.run()
 
 
 # ----- CRLs --------------------------------------------------------------------------------------

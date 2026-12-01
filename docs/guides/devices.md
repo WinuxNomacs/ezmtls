@@ -37,16 +37,35 @@ On Windows, secure the folder yourself ([Securing files on Windows](../security.
 
 ## Renewing
 
-Certificates are short-lived on purpose. In the renewal window (the last 10 days by default, the CA
-service's `--renew-window-days`), the device renews with its current certificate; earlier, the
-service answers "renewal opens ...".
+Certificates are short-lived on purpose, so devices renew themselves: once less than a third of the
+lifetime is left (the default 30-day certificates: in their last 10 days, which is also the CA
+service's default `--renew-window-days`), with their current certificate.
 
 ```
-ezmtls est renew https://ca.internal:8443 --cert sensor.pem --ca ca.crt
+# a long-running service (systemd, a container): renews when due, retries failures, logs each step
+ezmtls est keep https://ca.internal:8443 --cert sensor.pem --ca ca.crt
+
+# or a daily scheduled task: renews only when due
+ezmtls est renew https://ca.internal:8443 --cert sensor.pem --ca ca.crt --if-due
 ```
 
-A new key is made and `sensor.pem` is replaced in one step, so a crash never leaves a broken file. Run
-it from a daily scheduled task; until the window opens it fails harmlessly with that message.
+A new key is made and `sensor.pem` is replaced in one step, so a crash never leaves a broken file. A CA
+service that cannot be reached is retried every five minutes (louder in the log once the certificate
+has expired).
+
+In Python, run the renewer in a background thread and reload your contexts when it renews:
+
+```python
+from ezmtls.est import ESTClient
+from ezmtls.renew import Renewer
+
+renewer = Renewer(
+    ESTClient("https://ca.internal:8443", ca="ca.crt"),
+    "sensor.pem",
+    on_renewed=lambda enrollment: reload_contexts(),
+)
+renewer.start()  # renewer.stop() at shutdown; renewer.last_error for a health check
+```
 
 - **Keys that cannot change** (in a TPM or secure element): `--same-key`, if the CA service runs with
   `--allow-same-key-renewal`.

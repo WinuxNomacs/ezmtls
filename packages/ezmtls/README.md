@@ -25,7 +25,8 @@ with httpx.Client(verify=ctx) as client:
 - **Servers:** `server_context` requires client certificates from your CA (with CRL checks), and
   `peer_identity` / `peer_identity_from_headers` tell you who connected, directly or behind nginx.
 - **Getting certificates:** an EST (RFC 7030) client, `ezmtls.est.ESTClient` and `ezmtls est enroll |
-  renew | cacerts`, gets and renews certificates from the CA service with the key made on the device.
+  renew | cacerts`, gets and renews certificates from the CA service with the key made on the device;
+  `ezmtls.renew.Renewer` and `ezmtls est keep` renew automatically before expiry.
 - **Revoked servers:** `ezmtls.crl.CRLCache` keeps the CA's CRLs fresh on the client (signature and
   rollback checked) and refuses revoked servers; `on_stale` chooses what happens if they expire.
 - **Testing:** `ezmtls connect https://host:port/ --cert alice.pem --ca ca.crt` shows the TLS session,
