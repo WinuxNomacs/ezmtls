@@ -619,6 +619,30 @@ column says "read". Versions: cryptography 50.0.2, uvicorn 0.55.0, starlette 1.1
 | R2-24 | note | `service/app.py` 319, 376-383 | Admin API answers an invalid `profile` or huge `days`/`valid_hours` with 500 (R4). | Read |
 | R2-25 | note | generated nginx | Revoked clients resuming TLS sessions in nginx: probably closed (no session cache by default; ticket keys renewed on each reload, which the watcher triggers). | Unconfirmed |
 
+Fixed (2026-11-30, the user chose: the three highs, then the mediums; each its own branch, test seen
+failing first, merged into `main`):
+- R2-3: `server_context` turns session tickets off (`num_tickets = 0`, `OP_NO_TICKET`).
+- R2-1: `sign_csr` takes only DNS names and IPs from a CSR (anything else refused); the client identity
+  always comes first; `PeerIdentity` refuses certificates with two ezmtls identities.
+- R2-2: forwarded certificates must chain to this CA; `renew_with_csr` takes the presented certificate's
+  fingerprint (new required keyword); proxy secrets (user's choice): `ezmtls nginx` generates one for the
+  app and one for the CA service, sent by nginx in `X-Ezmtls-Proxy-Secret` from include files;
+  `serve --proxy-secret-file`, `peer_identity_from_headers(proxy_secret=...)`.
+- R2-7: CSR keys limited to EC P-256/384/521, RSA >= 2048, Ed25519/Ed448.
+- R2-8: `service_listen` must be an IP address and port everywhere it is used.
+- R2-4: `MTLSAdapter` keeps requests' `verify`/`cert`/`REQUESTS_CA_BUNDLE` out of the context (`cert=`
+  raises).
+- R2-6: request-head deadline (`head_timeout`, 10 s, also after each response) and 256 connections max.
+- R2-5: rebuild trusts only certificates and CRLs the intermediate signed, merges every CRL copy, keeps the
+  highest CRL number; the security notes state what remains undetectable.
+- R2-9 (user's choice: both): CA keys as PKCS#12 with PBKDF2-HMAC-SHA256 at 600,000 rounds (OWASP Password
+  Storage Cheat Sheet, looked up 2026-11-30) and AES-256; root/CA passphrases of at least 16 characters.
+  Measured: init 0.27 s, unlock 0.06 s.
+
+Still open: the lows (R2-10 to R2-18) and notes (R2-19 to R2-25), for the user to pick after R3/R4. For
+R5: one full-suite run on 3.14 failed one test (name lost) during the R2-7 work and passed on five reruns:
+a flaky test to find.
+
 Checked and sound (summary of all four readings): trusted-proxy address from the real socket peer,
 IPv4-mapped peers fail closed, `SUCCESS` matched exactly; admin listener loopback-only at bind and per
 request, `CERT_REQUIRED` with CRL; strict roles enforced by OpenSSL (`unsuitable certificate purpose`);
