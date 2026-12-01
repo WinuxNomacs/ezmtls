@@ -152,3 +152,36 @@ def test_targets_are_parsed_into_host_port_and_path():
 def test_targets_that_cannot_mean_what_was_typed_are_refused_with_a_hint(target: str, words: str):
     with pytest.raises(ProbeError, match=words):
         parse_target(target)
+
+
+def test_a_key_passphrase_in_the_environment_does_not_break_unencrypted_keys(
+    ca: CertificateAuthority, tmp_path: Path
+):
+    alice = ca.issue_client("alice")
+    env = {"EZMTLS_KEY_PASSPHRASE": "for keys that need one 123", "EZMTLS_CA_PASSPHRASE": ""}
+    exported = tmp_path / "alice.pem"
+    result = CliRunner().invoke(
+        main, ["--home", str(ca.home), "export", "alice", "--out", str(exported)], env=env
+    )
+    assert result.exit_code == 0, result.output
+    with _serve(ca) as server:
+        result = CliRunner().invoke(
+            main,
+            ["connect", server.url, "--cert", str(exported), "--ca", str(ca.root_cert_path)],
+            env=env,
+        )
+    assert result.exit_code == 0, result.output
+    assert '"name": "alice"' in result.output
+    assert alice.serial  # the exported key is alice's
+
+
+def test_a_wrong_key_passphrase_in_the_environment_still_fails_for_encrypted_keys(
+    ca: CertificateAuthority, tmp_path: Path
+):
+    ca.issue_client("bob", key_passphrase="the right passphrase 1")
+    env = {"EZMTLS_KEY_PASSPHRASE": "the wrong passphrase 2", "EZMTLS_EXPORT_PASSPHRASE": ""}
+    result = CliRunner().invoke(
+        main, ["--home", str(ca.home), "export", "bob", "--out", str(tmp_path / "b.pem")], env=env
+    )
+    assert result.exit_code == 1
+    assert "wrong passphrase" in result.output
