@@ -1,6 +1,7 @@
 """Command-line interface. A thin layer over the library API."""
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -115,6 +116,26 @@ def _open(ctx: click.Context, *, unlock: bool) -> CertificateAuthority:
             err=True,
         )
     return ca
+
+
+def _with_key_passphrase[T](load: Callable[[str | None], T], prompt: str) -> T:
+    """Load a key with EZMTLS_KEY_PASSPHRASE when set, prompting when the key needs one.
+
+    The variable means "the passphrase for keys that need one": a key that turns out not to be
+    encrypted is loaded without it instead of failing.
+    """
+    from_env = os.environ.get(KEY_ENV) or None
+    try:
+        return load(from_env)
+    except PassphraseRequiredError:
+        return load(_passphrase(KEY_ENV, prompt))
+    except EzmtlsError as exc:
+        if from_env is None:
+            raise
+        try:
+            return load(None)  # an unencrypted key, refused only because a passphrase was given
+        except PassphraseRequiredError:
+            raise exc from None  # it is encrypted: the passphrase was simply wrong
 
 
 def _key_passphrase(encrypt: bool) -> str | None:
@@ -438,12 +459,12 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
         else None
     )
     fmt_lit = cast(Literal["pem", "pkcs12"], fmt)
-    key_pass = os.environ.get(KEY_ENV) or None
-    try:
-        data = ca.export(name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass)
-    except PassphraseRequiredError:
-        key_pass = _passphrase(KEY_ENV, f"Passphrase of the stored key of {name!r}")
-        data = ca.export(name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass)
+    data = _with_key_passphrase(
+        lambda key_pass: ca.export(
+            name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass
+        ),
+        f"Passphrase of the stored key of {name!r}",
+    )
     atomic_write(out, data, private=True)
     click.echo(f"Wrote {out}")
 
@@ -498,12 +519,10 @@ def connect(
     from ezmtls.probe import probe
     from ezmtls.tls import client_context
 
-    passphrase = os.environ.get(KEY_ENV) or None
-    try:
-        ctx = client_context(cert, key, ca=ca, key_passphrase=passphrase)
-    except PassphraseRequiredError:
-        passphrase = _passphrase(KEY_ENV, f"Passphrase for {key or cert}")
-        ctx = client_context(cert, key, ca=ca, key_passphrase=passphrase)
+    ctx = _with_key_passphrase(
+        lambda passphrase: client_context(cert, key, ca=ca, key_passphrase=passphrase),
+        f"Passphrase for {key or cert}",
+    )
     result = probe(target, ctx, server_name=server_name, timeout=timeout)
     server = result.server
     click.echo(f"Connected to {result.host}:{result.port} ({result.address})")
