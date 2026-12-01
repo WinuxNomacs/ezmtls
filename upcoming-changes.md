@@ -744,6 +744,39 @@ every path; encrypted PEM keys via env, prompt and wrong passphrase; the request
 on sockets and SSL objects; CLI home handling and paths with spaces and non-ASCII characters; parallel
 issues with different names.
 
+### R4 report (2026-11-30)
+
+Method: a fault survey by Claude (no subagents, as agreed for R4). Every CLI command was run against
+broken inputs and environments (missing, damaged or unwritable files, wrong passphrases, invalid names,
+SANs, numbers and targets) with click's test runner; the public library API was called with bad values;
+the CA service was sent bad requests on both listeners, checking status, JSON shape and leaks.
+
+| Id | Severity | Where | What happens | Confirmed by |
+|---|---|---|---|---|
+| R4-1 | medium | `service/app.py` `_STATUS`, `_lock.py`, `_inventory.py` | Server-side failures are answered as the client's fault: every plain `EzmtlsError` maps to 400, including the CA lock timing out, a locked or read-only inventory and a full disk. Should be 503 (with `Retry-After`) or 500. | Read |
+| R4-2 | medium | `cli.py` `_Group` | The CLI turns only `EzmtlsError` into a message: file-system errors become tracebacks. `export --out` to a path that cannot be created (`FileNotFoundError`), `crl` with `root/crl.pem` missing (`FileNotFoundError`) or damaged (`ValueError`). | Reproduced |
+| R4-3 | medium | `_x509.py` `_builder`/`build_crl`, `ca.py`, admin API | Lifetimes past year 9999 raise `OverflowError`: `issue --days 999999999` (CLI traceback), library `issue_*`, `crl` and `init(root_days=...)`; the admin API answers 500 for a huge `days` on issue and renew. Only tokens are checked (R3-17). | Reproduced |
+| R4-4 | medium | `ca.py` `issue_server`/`issue_client` | A plain string for `sans` (`issue_server("x", "a.example")`) is accepted and iterated character by character, so each character is tried as a SAN. | Reproduced |
+| R4-5 | low | `ca.py` `sign_csr`/`create_token`, admin API | A profile string that is neither `server` nor `client` raises a raw `ValueError` from the library (the signature accepts `Profile \| str`); the admin API answers 500 for it on issue and on tokens. | Reproduced |
+| R4-6 | low | `ca.py` `init` | A wildcard or IDN `permitted_dns` and a CA name over about 48 characters raise raw `ValueError` (CLI tracebacks); an empty name is accepted (CN " Root CA"). | Reproduced |
+| R4-7 | low | `tls.py` | A missing certificate file raises `FileNotFoundError` from `client_context`/`server_context`; `peer_identity_from_headers(ca=...)` with a missing or non-certificate file raises `FileNotFoundError`/`ValueError`. | Reproduced |
+| R4-8 | low | `probe.py` `parse_target` | A malformed IPv6 URL (`https://[::1/`) raises `ValueError` (CLI traceback). | Reproduced |
+| R4-9 | low | `service/app.py` `/enroll`, `ca.py` `enroll` | The CSR is parsed before the token is checked: a wrong token with a bad CSR gets 400 about the CSR instead of 401 (and unauthenticated work on the CA thread, R2-20). | Reproduced |
+| R4-10 | low | `_x509.py` `load_csr`, `parse_san` | Messages carry cryptography's internals: "Unable to load PEM file. See https://cryptography.io/en/latest/faq/...", "DNSName values should be passed as an A-label string...", in the CLI and in service responses. | Reproduced |
+| R4-11 | low | `ca.py` `export` | With `key.pem` missing, `export` says the certificate "was issued from a CSR". | Reproduced |
+| R4-12 | note | `ca.py` | `IssuedCertificate.expired(naive datetime)` raises `TypeError`; fractional `days` (1.5) are accepted. | Reproduced |
+
+Carried over (same theme, already listed): R3-18 (`EZMTLS_KEY_PASSPHRASE` breaks commands with
+unencrypted keys), R3-21 (connect target parsing), R3-26 (a client leaving mid-body logged as an
+unexpected error), R3-28 (raw `FileNotFoundError`s; partly R4-2), R2-24 (admin API 500s; R4-3/R4-5).
+
+Checked and sound: a missing, file or empty CA home; a damaged `settings.json`; wrong and missing
+passphrases ("Aborted!" on EOF); invalid, existing and unknown names; bad SANs (URL, empty, IDN); revoke
+serial forms; token checks; `init` into an existing CA, bad CRL URL, bad permitted IP; connect with
+http://, no port, a key that does not match, a certificate without a key; nginx option errors; service
+404/405 as JSON, authentication errors, body size and JSON errors, generic 5xx bodies; no file paths or
+exception types in any service response.
+
 ## ezmtls-server (requested 2026-11-30, not yet planned)
 Request (new.md): "a simple, yet hardened module known as ezmtls-server that allows for simple setup of
 a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make clear
