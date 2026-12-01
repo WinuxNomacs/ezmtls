@@ -16,8 +16,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from service_harness import RunningService, make_runner
 
-from ezmtls import CertificateAuthority, IssuedCertificate, tls
-from ezmtls.service.echo import EchoServer
+from ezcerts import CertificateAuthority, IssuedCertificate
+from ezmtls import tls
+from ezmtls_server.echo import EchoServer
 
 
 def _ctx(ca: CertificateAuthority, who: IssuedCertificate | None) -> ssl.SSLContext:
@@ -248,8 +249,11 @@ def test_the_admin_api_rejects_malformed_requests(
 
 @pytest.fixture
 def echo(ca: CertificateAuthority) -> Iterator[EchoServer]:
-    ca.issue_server("echo", ["127.0.0.1"])
-    server = EchoServer(ca.home, "echo", idle_timeout=1.0, crl_poll_interval=0.1)
+    web = ca.issue_server("echo", ["127.0.0.1"])
+    server = EchoServer(
+        web.fullchain_path, web.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path,
+        idle_timeout=1.0, crl_poll_interval=0.1,
+    )  # fmt: skip
     loop = asyncio.new_event_loop()
     started = asyncio.Event()
     task: list[asyncio.Task[None]] = []

@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 from helpers import CA_PASS
 
-from ezmtls import CertificateAuthority
+from ezcerts import CertificateAuthority
 from ezmtls.errors import EzmtlsError
 
 _ISSUE = """
 import sys
-from ezmtls import CertificateAuthority, _x509
+from ezcerts import CertificateAuthority, _x509
 _x509.CA_KEY_KDF_ROUNDS = 1_000
 from ezmtls.errors import EzmtlsError
 try:
@@ -54,12 +54,12 @@ def test_two_processes_issuing_the_same_name_at_once_do_not_both_succeed(
 def test_an_operation_waits_for_another_holder_of_the_ca_and_then_gives_up_clearly(
     ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
 ):
-    from ezmtls import _lock
+    from ezcerts import _lock
 
     monkeypatch.setattr(_lock, "LOCK_TIMEOUT", 0.3)
     with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as other:
         with ca.locked():  # as if another process were in the middle of an operation
-            with pytest.raises(EzmtlsError, match="another ezmtls process"):
+            with pytest.raises(EzmtlsError, match="another ezcerts process"):
                 other.issue_client("waiting")
         other.issue_client("after")  # released: it goes through
     assert [c.name for c in ca.list()] == ["after"]

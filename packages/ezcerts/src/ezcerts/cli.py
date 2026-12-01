@@ -1,15 +1,13 @@
-"""Command-line interface. A thin layer over the library API."""
+"""Command-line interface of ezcerts. A thin layer over the library API."""
 
 import os
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Literal, cast
 
 import click
 
-from ezmtls import __version__
-from ezmtls._files import atomic_write
-from ezmtls.ca import (
+from ezcerts import __version__
+from ezcerts.ca import (
     DEFAULT_CA_DAYS,
     DEFAULT_CLIENT_DAYS,
     DEFAULT_CRL_DAYS,
@@ -21,13 +19,14 @@ from ezmtls.ca import (
     IssuedCertificate,
     RevocationReason,
 )
-from ezmtls.errors import EzmtlsError, PassphraseRequiredError
+from ezmtls._cli import KEY_ENV, Group, SectionedGroup, address, with_key_passphrase
+from ezmtls._cli import passphrase as _passphrase
+from ezmtls._files import atomic_write
 
-HOME_ENV = "EZMTLS_HOME"
-ROOT_ENV = "EZMTLS_ROOT_PASSPHRASE"
-CA_ENV = "EZMTLS_CA_PASSPHRASE"
-KEY_ENV = "EZMTLS_KEY_PASSPHRASE"
-EXPORT_ENV = "EZMTLS_EXPORT_PASSPHRASE"
+HOME_ENV = "EZCERTS_HOME"
+ROOT_ENV = "EZCERTS_ROOT_PASSPHRASE"
+CA_ENV = "EZCERTS_CA_PASSPHRASE"
+EXPORT_ENV = "EZCERTS_EXPORT_PASSPHRASE"
 
 REASONS = (
     "unspecified",
@@ -39,51 +38,19 @@ REASONS = (
 )
 
 
-class _Group(click.Group):
-    """Turns the library's errors into a one-line message and exit code 1."""
-
-    def invoke(self, ctx: click.Context) -> Any:
-        try:
-            return super().invoke(ctx)
-        except EzmtlsError as exc:
-            raise click.ClickException(str(exc)) from exc
-        except OSError as exc:
-            # A file that cannot be read or written: say which and why, not a traceback.
-            where = f"{exc.filename}: " if exc.filename else ""
-            raise click.ClickException(f"{where}{exc.strerror or exc}") from exc
-
-
 # Top-level help lists the commands in the order they are used, under these headings.
 SECTIONS = (
     ("Run the CA", ("init", "issue", "sign-csr", "list", "renew", "revoke", "crl", "export")),
-    ("Clients", ("connect",)),
-    ("CA service", ("token", "serve", "echo")),
+    ("CA service", ("token", "serve")),
     ("Server side", ("nginx",)),
 )
 
 
-class _MainGroup(_Group):
-    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-        column = max(len(n) for n in self.commands)
-        width = formatter.width - 6 - column
-        listed: set[str] = set()
-        for title, names in SECTIONS:
-            rows = [(n.ljust(column), self.commands[n].get_short_help_str(width)) for n in names]
-            listed.update(names)
-            with formatter.section(title):
-                formatter.write_dl(rows)
-        if missing := set(self.commands) - listed:
-            raise RuntimeError(f"commands missing from SECTIONS: {sorted(missing)}")
+class _MainGroup(SectionedGroup):
+    sections = SECTIONS
 
 
-def _passphrase(env: str, prompt: str, *, confirm: bool = False) -> str:
-    value = os.environ.get(env)
-    if value:
-        return value
-    answer: str = click.prompt(
-        f"{prompt} (or set {env})", hide_input=True, confirmation_prompt=confirm
-    )
-    return answer
+_Group = Group
 
 
 def _new_ca_passphrase(env: str, label: str) -> str:
@@ -128,26 +95,6 @@ def _changeable_by_others_than_root(path: Path) -> bool:
     return any(s.st_uid != 0 or s.st_mode & 0o022 for s in stats)
 
 
-def _with_key_passphrase[T](load: Callable[[str | None], T], prompt: str) -> T:
-    """Load a key with EZMTLS_KEY_PASSPHRASE when set, prompting when the key needs one.
-
-    The variable means "the passphrase for keys that need one": a key that turns out not to be
-    encrypted is loaded without it instead of failing.
-    """
-    from_env = os.environ.get(KEY_ENV) or None
-    try:
-        return load(from_env)
-    except PassphraseRequiredError:
-        return load(_passphrase(KEY_ENV, prompt))
-    except EzmtlsError as exc:
-        if from_env is None:
-            raise
-        try:
-            return load(None)  # an unencrypted key, refused only because a passphrase was given
-        except PassphraseRequiredError:
-            raise exc from None  # it is encrypted: the passphrase was simply wrong
-
-
 def _key_passphrase(encrypt: bool) -> str | None:
     return (
         _passphrase(KEY_ENV, "Passphrase for the new private key", confirm=True)
@@ -175,17 +122,17 @@ def _report(cert: IssuedCertificate) -> None:
     cls=_MainGroup,
     epilog="""\b
 Example:
-  export EZMTLS_HOME=~/my-ca
-  ezmtls init "My Project"
-  ezmtls issue server web --san localhost --san 127.0.0.1
-  ezmtls issue client alice
-  ezmtls export alice --out alice.pem
+  export EZCERTS_HOME=~/my-ca
+  ezcerts init "My Project"
+  ezcerts issue server web --san localhost --san 127.0.0.1
+  ezcerts issue client alice
+  ezcerts export alice --out alice.pem
 
 
-Run 'ezmtls COMMAND --help' for a command's options.
+Run 'ezcerts COMMAND --help' for a command's options.
 Docs: https://winuxnomacs.github.io/ezmtls/""",
 )
-@click.version_option(__version__, prog_name="ezmtls")
+@click.version_option(__version__, prog_name="ezcerts")
 @click.option(
     "--home",
     envvar=HOME_ENV,
@@ -195,8 +142,8 @@ Docs: https://winuxnomacs.github.io/ezmtls/""",
 def main(home: Path | None) -> None:
     """Set up and manage a small CA and mTLS certificates.
 
-    Passphrases are read from EZMTLS_ROOT_PASSPHRASE, EZMTLS_CA_PASSPHRASE,
-    EZMTLS_KEY_PASSPHRASE and EZMTLS_EXPORT_PASSPHRASE when set, otherwise prompted for.
+    Passphrases are read from EZCERTS_ROOT_PASSPHRASE, EZCERTS_CA_PASSPHRASE,
+    EZMTLS_KEY_PASSPHRASE and EZCERTS_EXPORT_PASSPHRASE when set, otherwise prompted for.
     """
 
 
@@ -265,7 +212,7 @@ def init(
         click.echo(f"Created CA {name!r} in {ca.home}")
         click.echo(f"  trust anchor (give to clients and servers): {ca.root_cert_path}")
         click.echo(f"  CRL bundle (nginx ssl_crl): {ca.crl_bundle_path}")
-        click.echo(f"  publish a fresh CRL at least every {crl_days} days: ezmtls crl")
+        click.echo(f"  publish a fresh CRL at least every {crl_days} days: ezcerts crl")
 
 
 @main.group(cls=_Group)
@@ -469,7 +416,7 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
         else None
     )
     fmt_lit = cast(Literal["pem", "pkcs12"], fmt)
-    data = _with_key_passphrase(
+    data = with_key_passphrase(
         lambda key_pass: ca.export(
             name, fmt_lit, key_passphrase=key_pass, export_passphrase=export_pass
         ),
@@ -477,79 +424,6 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
     )
     atomic_write(out, data, private=True)
     click.echo(f"Wrote {out}")
-
-
-@main.command(short_help="Test a TLS endpoint with a client certificate.")
-@click.argument("target")
-@click.option(
-    "--cert",
-    required=True,
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="Client certificate: the file from `export`, a fullchain.pem (with --key) or a .p12.",
-)
-@click.option(
-    "--key", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Private key file."
-)
-@click.option(
-    "--ca",
-    required=True,
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="The CA certificate to trust (the CA's root/ca.crt).",
-)
-@click.option("--server-name", help="Name to verify the server against (default: the target host).")
-@click.option(
-    "--timeout",
-    default=10.0,
-    show_default=True,
-    type=click.FloatRange(0.1),
-    help="Seconds to wait for the connection, the handshake and the response.",
-)
-@click.option(
-    "--max-body",
-    default=2048,
-    show_default=True,
-    type=click.IntRange(0),
-    help="Bytes of the response to print (0: none).",
-)
-def connect(
-    target: str,
-    cert: Path,
-    key: Path | None,
-    ca: Path,
-    server_name: str | None,
-    timeout: float,
-    max_body: int,
-) -> None:
-    """Connect to TARGET (https://host:port/path or host:port) with a client certificate.
-
-    Shows the server certificate, TLS version and cipher, and for https:// the response. Exits with
-    status 1 and the reason if the connection, the handshake or the server's check of the client
-    certificate fails. A key that needs a passphrase takes it from EZMTLS_KEY_PASSPHRASE when set,
-    otherwise it is prompted for.
-    """
-    from ezmtls.probe import probe
-    from ezmtls.tls import client_context
-
-    ctx = _with_key_passphrase(
-        lambda passphrase: client_context(cert, key, ca=ca, key_passphrase=passphrase),
-        f"Passphrase for {key or cert}",
-    )
-    result = probe(target, ctx, server_name=server_name, timeout=timeout)
-    server = result.server
-    click.echo(f"Connected to {result.host}:{result.port} ({result.address})")
-    click.echo(f"  TLS:     {result.tls_version}, {result.cipher}")
-    click.echo(f"  server:  {server.subject} (serial {server.serial:x})")
-    click.echo(f"  names:   {', '.join(server.sans)}")
-    click.echo(f"  expires: {server.not_after:%Y-%m-%d %H:%M} UTC")
-    if result.http_status is not None:
-        click.echo(f"  HTTP:    {result.http_status}")
-    elif not result.data:
-        click.echo("  data:    none received (connection open; client certificate accepted)")
-    if result.data and max_body:
-        click.echo("")
-        click.echo(result.data[:max_body].decode("utf-8", errors="replace"))
-        if len(result.data) > max_body:
-            click.echo(f"... ({len(result.data) - max_body} more bytes)")
 
 
 @main.group(cls=_Group)
@@ -590,24 +464,6 @@ def token_create(
         f" 'Authorization: Bearer <token>'",
         err=True,
     )
-
-
-def _address(value: str, what: str) -> tuple[str, int]:
-    """An IP address and a port (0-65535), checked before anything else happens."""
-    import ipaddress
-
-    host, sep, port = value.rpartition(":")
-    host = host.removeprefix("[").removesuffix("]")
-    valid = sep and port.isascii() and port.isdigit() and 0 <= int(port) <= 65535
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        valid = False
-    if not valid:
-        raise click.BadParameter(
-            f"use HOST:PORT with an IP address and a port 0-65535, not {value!r}", param_hint=what
-        )
-    return host, int(port)
 
 
 def _read_secret_file(path: Path) -> str:
@@ -662,7 +518,7 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
     "--proxy-secret-file",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Proxy mode: believe identity headers only with the secret in this file, which nginx"
-    " sends (`ezmtls nginx` generates it). Without it, any local process can pose as nginx.",
+    " sends (`ezcerts nginx` generates it). Without it, any local process can pose as nginx.",
 )
 @click.option(
     "--log-level",
@@ -686,7 +542,7 @@ def serve(
     proxy_secret_file: Path | None,
     log_level: str,
 ) -> None:
-    """Run the CA service (needs: pip install "ezmtls[server]").
+    """Run the CA service (needs: pip install "ezcerts[server]").
 
     Serves the CA certificates and CRLs, enrollment with tokens, renewal for clients holding a
     current certificate, and /whoami. Keeps the CRL fresh by itself.
@@ -695,19 +551,19 @@ def serve(
     import logging
 
     try:
-        from ezmtls.service.core import ServiceConfig
-        from ezmtls.service.runner import ServiceRunner
+        from ezcerts.service.core import ServiceConfig
+        from ezcerts.service.runner import ServiceRunner
     except ImportError as exc:
         raise click.ClickException(
-            f"the CA service needs extra packages: pip install 'ezmtls[server]' ({exc.name})"
+            f"the CA service needs extra packages: pip install 'ezcerts[server]' ({exc.name})"
         ) from exc
     logging.basicConfig(
         level=log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
     if (admin_listen is None) != (admin_cert is None):
         raise click.UsageError("--admin-listen and --admin-cert go together")
-    public = _address(listen, "--listen")  # before asking for the passphrase
-    admin = _address(admin_listen, "--admin-listen") if admin_listen else None
+    public = address(listen, "--listen")  # before asking for the passphrase
+    admin = address(admin_listen, "--admin-listen") if admin_listen else None
     config = ServiceConfig(
         home=_home(ctx),
         ca_passphrase=_service_passphrase(ca_passphrase_file),
@@ -733,43 +589,6 @@ def serve(
     ctx.exit(code)
 
 
-@main.command()
-@click.option(
-    "--listen", default="127.0.0.1:9443", show_default=True, help="Address and port to listen on."
-)
-@click.option("--cert", "cert_name", required=True, help="Server certificate name in the CA.")
-@click.option(
-    "--idle-timeout",
-    default=60.0,
-    show_default=True,
-    type=click.FloatRange(1),
-    help="Close a connection after this many seconds without data.",
-)
-@click.pass_context
-def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -> None:
-    """Raw TCP mTLS echo server for testing non-HTTP clients.
-
-    Sends the verified client identity as one JSON line, then echoes each line back.
-    """
-    import asyncio
-    import logging
-
-    from ezmtls.service._net import bind
-    from ezmtls.service.echo import EchoServer
-
-    logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    host, port = _address(listen, "--listen")
-    server = EchoServer(_home(ctx), cert_name, idle_timeout=idle_timeout)
-    sock = bind(host, port)
-    click.echo(f"echo server on {host}:{sock.getsockname()[1]}; Ctrl+C to stop", err=True)
-    try:
-        asyncio.run(server.serve(host, port, sock=sock))
-    except KeyboardInterrupt:
-        pass
-    finally:
-        sock.close()
-
-
 @main.command(short_help="Generate nginx, compose and systemd files for this CA.")
 @click.option(
     "--out",
@@ -793,7 +612,7 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
     "--service-listen",
     default="127.0.0.1:8080",
     show_default=True,
-    help="Host installs: where `ezmtls serve` listens.",
+    help="Host installs: where `ezcerts serve` listens.",
 )
 @click.option(
     "--host-app-port", type=click.IntRange(0, 65535), help="compose: host port for the app."
@@ -820,14 +639,14 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
 @click.option(
     "--wheel",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    help="compose: install the CA service image from this wheel (default: ezmtls from PyPI,"
+    help="compose: install the CA service image from this wheel (default: ezcerts from PyPI,"
     " this version).",
 )
 @click.option(
     "--executable",
-    default="/usr/local/bin/ezmtls",
+    default="/usr/local/bin/ezcerts",
     show_default=True,
-    help="systemd: absolute path of the ezmtls command; it and its environment must be writable"
+    help="systemd: absolute path of the ezcerts command; it and its environment must be writable"
     " only by root.",
 )
 @click.option("--no-compose", is_flag=True, help="Do not write the compose project.")
@@ -863,9 +682,9 @@ def nginx(
     """
     import shutil
 
-    from ezmtls.deploy import Deployment, write_deployment
+    from ezcerts.deploy import Deployment, write_deployment
 
-    _address(service_listen, "--service-listen")
+    address(service_listen, "--service-listen")
     wheel_target = None
     if wheel is not None:
         if no_compose or not ca_service_cert:
@@ -905,14 +724,14 @@ def nginx(
     if not no_systemd and _changeable_by_others_than_root(Path(executable)):
         click.echo(
             f"warning: users other than root can change {executable}, and the systemd unit runs it"
-            " with the CA key: install ezmtls where only root can write (see --executable)",
+            " with the CA key: install ezcerts where only root can write (see --executable)",
             err=True,
         )
     click.echo(
         "proxy secrets (new on every run): nginx sends them so the upstreams know a request came"
         f" through nginx. Your app checks {out / 'nginx-host' / 'secrets' / 'app_proxy_secret'}"
         " (the compose copy is in compose/secrets/); on a host install copy nginx-host/secrets/*"
-        " to /etc/ezmtls/ (mode 0600, root)."
+        " to /etc/ezcerts/ (mode 0600, root)."
     )
     if not no_compose and ca_service_cert:
         click.echo(

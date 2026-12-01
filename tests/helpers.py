@@ -7,7 +7,9 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.x509 import verification
 
-from ezmtls import CertificateAuthority, IssuedCertificate, tls
+from ezcerts import CertificateAuthority, IssuedCertificate
+from ezmtls import tls
+from ezmtls.errors import PeerNotVerifiedError
 
 ROOT_PASS = "root passphrase for tests"
 CA_PASS = "ca passphrase for tests"
@@ -79,7 +81,7 @@ class HandshakeResult:
         if server_side is not None and self.ok:
             try:
                 self.server_identity = tls.peer_identity(server_side)
-            except tls.PeerNotVerifiedError as exc:
+            except PeerNotVerifiedError as exc:
                 self.server_identity_error = exc
 
     @property

@@ -23,8 +23,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from helpers import CA_PASS, ROOT_PASS
 
-from ezmtls import CertificateAuthority, IssuedCertificate, _x509, tls
-from ezmtls.deploy import Deployment, write_deployment
+from ezcerts import CertificateAuthority, IssuedCertificate, _x509
+from ezcerts.deploy import Deployment, write_deployment
+from ezmtls import tls
 
 pytestmark = pytest.mark.docker
 

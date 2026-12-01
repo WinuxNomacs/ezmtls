@@ -33,31 +33,33 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ezmtls._files import read_bytes
-from ezmtls.ca import IssuedCertificate, Profile, RevocationReason, parse_profile
-from ezmtls.errors import (
-    BadPassphraseError,
+from ezcerts.ca import IssuedCertificate, Profile, RevocationReason, parse_profile
+from ezcerts.errors import (
     CABusyError,
     CAExistsError,
     CAStorageError,
-    EzmtlsError,
     InvalidNameError,
     NameInUseError,
     NameNotPermittedError,
-    PassphraseRequiredError,
-    PeerNotVerifiedError,
     RenewalRefusedError,
     TokenRejectedError,
     UnknownCertificateError,
+)
+from ezcerts.service.core import CAService
+from ezmtls._files import read_bytes
+from ezmtls.errors import (
+    BadPassphraseError,
+    EzmtlsError,
+    PassphraseRequiredError,
+    PeerNotVerifiedError,
     UntrustedProxyError,
 )
-from ezmtls.service.core import CAService
 from ezmtls.tls import PeerIdentity, peer_identity_from_headers
 
 log = logging.getLogger(__name__)
 
 #: Key under which the runner's protocol puts the verified client certificate (DER) in scope state.
-PEER_CERT_STATE = "ezmtls.peer_cert_der"
+PEER_CERT_STATE = "ezcerts.peer_cert_der"
 
 PEM = "application/x-pem-file"
 

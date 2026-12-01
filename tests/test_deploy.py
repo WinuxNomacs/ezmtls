@@ -7,9 +7,9 @@ import pytest
 from click.testing import CliRunner
 from helpers import CA_PASS
 
-from ezmtls import CertificateAuthority
-from ezmtls.cli import main
-from ezmtls.deploy import (
+from ezcerts import CertificateAuthority
+from ezcerts.cli import main
+from ezcerts.deploy import (
     Deployment,
     Site,
     compose_files,
@@ -118,7 +118,7 @@ def test_compose_hides_the_root_key_from_the_ca_service(
 ):
     files = compose_files(ca, deployment)
     compose = files["compose.yaml"]
-    assert 'source: "./ca-service/empty"\n        target: "/var/lib/ezmtls/root/ca.key"' in compose
+    assert 'source: "./ca-service/empty"\n        target: "/var/lib/ezcerts/root/ca.key"' in compose
     assert files["ca-service/empty"] == ""
 
 
@@ -158,14 +158,14 @@ def test_each_upstream_gets_its_own_proxy_secret_kept_out_of_the_main_config(
         if os.name == "posix":
             assert all((p.stat().st_mode & 0o077) == 0 for p in secrets.iterdir())
         assert "secrets/" in (tmp_path / folder / ".gitignore").read_text()
-    conf = (tmp_path / "nginx-host" / "ezmtls.conf").read_text()
-    assert "include /etc/ezmtls/proxy-secret-app.conf;" in conf
-    assert "include /etc/ezmtls/proxy-secret-ca.conf;" in conf
+    conf = (tmp_path / "nginx-host" / "ezcerts.conf").read_text()
+    assert "include /etc/ezcerts/proxy-secret-app.conf;" in conf
+    assert "include /etc/ezcerts/proxy-secret-ca.conf;" in conf
     assert not re.search(r"X-Ezmtls-Proxy-Secret\s+\"", conf), "no secret in the main config"
     compose = (tmp_path / "compose" / "compose.yaml").read_text()
     assert '"--proxy-secret-file"' in compose and "file: ./secrets/ca_proxy_secret" in compose
-    unit = (tmp_path / "systemd" / "ezmtls-ca.service").read_text()
-    assert "LoadCredential=proxy_secret:/etc/ezmtls/ca_proxy_secret" in unit
+    unit = (tmp_path / "systemd" / "ezcerts-ca.service").read_text()
+    assert "LoadCredential=proxy_secret:/etc/ezcerts/ca_proxy_secret" in unit
     assert "--proxy-secret-file ${CREDENTIALS_DIRECTORY}/proxy_secret" in unit
 
 
@@ -184,7 +184,7 @@ def test_the_watcher_reloads_only_after_nginx_accepts_the_new_files(
     script = compose_files(ca, deployment)["nginx/crl-watch.sh"]
     assert "if nginx -t -q" in script
     assert "nginx -s reload" in script
-    assert "/etc/ezmtls/public/crl-bundle.pem" in script
+    assert "/etc/ezcerts/public/crl-bundle.pem" in script
     assert script.rstrip().endswith("watch &")  # backgrounded: nginx still starts
 
 
@@ -193,12 +193,12 @@ def test_systemd_units_reload_nginx_when_the_crl_changes(
 ):
     units = systemd_files(ca, deployment)
     home = str(ca.home.resolve()).replace("\\", "/")
-    assert f"PathChanged={home}/public/crl-bundle.pem" in units["ezmtls-nginx-reload.path"]
-    reload = units["ezmtls-nginx-reload.service"]
+    assert f"PathChanged={home}/public/crl-bundle.pem" in units["ezcerts-nginx-reload.path"]
+    reload = units["ezcerts-nginx-reload.service"]
     assert reload.index("nginx -t") < reload.index("systemctl reload")
-    service = units["ezmtls-ca.service"]
+    service = units["ezcerts-ca.service"]
     assert "LoadCredential=ca_passphrase:" in service and "Restart=on-failure" in service
-    deployment.executable = "ezmtls"
+    deployment.executable = "ezcerts"
     with pytest.raises(EzmtlsError, match="absolute path"):
         systemd_files(ca, deployment)
 
@@ -229,27 +229,27 @@ def test_the_cli_writes_the_deployment_and_says_what_to_do_next(
         "--home", str(ca.home), "nginx", "--out", str(out),
         "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
         "--ca-service-cert", "ca-service", "--ca-name", "ca.internal",
-        "--executable", "/usr/local/bin/ezmtls",
+        "--executable", "/usr/local/bin/ezcerts",
     ]  # fmt: skip
-    result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
+    result = CliRunner().invoke(main, args, env={"EZCERTS_CA_PASSPHRASE": CA_PASS})
     assert result.exit_code == 0, result.output
-    assert (out / "compose" / "nginx" / "conf.d" / "ezmtls.conf").is_file()
-    assert (out / "systemd" / "ezmtls-ca.service").is_file()
-    assert (out / "nginx-host" / "ezmtls.conf").is_file()
+    assert (out / "compose" / "nginx" / "conf.d" / "ezcerts.conf").is_file()
+    assert (out / "systemd" / "ezcerts-ca.service").is_file()
+    assert (out / "nginx-host" / "ezcerts.conf").is_file()
     assert "secrets" in result.output and "docker compose up" in result.output
 
 
 def test_the_cli_refuses_a_wheel_nothing_would_use(
     ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
 ):
-    wheel = tmp_path / "ezmtls-0.1.0-py3-none-any.whl"
+    wheel = tmp_path / "ezcerts-0.1.0-py3-none-any.whl"
     wheel.write_bytes(b"not really")
     args = [
         "--home", str(ca.home), "nginx", "--out", str(tmp_path / "deploy"),
         "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
-        "--wheel", str(wheel), "--executable", "/usr/local/bin/ezmtls",
+        "--wheel", str(wheel), "--executable", "/usr/local/bin/ezcerts",
     ]  # fmt: skip
-    result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
+    result = CliRunner().invoke(main, args, env={"EZCERTS_CA_PASSPHRASE": CA_PASS})
     assert result.exit_code == 2
     assert "--wheel" in result.output
     assert not (tmp_path / "deploy").exists()
@@ -258,7 +258,7 @@ def test_the_cli_refuses_a_wheel_nothing_would_use(
 def test_the_wheel_copy_is_not_overwritten_without_force(
     ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
 ):
-    wheel = tmp_path / "ezmtls-0.1.0-py3-none-any.whl"
+    wheel = tmp_path / "ezcerts-0.1.0-py3-none-any.whl"
     wheel.write_bytes(b"new")
     out = tmp_path / "deploy"
     target = out / "compose" / "ca-service" / wheel.name
@@ -268,9 +268,9 @@ def test_the_wheel_copy_is_not_overwritten_without_force(
         "--home", str(ca.home), "nginx", "--out", str(out),
         "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
         "--ca-service-cert", "ca-service", "--ca-name", "ca.internal",
-        "--wheel", str(wheel), "--executable", "/usr/local/bin/ezmtls",
+        "--wheel", str(wheel), "--executable", "/usr/local/bin/ezcerts",
     ]  # fmt: skip
-    result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
+    result = CliRunner().invoke(main, args, env={"EZCERTS_CA_PASSPHRASE": CA_PASS})
     assert result.exit_code != 0
     assert target.read_bytes() == b"old"
 
@@ -290,7 +290,7 @@ def test_both_containers_run_without_extra_privileges_on_a_read_only_filesystem(
 def test_the_systemd_unit_sandboxes_the_ca_service(
     ca: CertificateAuthority, deployment: Deployment
 ):
-    unit = systemd_files(ca, deployment)["ezmtls-ca.service"]
+    unit = systemd_files(ca, deployment)["ezcerts-ca.service"]
     for line in (
         "UMask=0077",
         "NoNewPrivileges=yes",
@@ -312,17 +312,17 @@ def test_the_systemd_unit_runs_a_root_installed_ezmtls_unless_told_otherwise(
     ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
 ):
     out = tmp_path / "deploy"
-    result = CliRunner().invoke(main, _nginx_args(ca, out))  # an ezmtls is on PATH: the dev's own
+    result = CliRunner().invoke(main, _nginx_args(ca, out))  # an ezcerts is on PATH: the dev's own
     assert result.exit_code == 0, result.output
-    unit = (out / "systemd" / "ezmtls-ca.service").read_text()
-    assert "ExecStart=/usr/local/bin/ezmtls " in unit
+    unit = (out / "systemd" / "ezcerts-ca.service").read_text()
+    assert "ExecStart=/usr/local/bin/ezcerts " in unit
 
 
 @pytest.mark.skipif(os.name != "posix", reason="systemd units need POSIX paths")
 def test_an_executable_users_other_than_root_can_change_is_warned_about(
     ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
 ):
-    exe = tmp_path / "venv" / "bin" / "ezmtls"
+    exe = tmp_path / "venv" / "bin" / "ezcerts"
     exe.parent.mkdir(parents=True)
     exe.write_text("")  # the developer's own environment: owned by them
     args = _nginx_args(ca, tmp_path / "deploy", "--executable", exe.as_posix())

@@ -30,16 +30,16 @@ import uvicorn
 from starlette.applications import Starlette
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from ezmtls.errors import EzmtlsError
-from ezmtls.service._net import bind
-from ezmtls.service.app import (
+from ezcerts.errors import EzcertsError
+from ezcerts.service.app import (
     PEER_CERT_STATE,
     create_admin_app,
     create_public_app,
     identity_from_proxy,
     identity_from_tls,
 )
-from ezmtls.service.core import CAService, ServiceConfig
+from ezcerts.service.core import CAService, ServiceConfig
+from ezmtls._net import bind
 from ezmtls.tls import ReloadableServerContext
 
 log = logging.getLogger(__name__)
@@ -192,9 +192,9 @@ class ServiceRunner:
             except ValueError:
                 loopback = False
             if not loopback:
-                raise EzmtlsError(f"the admin API only listens on loopback, not {host}")
+                raise EzcertsError(f"the admin API only listens on loopback, not {host}")
             if self.admin_cert is None:
-                raise EzmtlsError("the admin listener needs a server certificate (admin_cert)")
+                raise EzcertsError("the admin listener needs a server certificate (admin_cert)")
         sockets = {"public": bind(*self.public)}
         if self.admin is not None:
             sockets["admin"] = bind(*self.admin)

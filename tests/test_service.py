@@ -18,10 +18,11 @@ from cryptography.x509.oid import NameOID
 from helpers import CA_PASS
 from service_harness import RunningService, make_runner
 
-from ezmtls import CertificateAuthority, IssuedCertificate
-from ezmtls.ca import CertificateAuthority as CA
+from ezcerts import CertificateAuthority, IssuedCertificate
+from ezcerts.ca import CertificateAuthority as CA
+from ezcerts.service.core import CAService
+from ezmtls._files import atomic_write
 from ezmtls.errors import EzmtlsError
-from ezmtls.service.core import CAService
 
 
 def _csr(key: ec.EllipticCurvePrivateKey | None = None) -> tuple[ec.EllipticCurvePrivateKey, bytes]:
@@ -230,10 +231,10 @@ def test_a_forwarded_certificate_not_issued_by_this_ca_is_refused(
 def test_a_revocation_whose_crl_never_got_out_is_published_by_the_service(
     ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ):
-    from ezmtls import ca as ca_module
+    from ezcerts import ca as ca_module
 
     alice = ca.issue_client("alice")
-    real = ca_module.atomic_write
+    real = atomic_write  # what ezcerts.ca calls (imported from ezcerts._files)
 
     def crl_write_fails(path: Path, data: bytes, *, private: bool = False) -> None:
         if path.name == "crl.pem" and path.parent.name == "intermediate":
@@ -242,7 +243,7 @@ def test_a_revocation_whose_crl_never_got_out_is_published_by_the_service(
 
     with CA.open(ca.home, ca_passphrase=CA_PASS) as cli:  # the CLI, on the same host
         monkeypatch.setattr(ca_module, "atomic_write", crl_write_fails)
-        with pytest.raises(EzmtlsError, match="ezmtls crl"):
+        with pytest.raises(EzmtlsError, match="ezcerts crl"):
             cli.revoke("alice")
         monkeypatch.setattr(ca_module, "atomic_write", real)
     assert ca.get("alice").revoked
@@ -256,7 +257,7 @@ def test_a_revocation_whose_crl_never_got_out_is_published_by_the_service(
 
 def test_with_a_proxy_secret_only_requests_carrying_it_are_believed(ca: CertificateAuthority):
     alice = ca.issue_client("alice")
-    secret = "s3cret-from-ezmtls-nginx-0123456789abcdef"
+    secret = "s3cret-from-ezcerts-nginx-0123456789abcdef"
     with RunningService(make_runner(ca, proxy_secret=secret)) as running:
         with httpx.Client(base_url=running.public_url, timeout=10) as http:
             # Another local process forwarding alice's real certificate, without the secret:
@@ -438,7 +439,7 @@ def test_health_warns_before_the_root_crl_expires_and_fails_when_it_does(
     )
     try:
         if days_left < 1:  # shorten it below a day by publishing with a past "now"
-            from ezmtls import _x509
+            from ezcerts import _x509
 
             real = _x509.now
             _x509.now = lambda: real() - dt.timedelta(hours=12)  # type: ignore[assignment]
@@ -452,7 +453,7 @@ def test_health_warns_before_the_root_crl_expires_and_fails_when_it_does(
         body = response.json()
         assert body["status"] == state
         assert body["root_crl_next_update"] is not None
-        assert "ezmtls crl --with-root" in body["root_crl_hint"]
+        assert "ezcerts crl --with-root" in body["root_crl_hint"]
     finally:
         ca.close()
 
@@ -612,7 +613,7 @@ def test_a_forced_stop_ends_the_service_promptly_despite_a_hung_ca_call(
 def test_a_ca_held_by_another_process_gets_a_503_not_a_400(
     ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ):
-    from ezmtls import _lock
+    from ezcerts import _lock
 
     monkeypatch.setattr(_lock, "LOCK_TIMEOUT", 0.3)
     token = ca.create_token("device-1", "client")
@@ -627,7 +628,7 @@ def test_a_ca_held_by_another_process_gets_a_503_not_a_400(
 def test_a_storage_failure_is_a_500_with_a_generic_message(
     ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ):
-    from ezmtls.errors import CAStorageError
+    from ezcerts.errors import CAStorageError
 
     def full(self: CA, token: str, csr_pem: bytes) -> object:
         raise CAStorageError("the inventory could not be written: the disk is full")

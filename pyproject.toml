@@ -1,49 +1,18 @@
-[project]
-name = "ezmtls"
-version = "0.1.0"
-description = "Set up mutual TLS for your Python app: a small CA, server and client certificates, client SSL contexts, nginx config and a test server."
-readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
-authors = [
-    { name = "Winux Nomacs", email = "WinuxNomacs@users.noreply.github.com" }
-]
-requires-python = ">=3.12"
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Intended Audience :: Developers",
-    "Intended Audience :: System Administrators",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Topic :: Security :: Cryptography",
-    "Topic :: Internet :: WWW/HTTP",
-    "Typing :: Typed",
-]
-keywords = ["mtls", "tls", "x509", "certificate-authority", "pki", "nginx", "client-certificates"]
-dependencies = [
-    "click>=8.5.1",
-    "cryptography>=50.0.2",
-]
+# The workspace: three distributions under packages/ (ezmtls, ezcerts, ezmtls-server), developed,
+# tested and documented together. This root is not a package itself.
+[tool.uv.workspace]
+members = ["packages/*"]
 
-[project.urls]
-Homepage = "https://winuxnomacs.github.io/ezmtls/"
-Documentation = "https://winuxnomacs.github.io/ezmtls/"
-Source = "https://github.com/WinuxNomacs/ezmtls"
-Changelog = "https://github.com/WinuxNomacs/ezmtls/blob/main/CHANGELOG.md"
-Issues = "https://github.com/WinuxNomacs/ezmtls/issues"
-
-[project.scripts]
-ezmtls = "ezmtls.cli:main"
-
-[project.optional-dependencies]
-server = [
-    "starlette>=1.10.0",
-    "uvicorn>=0.55.0",
-]
+[tool.uv.sources]
+ezmtls = { workspace = true }
+ezcerts = { workspace = true }
+ezmtls-server = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "ezmtls[server]",
+    "ezmtls",
+    "ezcerts[server]",
+    "ezmtls-server",
     "aiohttp==3.14.5",
     "httpx==0.29.0",
     "prek==0.5.12",
@@ -58,10 +27,6 @@ docs = [
     "zensical==0.1.4",
 ]
 
-[build-system]
-requires = ["uv_build==0.12.3"]
-build-backend = "uv_build"
-
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -71,13 +36,17 @@ extend-exclude = ["docs/reference"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S"]
 
+[tool.ruff.lint.isort]
+# The workspace packages sort together, as one project.
+known-first-party = ["ezmtls", "ezcerts", "ezmtls_server"]
+
 [tool.ruff.lint.per-file-ignores]
 # S105/S106: fixed passphrases protect throwaway keys generated per test run.
 "tests/**" = ["S101", "S105", "S106"]
 # Dev check scripts: asserts report failed steps; they run the CLI and use scratch passphrases.
 ".claude/skills/**" = ["S101", "S105", "S603", "S607"]
 # Templates of generated files: wrapping their lines would change the output.
-"src/ezmtls/deploy.py" = ["E501"]
+"packages/ezcerts/src/ezcerts/deploy.py" = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -88,14 +57,14 @@ markers = ["docker: needs Docker; builds images and runs containers"]
 addopts = "-m 'not docker'"
 
 [tool.pyright]
-include = ["src", "tests", "scripts"]
+include = ["packages", "tests", "scripts"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"
 
 [tool.coverage.run]
-source = ["ezmtls"]
+source = ["ezmtls", "ezcerts", "ezmtls_server"]
 branch = true
 
 [tool.coverage.report]

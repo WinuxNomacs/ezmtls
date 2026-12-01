@@ -4,14 +4,14 @@ from pathlib import Path
 import pytest
 from helpers import CA_PASS, ROOT_PASS
 
-from ezmtls import CertificateAuthority
+from ezcerts import CertificateAuthority
 
 
 @pytest.fixture(autouse=True)
 def fast_ca_key_kdf(monkeypatch: pytest.MonkeyPatch) -> None:
     """CA keys normally take 600,000 PBKDF2 rounds to unlock; tests that create hundreds of CAs
     use far fewer. test_ca_lifecycle checks the real default."""
-    from ezmtls import _x509
+    from ezcerts import _x509
 
     monkeypatch.setattr(_x509, "CA_KEY_KDF_ROUNDS", 1_000)
 

@@ -10,18 +10,29 @@ import pytest
 from click.testing import CliRunner, Result
 from helpers import CA_PASS, ROOT_PASS
 
-from ezmtls import CertificateAuthority
-from ezmtls.cli import main
+from ezcerts import CertificateAuthority
+from ezcerts.cli import main
+from ezmtls.cli import main as ezmtls_main
+from ezmtls_server.cli import main as server_main
 
 
 def _run(home: Path, *args: str) -> Result:
     env = {
-        "EZMTLS_HOME": str(home),
-        "EZMTLS_ROOT_PASSPHRASE": ROOT_PASS,
-        "EZMTLS_CA_PASSPHRASE": CA_PASS,
+        "EZCERTS_HOME": str(home),
+        "EZCERTS_ROOT_PASSPHRASE": ROOT_PASS,
+        "EZCERTS_CA_PASSPHRASE": CA_PASS,
         "EZMTLS_KEY_PASSPHRASE": "",
     }
-    return CliRunner().invoke(main, list(args), env=env)
+    cli = {"connect": ezmtls_main, "echo": server_main}.get(args[0], main)
+    return CliRunner().invoke(cli, list(args), env=env)
+
+
+def _echo_files(ca: CertificateAuthority) -> list[str]:
+    web = ca.get("web")
+    files = [web.fullchain_path, web.key_path, ca.root_cert_path]
+    return [
+        a for opt, f in zip(("--cert", "--key", "--ca"), files, strict=True) for a in (opt, str(f))
+    ]
 
 
 def _clean_failure(result: Result, *words: str) -> None:
@@ -124,7 +135,7 @@ def test_echo_and_serve_refuse_a_bad_listen_address_before_asking_anything(
     setup: tuple[CertificateAuthority, Path], listen: str
 ):
     ca, _ = setup
-    _clean_failure(_run(ca.home, "echo", "--cert", "web", "--listen", listen), "HOST:PORT")
+    _clean_failure(_run(ca.home, "echo", *_echo_files(ca), "--listen", listen), "HOST:PORT")
     _clean_failure(_run(ca.home, "serve", "--listen", listen), "HOST:PORT")
     admin = _run(ca.home, "serve", "--admin-listen", listen, "--admin-cert", "web")
     _clean_failure(admin, "HOST:PORT")
@@ -134,7 +145,7 @@ def test_echo_on_a_port_in_use_says_so(setup: tuple[CertificateAuthority, Path])
     ca, _ = setup
     with socket.create_server(("127.0.0.1", 0)) as busy:
         port = busy.getsockname()[1]
-        result = _run(ca.home, "echo", "--cert", "web", "--listen", f"127.0.0.1:{port}")
+        result = _run(ca.home, "echo", *_echo_files(ca), "--listen", f"127.0.0.1:{port}")
     _clean_failure(result, "cannot listen on")
     assert "echo server on" not in result.output  # nothing claims it started
 

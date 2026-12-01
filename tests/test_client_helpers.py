@@ -10,8 +10,15 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from helpers import CA_PASS, client_context, handshake, load_cert, server_context
 
-from ezmtls import CertificateAuthority, _x509, tls
-from ezmtls.errors import BadPassphraseError, EzmtlsError, PassphraseRequiredError
+from ezcerts import CertificateAuthority, _x509
+from ezmtls import tls
+from ezmtls.errors import (
+    BadPassphraseError,
+    EzmtlsError,
+    PassphraseRequiredError,
+    PeerNotVerifiedError,
+    UntrustedProxyError,
+)
 
 # ----- client_context inputs ---------------------------------------------------------------------
 
@@ -194,7 +201,7 @@ def test_forwarded_headers_from_a_trusted_proxy_give_the_identity(ca: Certificat
 
 def test_forwarded_headers_from_an_untrusted_address_are_refused(ca: CertificateAuthority):
     alice = ca.issue_client("alice")
-    with pytest.raises(tls.UntrustedProxyError):
+    with pytest.raises(UntrustedProxyError):
         tls.peer_identity_from_headers(_headers(alice.cert_path.read_bytes()), "203.0.113.9")
     identity = tls.peer_identity_from_headers(
         _headers(alice.cert_path.read_bytes()), "10.1.2.3", trusted_proxies=["10.0.0.0/8"]
@@ -205,14 +212,14 @@ def test_forwarded_headers_from_an_untrusted_address_are_refused(ca: Certificate
 @pytest.mark.parametrize("verify", ["FAILED:certificate revoked", "NONE", ""])
 def test_headers_saying_the_proxy_did_not_verify_are_refused(ca: CertificateAuthority, verify: str):
     alice = ca.issue_client("alice")
-    with pytest.raises(tls.PeerNotVerifiedError):
+    with pytest.raises(PeerNotVerifiedError):
         tls.peer_identity_from_headers(_headers(alice.cert_path.read_bytes(), verify), "127.0.0.1")
 
 
 def test_missing_or_garbled_certificate_headers_are_refused():
-    with pytest.raises(tls.PeerNotVerifiedError, match="missing"):
+    with pytest.raises(PeerNotVerifiedError, match="missing"):
         tls.peer_identity_from_headers({"X-SSL-Client-Verify": "SUCCESS"}, "127.0.0.1")
-    with pytest.raises(tls.PeerNotVerifiedError, match="not a PEM"):
+    with pytest.raises(PeerNotVerifiedError, match="not a PEM"):
         tls.peer_identity_from_headers(
             {"X-SSL-Client-Verify": "SUCCESS", "X-SSL-Client-Cert": "garbage"}, "127.0.0.1"
         )
@@ -228,7 +235,7 @@ def test_a_forwarded_certificate_from_another_ca_is_refused_when_the_ca_is_given
         _headers(alice.cert_path.read_bytes()), "127.0.0.1", ca=chain
     )
     assert ok.name == "alice"
-    with pytest.raises(tls.PeerNotVerifiedError, match="not issued by this CA"):
+    with pytest.raises(PeerNotVerifiedError, match="not issued by this CA"):
         tls.peer_identity_from_headers(
             _headers(mallory.cert_path.read_bytes()), "127.0.0.1", ca=chain
         )

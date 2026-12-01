@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from ezmtls import CertificateAuthority, IssuedCertificate
+from ezcerts import CertificateAuthority, IssuedCertificate
 
 OPENSSL = shutil.which("openssl")
 pytestmark = pytest.mark.skipif(OPENSSL is None, reason="openssl command not found")

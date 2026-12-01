@@ -3,7 +3,7 @@
 Layout of a CA home::
 
     .gitignore              "*": the folder is never committed by accident
-    .ezmtls.lock            held by every operation that changes the CA (see `ezmtls._lock`)
+    .ezcerts.lock            held by every operation that changes the CA (see `ezcerts._lock`)
     settings.json           choices made at `init` (the CRL base URL)
     inventory.sqlite3       every certificate issued, and which are revoked
     root/ca.crt             trust anchor: give this to clients and servers
@@ -50,23 +50,23 @@ from cryptography.hazmat.primitives.serialization import (
     pkcs12,
 )
 
-from ezmtls import _x509
-from ezmtls._files import atomic_write, read_bytes
-from ezmtls._inventory import Inventory, Record, TokenRecord
-from ezmtls._lock import CALock
-from ezmtls._x509 import NameConstraints, Profile, Revocation
-from ezmtls.errors import (
+from ezcerts import _x509
+from ezcerts._inventory import Inventory, Record, TokenRecord
+from ezcerts._lock import CALock
+from ezcerts._x509 import NameConstraints, Profile, Revocation
+from ezcerts.errors import (
     CAExistsError,
     CANotFoundError,
     CAStorageError,
-    EzmtlsError,
+    EzcertsError,
     InvalidNameError,
     NameInUseError,
-    PassphraseRequiredError,
     RenewalRefusedError,
     TokenRejectedError,
     UnknownCertificateError,
 )
+from ezmtls._files import atomic_write, read_bytes
+from ezmtls.errors import EzmtlsError, PassphraseRequiredError
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ _WINDOWS_DEVICES = frozenset(
 def _names(sans: Sequence[str]) -> Sequence[str]:
     """`sans` as given, refusing a single string (which would be split into its characters)."""
     if isinstance(sans, str | bytes):
-        raise EzmtlsError(
+        raise EzcertsError(
             f"sans must be a list of DNS names or IP addresses, not a single string: [{sans!r}]"
         )
     return sans
@@ -125,7 +125,7 @@ def parse_profile(value: "Profile | str") -> "Profile":
     try:
         return Profile(value)
     except ValueError:
-        raise EzmtlsError(f"unknown profile {value!r}: use 'server' or 'client'") from None
+        raise EzcertsError(f"unknown profile {value!r}: use 'server' or 'client'") from None
 
 
 def validate_name(name: str) -> str:
@@ -224,8 +224,8 @@ class CertificateAuthority:
     def locked(self) -> AbstractContextManager[None]:
         """Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
 
-        Every operation that changes the CA takes it anyway; other ezmtls processes using the same
-        folder wait for it (see `ezmtls._lock`).
+        Every operation that changes the CA takes it anyway; other ezcerts processes using the same
+        folder wait for it (see `ezcerts._lock`).
         """
         return self._lock
 
@@ -328,7 +328,7 @@ class CertificateAuthority:
         for label, value in (("root", root_passphrase), ("CA", ca_passphrase)):
             length = len(value) if isinstance(value, str) else len(value.decode(errors="replace"))
             if length < _x509.MIN_CA_PASSPHRASE:
-                raise EzmtlsError(
+                raise EzcertsError(
                     f"the {label} passphrase must be at least {_x509.MIN_CA_PASSPHRASE} characters:"
                     " it protects a key that can be attacked offline if the file is ever copied"
                 )
@@ -338,7 +338,7 @@ class CertificateAuthority:
                 ips=tuple(ipaddress.ip_network(i.strip(), strict=True) for i in permitted_ips),
             )
         except ValueError as exc:
-            raise EzmtlsError(f"invalid permitted IP range: {exc}") from exc
+            raise EzcertsError(f"invalid permitted IP range: {exc}") from exc
         base_url = _x509.check_crl_base_url(crl_url) if crl_url else None
 
         at = _x509.now()
@@ -526,7 +526,7 @@ class CertificateAuthority:
         if old is None:
             self._require_new(name)
         if old is not None and old.profile != profile.value:
-            raise EzmtlsError(f"{name!r} is a {old.profile} certificate, not {profile.value}")
+            raise EzcertsError(f"{name!r} is a {old.profile} certificate, not {profile.value}")
         general = _requested_names(csr, name)
         if profile is Profile.CLIENT:
             general.insert(0, _x509.client_identity(name))
@@ -564,7 +564,7 @@ class CertificateAuthority:
         """
         old = self._current(name)
         if old.from_csr:
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"{name!r} was issued from a CSR; renew it by signing a new CSR with replace=True"
             )
         profile = Profile(old.profile)
@@ -612,15 +612,15 @@ class CertificateAuthority:
         if self._inventory.open_token_for(name, _x509.now()):
             raise NameInUseError(f"an unused enrollment token for {name!r} already exists")
         if profile is Profile.SERVER and not sans:
-            raise EzmtlsError("a server enrollment token needs at least one DNS name or IP")
+            raise EzcertsError("a server enrollment token needs at least one DNS name or IP")
         if not (0 < valid_hours <= MAX_TOKEN_HOURS):  # also refuses NaN and infinity
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"a token's validity must be more than 0 and at most {MAX_TOKEN_HOURS} hours"
             )
         names = [_x509.san_to_str(_x509.parse_san(s)) for s in _names(sans)]
         days = days or (DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS)
         if days < 1:
-            raise EzmtlsError("a certificate must be valid for at least 1 day")
+            raise EzcertsError("a certificate must be valid for at least 1 day")
         _x509.check_lifetime(days)  # refused now, not at enrollment
         constraints = _x509.name_constraints_of(self.ca_cert)
         _x509.check_constraints([_x509.parse_san(s) for s in names], constraints)
@@ -861,15 +861,15 @@ class CertificateAuthority:
             # Other CRL reason codes (remove_from_crl, certificate_hold) mean "not revoked" or
             # "on hold" to verifiers: a certificate revoked with them would still be accepted.
             allowed = ", ".join(get_args(RevocationReason))
-            raise EzmtlsError(f"unknown revocation reason {reason!r}: use one of {allowed}")
+            raise EzcertsError(f"unknown revocation reason {reason!r}: use one of {allowed}")
         if self._inventory.revoke(serial, _x509.now(), reason):
             log.info("revoked serial %x (%s)", serial, reason)
         try:
             self.crl()
         except (OSError, EzmtlsError) as exc:
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"serial {serial:x} is revoked in the inventory, but publishing the CRL failed"
-                f" ({exc}); run `ezmtls crl` to publish it (the CA service retries by itself)"
+                f" ({exc}); run `ezcerts crl` to publish it (the CA service retries by itself)"
             ) from exc
 
     def unpublished_revocations(self) -> int:
@@ -970,8 +970,8 @@ class CertificateAuthority:
         try:
             ca_next = _x509.next_update(x509.load_pem_x509_crl(read_bytes(self.ca_crl_path)))
         except (OSError, ValueError) as exc:
-            raise EzmtlsError(
-                f"{self.ca_crl_path} is missing or damaged: run `ezmtls crl` to publish a new one"
+            raise EzcertsError(
+                f"{self.ca_crl_path} is missing or damaged: run `ezcerts crl` to publish a new one"
             ) from exc
         root_next = _x509.next_update(x509.load_pem_x509_crl(self._root_crl_bytes()))
         return ca_next, root_next
@@ -982,9 +982,9 @@ class CertificateAuthority:
             data = read_bytes(self.root_crl_path)
             x509.load_pem_x509_crl(data)
         except (OSError, ValueError) as exc:
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"{self.root_crl_path} is missing or damaged: republish it where the root key is,"
-                " with `ezmtls crl --with-root`"
+                " with `ezcerts crl --with-root`"
             ) from exc
         return data
 
@@ -1008,7 +1008,7 @@ class CertificateAuthority:
         if not issued.key_path.is_file():
             record = self._inventory.current(name)
             if record is not None and record.from_csr:
-                raise EzmtlsError(f"{name!r} was issued from a CSR: the CA does not hold its key")
+                raise EzcertsError(f"{name!r} was issued from a CSR: the CA does not hold its key")
             raise CAStorageError(f"the key file of {name!r} is missing: {issued.key_path}")
         key = _x509.load_key(issued.key_path.read_bytes(), key_passphrase, f"key of {name!r}")
         cert = x509.load_pem_x509_certificate(issued.cert_path.read_bytes())
@@ -1018,11 +1018,11 @@ class CertificateAuthority:
             password = _x509.to_passphrase(export_passphrase)
             encryption = BestAvailableEncryption(password) if password else NoEncryption()
             if not isinstance(key, _PKCS12_KEY_TYPES):
-                raise EzmtlsError(f"the key of {name!r} cannot be stored in PKCS#12")
+                raise EzcertsError(f"the key of {name!r} cannot be stored in PKCS#12")
             return pkcs12.serialize_key_and_certificates(
                 name.encode(), key, cert, [self.ca_cert], encryption
             )
-        raise EzmtlsError(f"unknown export format {fmt!r}: use 'pem' or 'pkcs12'")
+        raise EzcertsError(f"unknown export format {fmt!r}: use 'pem' or 'pkcs12'")
 
     # ----- recovery ----------------------------------------------------------------------------
 
@@ -1126,22 +1126,24 @@ _MAX_CA_NAME = 64 - len(" Intermediate CA")
 
 def _check_ca_name(name: str) -> None:
     if not name.strip():
-        raise EzmtlsError("the CA needs a name (it appears in its certificates)")
+        raise EzcertsError("the CA needs a name (it appears in its certificates)")
     if len(name) > _MAX_CA_NAME:
-        raise EzmtlsError(f"the CA name must be at most {_MAX_CA_NAME} characters, not {len(name)}")
+        raise EzcertsError(
+            f"the CA name must be at most {_MAX_CA_NAME} characters, not {len(name)}"
+        )
 
 
 def _check_permitted_dns(domain: str) -> None:
     value = domain.strip()
     if not value:
-        raise EzmtlsError("a permitted DNS name must not be empty (it would permit everything)")
+        raise EzcertsError("a permitted DNS name must not be empty (it would permit everything)")
     if "*" in value:
-        raise EzmtlsError(
+        raise EzcertsError(
             f"a permitted DNS name has no wildcard: {value!r} (example.com already covers"
             " its subdomains)"
         )
     if not value.isascii():
-        raise EzmtlsError(
+        raise EzcertsError(
             f"permitted DNS names are written as A-labels (punycode, xn--...): {value!r}"
         )
 
@@ -1150,7 +1152,7 @@ def _load_ca_cert(path: Path) -> x509.Certificate:
     try:
         return x509.load_pem_x509_certificate(path.read_bytes())
     except ValueError as exc:
-        raise EzmtlsError(f"{path} is not a PEM certificate: the file is damaged") from exc
+        raise EzcertsError(f"{path} is not a PEM certificate: the file is damaged") from exc
 
 
 def _load_settings(home: Path) -> dict[str, Any]:
@@ -1160,9 +1162,9 @@ def _load_settings(home: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
-        raise EzmtlsError(f"{path} is not valid JSON: {exc}") from exc
+        raise EzcertsError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
-        raise EzmtlsError(f"{path} must hold a JSON object")
+        raise EzcertsError(f"{path} must hold a JSON object")
     return cast(dict[str, Any], data)
 
 
@@ -1176,7 +1178,7 @@ def _requested_names(csr: x509.CertificateSigningRequest, name: str) -> list[x50
         if san == own:
             continue
         if not isinstance(san, x509.DNSName | x509.IPAddress):
-            raise EzmtlsError(
+            raise EzcertsError(
                 f"the CSR asks for {_x509.san_to_str(san)!r}: only DNS names and IP addresses"
                 " are taken from a CSR"
             )

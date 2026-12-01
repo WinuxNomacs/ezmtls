@@ -12,7 +12,8 @@ import pytest
 import requests
 from servers import IdentityServer
 
-from ezmtls import CertificateAuthority, IssuedCertificate, tls
+from ezcerts import CertificateAuthority, IssuedCertificate
+from ezmtls import tls
 from ezmtls.requests_adapter import MTLSAdapter
 
 

@@ -13,14 +13,16 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from helpers import CA_PASS, ROOT_PASS, load_cert, verify_client, verify_server
 
-from ezmtls import CertificateAuthority, IssuedCertificate, Profile, tls
-from ezmtls.errors import (
-    EzmtlsError,
+from ezcerts import CertificateAuthority, IssuedCertificate, Profile
+from ezcerts.errors import (
     NameInUseError,
     NameNotPermittedError,
     RenewalRefusedError,
     TokenRejectedError,
 )
+from ezmtls import tls
+from ezmtls._files import atomic_write
+from ezmtls.errors import EzmtlsError
 
 
 def _renew(ca: CertificateAuthority, cert: IssuedCertificate, csr: bytes, **kwargs: Any) -> Any:
@@ -223,10 +225,10 @@ def test_the_cli_renewal_of_an_admin_certificate_keeps_it_an_admin(ca: Certifica
 def test_a_failed_enrollment_gives_the_token_back_for_a_retry(
     ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
 ):
-    from ezmtls import ca as ca_module
+    from ezcerts import ca as ca_module
 
     token = ca.create_token("device-1", "client")
-    real = ca_module.atomic_write
+    real = atomic_write  # what ezcerts.ca calls (imported from ezmtls._files)
 
     def disk_full(path: Path, data: bytes, *, private: bool = False) -> None:
         if path.name == "cert.pem":

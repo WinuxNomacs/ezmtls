@@ -1,11 +1,11 @@
-"""An exclusive lock on a CA folder, shared by every ezmtls process using it.
+"""An exclusive lock on a CA folder, shared by every ezcerts process using it.
 
 The CLI and the CA service (or two CLIs) can work on one CA at once. Each operation that changes the
 CA (issue, renew, revoke, publish a CRL, tokens, rebuilding the inventory) holds this lock, so the
 "does the name exist" check, the files and the inventory row of one operation cannot interleave
 with another's, and a CRL cannot be overwritten by an older one.
 
-It is an OS file lock on `.ezmtls.lock` in the CA folder (`fcntl.flock` on POSIX, `msvcrt.locking`
+It is an OS file lock on `.ezcerts.lock` in the CA folder (`fcntl.flock` on POSIX, `msvcrt.locking`
 on Windows): released by the OS if the process dies. Within one CA object it is reentrant, because
 operations call each other (revoke publishes a CRL). Locks may not work across Docker Desktop's
 shared folders (a VM in between).
@@ -17,13 +17,13 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO
 
-from ezmtls.errors import CABusyError
+from ezcerts.errors import CABusyError
 
 #: Seconds an operation waits for another process to finish with the CA before giving up.
 LOCK_TIMEOUT = 30.0
 _POLL = 0.05
 
-LOCK_FILE = ".ezmtls.lock"
+LOCK_FILE = ".ezcerts.lock"
 
 
 class CALock:
@@ -57,7 +57,7 @@ class CALock:
             while not _try_lock(handle):
                 if time.monotonic() >= deadline:
                     raise CABusyError(
-                        f"the CA folder is in use by another ezmtls process (the CA service or"
+                        f"the CA folder is in use by another ezcerts process (the CA service or"
                         f" another command) for over {LOCK_TIMEOUT:g} s; try again"
                     )
                 time.sleep(_POLL)

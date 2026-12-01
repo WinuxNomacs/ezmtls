@@ -10,7 +10,8 @@ from contextlib import AbstractContextManager, closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from ezmtls.errors import CABusyError, CAStorageError, EzmtlsError
+from ezcerts.errors import CABusyError, CAStorageError, EzcertsError
+from ezmtls.errors import EzmtlsError
 
 log = logging.getLogger(__name__)
 
@@ -148,9 +149,9 @@ class Inventory:
                 row = cur.fetchone()
             if row is not None and int(row[0]) > SCHEMA_VERSION:
                 # Not corruption: written by a newer version. Never move it aside or change it.
-                raise EzmtlsError(
-                    f"{path} uses inventory format {row[0]}; this version of ezmtls"
-                    f" understands format {SCHEMA_VERSION}: upgrade ezmtls"
+                raise EzcertsError(
+                    f"{path} uses inventory format {row[0]}; this version of ezcerts"
+                    f" understands format {SCHEMA_VERSION}: upgrade ezcerts"
                 )
             conn.executescript(_SCHEMA)
             conn.execute(
@@ -417,7 +418,7 @@ def _usable_error(exc: sqlite3.Error, path: Path | None) -> EzmtlsError:
     code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
         return CABusyError(
-            f"{where} is locked by another process (another ezmtls command, the CA service, or a"
+            f"{where} is locked by another process (another ezcerts command, the CA service, or a"
             " backup); try again"
         )
     if code == sqlite3.SQLITE_READONLY:
