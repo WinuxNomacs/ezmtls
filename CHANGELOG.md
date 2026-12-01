@@ -29,7 +29,8 @@ The first release of all three packages (dated when tagged).
   a connection limit, certificate and CRL reloading and a graceful stop; `ezmtls-server echo` for
   testing non-HTTP clients (encrypted server keys supported).
 - ezcerts: EST (RFC 7030) in the CA service: cacerts, csrattrs, simpleenroll (name and token as HTTP
-  Basic), simplereenroll, serverkeygen; tested with globalsign/est's estclient.
+  Basic), simplereenroll, serverkeygen; tested with globalsign/est's estclient. Renewal with the same
+  key (keys in hardware) is opt-in: `ezcerts serve --allow-same-key-renewal`.
 - ezcerts: `ezcerts nginx`: nginx server blocks requiring client certificates, a compose project with nginx and the
   CA service, and systemd units, all reloading nginx when the CRL changes; no TLS session resumption;
   `--ca-min-tls 1.2` for EST devices without TLS 1.3.

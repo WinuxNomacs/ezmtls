@@ -288,6 +288,7 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
             fingerprint_sha256=who.fingerprint_sha256,
             window_days=service.config.renew_window_days,
             revoke_old=service.config.revoke_on_renew,
+            allow_same_key=service.config.allow_same_key_renewal,
         )
         log.info("renewed certificate %r (serial %x -> %x)", issued.name, who.serial, issued.serial)
         return _cert_response(issued)
@@ -337,6 +338,7 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
                     fingerprint_sha256=who.fingerprint_sha256,
                     window_days=service.config.renew_window_days,
                     revoke_old=service.config.revoke_on_renew,
+                    allow_same_key=service.config.allow_same_key_renewal,
                 )  # fmt: skip
             elif credentials is not None:  # serverkeygen, first enrollment
                 user, token = credentials

@@ -539,6 +539,7 @@ def renew_with_csr(
     fingerprint_sha256: str,
     window_days: float,
     revoke_old: bool = False,
+    allow_same_key: bool = False,
 ) -> IssuedCertificate
 ```
 
@@ -547,8 +548,9 @@ Renew the certificate with this serial for a new key, under the renewal policy.
 Used by the service for a client authenticated with its current certificate, whose SHA-256
 fingerprint (of the DER) must match the stored certificate: a serial alone is not proof.
 Refused unless the certificate is the current one of its name, unrevoked, unexpired, within
-`window_days` of expiry, not an admin certificate, and the CSR holds a different key. Names
-and lifetime are kept; the CSR's names are ignored.
+`window_days` of expiry, not an admin certificate, and the CSR holds a different key
+(unless `allow_same_key`: for keys in hardware, RFC 7030's "renewal"). Names and lifetime
+are kept; the CSR's names are ignored.
 
 #### `renew_with_server_key`
 

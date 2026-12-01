@@ -283,6 +283,9 @@ Options:
                                   days before their certificate expires.
                                   [default: 10.0; x>=0]
   --revoke-on-renew               Revoke a certificate when it is renewed.
+  --allow-same-key-renewal        Let clients renew with their current key (keys
+                                  kept in hardware; RFC 7030 renewal). By
+                                  default a renewal must bring a new key.
   --crl-days INTEGER RANGE        Lifetime of each CRL the service publishes
                                   (renewed after a third of it).  [default: 30;
                                   x>=2]
