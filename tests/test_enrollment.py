@@ -218,3 +218,38 @@ def test_the_cli_renewal_of_an_admin_certificate_keeps_it_an_admin(ca: Certifica
     identity = tls.PeerIdentity.from_certificate(load_cert(renewed.cert_path))
     assert identity.role == "admin"
     assert renewed.sans == ("urn:ezmtls:admin:ops",)
+
+
+def test_a_failed_enrollment_gives_the_token_back_for_a_retry(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls import ca as ca_module
+
+    token = ca.create_token("device-1", "client")
+    real = ca_module.atomic_write
+
+    def disk_full(path: Path, data: bytes, *, private: bool = False) -> None:
+        if path.name == "cert.pem":
+            raise OSError(28, "No space left on device")
+        real(path, data, private=private)
+
+    monkeypatch.setattr(ca_module, "atomic_write", disk_full)
+    with pytest.raises(OSError):
+        ca.enroll(token, _csr())
+    monkeypatch.setattr(ca_module, "atomic_write", real)
+    issued = ca.enroll(token, _csr())  # the same token works once the write can succeed
+    assert issued.name == "device-1"
+    with pytest.raises(TokenRejectedError):
+        ca.enroll(token, _csr())  # and is then used up
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"days": 10**9}, {"days": 3_000_000}, {"valid_hours": float("inf")}, {"valid_hours": 1e20}],
+    ids=["days-overflow", "days-past-9999", "hours-infinite", "hours-huge"],
+)
+def test_a_token_that_could_never_enroll_is_refused_when_created(
+    ca: CertificateAuthority, kwargs: dict[str, float]
+):
+    with pytest.raises(EzmtlsError):
+        ca.create_token("device-1", "client", **kwargs)  # type: ignore[arg-type]

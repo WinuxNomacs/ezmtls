@@ -142,6 +142,16 @@ def issuer_key(
     return key
 
 
+def check_lifetime(days: int) -> None:
+    """Refuse a certificate lifetime that would end after year 9999 (or overflow)."""
+    try:
+        end = now() + dt.timedelta(days=days)
+    except OverflowError:
+        end = None
+    if end is None or end.year > 9998:
+        raise EzmtlsError(f"a lifetime of {days} days ends after the year 9999: choose fewer days")
+
+
 def parse_san(value: str) -> x509.GeneralName:
     """An IP address if it parses as one, else a DNS name (wildcards like *.example.com allowed)."""
     text = value.strip()

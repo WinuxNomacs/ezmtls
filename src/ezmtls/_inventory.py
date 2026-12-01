@@ -312,6 +312,13 @@ class Inventory:
                 ),
             )
 
+    def release_token(self, token_hash: str) -> None:
+        """Make a taken token usable again (its enrollment failed)."""
+        with self._tx():
+            self._conn.execute(
+                "UPDATE tokens SET used_at = NULL WHERE token_hash = ?", (token_hash,)
+            )
+
     def take_token(self, token_hash: str, at: dt.datetime) -> TokenRecord | None:
         """Mark an unused, unexpired token used and return it, in one transaction (single use)."""
         with self._tx():
