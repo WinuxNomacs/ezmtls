@@ -236,3 +236,39 @@ def test_the_cli_writes_the_deployment_and_says_what_to_do_next(
     assert (out / "systemd" / "ezmtls-ca.service").is_file()
     assert (out / "nginx-host" / "ezmtls.conf").is_file()
     assert "secrets" in result.output and "docker compose up" in result.output
+
+
+def test_the_cli_refuses_a_wheel_nothing_would_use(
+    ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
+):
+    wheel = tmp_path / "ezmtls-0.1.0-py3-none-any.whl"
+    wheel.write_bytes(b"not really")
+    args = [
+        "--home", str(ca.home), "nginx", "--out", str(tmp_path / "deploy"),
+        "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
+        "--wheel", str(wheel), "--executable", "/usr/local/bin/ezmtls",
+    ]  # fmt: skip
+    result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
+    assert result.exit_code == 2
+    assert "--wheel" in result.output
+    assert not (tmp_path / "deploy").exists()
+
+
+def test_the_wheel_copy_is_not_overwritten_without_force(
+    ca: CertificateAuthority, deployment: Deployment, tmp_path: Path
+):
+    wheel = tmp_path / "ezmtls-0.1.0-py3-none-any.whl"
+    wheel.write_bytes(b"new")
+    out = tmp_path / "deploy"
+    target = out / "compose" / "ca-service" / wheel.name
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"old")
+    args = [
+        "--home", str(ca.home), "nginx", "--out", str(out),
+        "--app-cert", "web", "--app-name", "api.internal", "--app-upstream", "http://app:8000",
+        "--ca-service-cert", "ca-service", "--ca-name", "ca.internal",
+        "--wheel", str(wheel), "--executable", "/usr/local/bin/ezmtls",
+    ]  # fmt: skip
+    result = CliRunner().invoke(main, args, env={"EZMTLS_CA_PASSPHRASE": CA_PASS})
+    assert result.exit_code != 0
+    assert target.read_bytes() == b"old"

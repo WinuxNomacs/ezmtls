@@ -830,6 +830,16 @@ def nginx(
     from ezmtls.deploy import Deployment, write_deployment
 
     _address(service_listen, "--service-listen")
+    wheel_target = None
+    if wheel is not None:
+        if no_compose or not ca_service_cert:
+            raise click.UsageError(
+                "--wheel is only used by the compose project's CA service image: drop it, or add"
+                " --ca-service-cert (and leave out --no-compose)"
+            )
+        wheel_target = out / "compose" / "ca-service" / wheel.name
+        if wheel_target.exists() and not force:
+            raise click.ClickException(f"{wheel_target} exists; pass --force to overwrite it")
     exe = executable or shutil.which("ezmtls") or "/usr/local/bin/ezmtls"
     deployment = Deployment(
         app_cert=app_cert,
@@ -852,10 +862,9 @@ def nginx(
     written = write_deployment(
         ca, deployment, out, compose=not no_compose, systemd=not no_systemd, force=force
     )
-    if wheel is not None and not no_compose and ca_service_cert:
-        target = out / "compose" / "ca-service" / wheel.name
-        shutil.copyfile(wheel, target)
-        written.append(target)
+    if wheel is not None and wheel_target is not None:
+        shutil.copyfile(wheel, wheel_target)
+        written.append(wheel_target)
     for path in written:
         click.echo(f"wrote {path}")
     click.echo(

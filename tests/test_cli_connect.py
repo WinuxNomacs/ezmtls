@@ -5,6 +5,7 @@ import ssl
 import threading
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner, Result
 from servers import IdentityServer
 
@@ -136,3 +137,18 @@ def test_targets_are_parsed_into_host_port_and_path():
         except ProbeError:
             continue
         raise AssertionError(f"{bad!r} was accepted")
+
+
+@pytest.mark.parametrize(
+    ("target", "words"),
+    [
+        ("https://[::1/", "not a valid target"),
+        ("https://h.example:0/", "port"),
+        ("h.example:443/path", "https://"),
+        ("::1:443", "brackets"),
+        ("https://::1/", "brackets"),
+    ],
+)
+def test_targets_that_cannot_mean_what_was_typed_are_refused_with_a_hint(target: str, words: str):
+    with pytest.raises(ProbeError, match=words):
+        parse_target(target)
