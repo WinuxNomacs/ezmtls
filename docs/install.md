@@ -39,4 +39,5 @@ ezmtls --help
 ## Platforms
 
 All three are pure Python and run on Linux, macOS and Windows. On Windows, key files inherit the folder's
-permissions instead of being made owner-only: keep the CA folder somewhere only you can read.
+permissions instead of being made owner-only: make the CA folder private first, as shown in
+[Securing files on Windows](security.md#securing-files-on-windows).

@@ -93,4 +93,12 @@ Docker Desktop's shared folders (a VM in between): there, prefer one writer at a
 ## Windows
 
 Key files are created owner-only on Linux and macOS. On Windows they inherit the folder's permissions, so
-keep the CA folder somewhere only you can read.
+make the CA folder private to you first:
+
+```powershell
+icacls $ca /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F"
+icacls "$ca\*" /reset /T /Q
+```
+
+[Securing files on Windows](../security.md#securing-files-on-windows) explains the commands, how to
+check the result, and what to do for single files and a CA service running under another account.
