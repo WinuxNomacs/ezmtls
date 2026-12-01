@@ -1217,6 +1217,52 @@ while the CLI uses `renew` for people (kept deliberately).
 Decisions (user, 2026-12-01): A1, A2 and A3 applied; A4 keep both; A5 as proposed. Full client-side
 automatic renewal goes into 1.0 (see "Client-side automatic renewal" below, now planned).
 
+## Final review before 1.0 (2026-12-01)
+Three independent readers (security, correctness under failure, docs against behaviour), each given only
+the code and a scope, not Claude's conclusions; findings reproduced with scratch scripts unless marked
+"read". Duplicates merged (S1 = C4 = D2; S5 = C6). Baseline: the default suite passed (487).
+
+| Id | Sev | Where | Finding | Evidence |
+|---|---|---|---|---|
+| C1 | high | `renew.py`, `est.py`, `ca.py` renew | A lost renewal answer (failed save, timeout, failing follow-up `cacerts`, a 503 while the CA thread finishes) can never be retried: the old certificate is already "replaced", every retry gets 403 until expiry. Same for a lost enrollment answer (token used). | Reproduced |
+| C2 | high | `est.py` `Enrollment.save` | With separate files, the key is replaced first; a failed certificate write leaves a new key next to the old certificate: the client cannot authenticate or renew again. | Reproduced |
+| C3 | high | `ezmtls_server/https.py` `_send` | HEAD requests (404/405) and a handler's 204/304 with a body get no answer at all: h11 forbids those bodies, the connection is dropped. | Reproduced |
+| S1 | medium | `https.py` `_answer` | Path parameters are percent-decoded twice: `%252F` becomes `/`, `%2e%2e` becomes `..`; the module docstring's upload example becomes a path traversal. | Reproduced |
+| C5 | medium | `https.py` `_send` | A handler result that cannot be encoded (a dict with a datetime) drops the connection instead of a 500, and is logged as 200. | Reproduced |
+| C6 | medium | `ca.py` `_record_strays` | The check runs outside the CA lock: a concurrent operation makes `open()` fail with an IntegrityError (CLI or `serve` start fails). | Reproduced |
+| C7 | medium | `ezmtls_server/_base.py` `stop` | A stop (or signal) before `serve()` has started is lost: the server runs on, and the next stop counts as forced. | Reproduced |
+| C8 | medium | `service/runner.py` `request_stop` | Same for the CA service during start. | Reproduced |
+| D1 | medium | `ezmtls connect host:port` | A server that closes without data (a refused or revoked client) is reported as "client certificate accepted", exit 0. | Ran it |
+| S2 | low | `_base.py`, uvicorn direct mode | The connection cap counts only connections past the handshake; handshakes in progress are uncapped (10 s each; 60 s in uvicorn direct mode, no handshake timeout set): descriptor exhaustion. | Read |
+| S3 | low | `est.py`, `renew.py` | The client does not check that a returned certificate matches its key and chains to the CA before saving it over working credentials. | Read |
+| S4 | low | `est.py`, `crl.py` | Response size uncapped; per-read timeouts only (a slow server stalls a renewal or CRL refresh). | Read |
+| C9 | low | `crl.py` `refresh_if_due` | A non-PEM `/chain.pem` or a failed cache write raises, though documented as logged and kept. | Reproduced |
+| C10 | low | `_base.py` `_check_files` | A failed reload is not retried until the files change again (a transient Windows lock keeps an old CRL). | Read |
+| C11 | low | `service/core.py` `crl_loop` | No deadline on its CA-thread waits (visible in /health as `ca_busy`). | Read |
+| C12 | note | `_base.py` `serve` | A socket `serve()` bound itself leaks if `start_server` fails. | Read |
+| S6 | note | `https.py` | The decoded path is logged raw (CR/LF can forge log lines). | Read |
+| S7 | note | `crl.py` | Only the first CRL per issuer is rollback-checked (not exploitable with OpenSSL's choice of the newest). | Reproduced |
+| S8 | note | `ezmtls-server echo` | Without `--crl`, revoked clients are accepted with no warning. | Read |
+| D3 | low | `tls.py` docstrings | Say `ezmtls export` / `ezmtls nginx` (they are `ezcerts`). | Read |
+| D4 | low | CLI messages | Library wording on the CLI: "pass replace=True" (is `--replace`), "pass the key file with `key`" (is `--key`). | Ran it |
+| D5 | low | `ezcerts init` | Asks for both passphrases before checking the folder (an existing CA: refused after typing both). | Ran it |
+| D6 | low | `docs/install.md` | "depend only on cryptography and click": ezmtls-server also needs h11, the `server` extra Starlette and uvicorn. | Read |
+| D7 | low | missing `ca` file | "holds no usable CA certificate (No such file...)" reads like a bad file, not a missing one. | Ran it |
+| D8 | low | `peer_identity_from_headers(ca=)` | Needs `intermediate/chain.pem` (elsewhere `ca` is the root); passing the root gives a cryptic validation error. | Ran it |
+| D9 | low | `MTLSAdapter` with `cert=` | Refused (as documented) with the wrong exception type (`InvalidURL`). | Ran it |
+| D10 | note | API reference | `ProbeResult` shows the dataclass repr as its doc; private `_StrPath` in signatures; `renew_within: 0.333...`. | Read |
+| D11 | note | getting started vs README | `root/ca.crt` vs `public/ca.crt` for the same trust anchor. | Read |
+| D12 | note | `HTTPSServer` | Default listen 9443 (as TLSServer) while every HTTPS example uses 8443. | Read |
+| D13 | note | `issue --days 4000` | Silently capped to the intermediate (documented), no CLI warning. | Ran it |
+| D14 | note | Python `init` | Same root and CA passphrase accepted silently (the CLI warns). | Ran it |
+| D15 | note | CLAUDE.md | Tag naming still `v*` in one place. | Read |
+
+Checked and sound (all three readers, highlights): EST token handling and name check, renewal
+fingerprint and policy, proxy identity (address, secret, chain), admin API gating, TLS settings (1.3,
+no resumption, nginx-only TLS 1.2), h11 smuggling defences and limits, deploy.py value checks, key file
+modes, no secrets in logs or answers, the getting-started and guide examples end to end, every CLI
+error path tried, the reference pages current.
+
 ## Client-side automatic renewal (planned 2026-12-01, in 1.0 by the user's decision)
 Design (Claude's calls): `ezmtls.renew.Renewer(client, cert, key=None, *, key_passphrase, same_key,
 renew_within=1/3, check_every=3600, retry_every=300, on_renewed=None)`, over EST simplereenroll.
