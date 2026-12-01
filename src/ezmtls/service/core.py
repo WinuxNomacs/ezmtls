@@ -11,6 +11,7 @@ import datetime as dt
 import functools
 import logging
 import sqlite3
+import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ from cryptography import x509
 
 from ezmtls import _x509
 from ezmtls.ca import CertificateAuthority
-from ezmtls.errors import EzmtlsError
+from ezmtls.errors import CABusyError, EzmtlsError
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ class ServiceConfig:
     crl_watch_interval: float = 5.0
     """Seconds between checks for a CRL written outside the service (the CLI revoking)."""
     max_body_bytes: int = 64 * 1024
+    ca_call_timeout: float = 60.0
+    """Seconds a request waits for a CA operation before getting 503 (the CA thread is stuck)."""
     body_timeout: float = 10.0
     trusted_proxies: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
     proxy_secret: str | None = None
@@ -76,6 +79,7 @@ class CAService:
         default_factory=lambda: ThreadPoolExecutor(max_workers=1, thread_name_prefix="ezmtls-ca")
     )
     _ca: CertificateAuthority | None = None
+    _busy_since: float | None = None
     _crl_mtime: int = 0
 
     # ----- lifecycle ---------------------------------------------------------------------------
@@ -95,11 +99,20 @@ class CAService:
             # Start anyway while the current CRL is valid; /health shows the problem.
             log.error("publishing the CRL at start failed (%s); will retry", exc)
 
-    async def stop(self) -> None:
-        if self._ca is not None:
-            ca, self._ca = self._ca, None
-            await self._run(ca.close)
-        self._executor.shutdown(wait=True)
+    async def stop(self, timeout: float | None = None) -> bool:
+        """Close the CA and its worker. With `timeout`, give up waiting for a stuck CA operation
+        after that many seconds; returns False when it had to be abandoned."""
+        try:
+            async with asyncio.timeout(timeout):
+                if self._ca is not None:
+                    ca, self._ca = self._ca, None
+                    await self._run(ca.close)
+                await asyncio.to_thread(self._executor.shutdown, wait=True)
+        except TimeoutError:
+            log.critical("a CA operation is still running after %s s; abandoning it", timeout)
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            return False
+        return True
 
     @property
     def ca(self) -> CertificateAuthority:
@@ -126,13 +139,29 @@ class CAService:
 
     async def _run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._executor, functools.partial(fn, *args, **kwargs))
+        return await loop.run_in_executor(
+            self._executor, functools.partial(self._timed, fn, *args, **kwargs)
+        )
+
+    def _timed(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        """Runs on the CA thread: remembers since when it is busy, for /health."""
+        self._busy_since = time.monotonic()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self._busy_since = None
 
     async def call(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         """Run a CA operation on the CA thread. Listeners are told if the CRL may have changed."""
         before = self._crl_mtime_now()
         try:
-            return await self._run(fn, *args, **kwargs)
+            async with asyncio.timeout(self.config.ca_call_timeout):
+                return await self._run(fn, *args, **kwargs)
+        except TimeoutError:
+            # The CA thread keeps working on it; the request is answered instead of waiting.
+            raise CABusyError(
+                "the CA is busy with an operation that is taking too long; try again later"
+            ) from None
         finally:
             if self._crl_mtime_now() != before:
                 self._crl_published()
@@ -246,6 +275,9 @@ class CAService:
             "root_crl_next_update": root.isoformat() if root else None,
             "listener_errors": dict(self.crl.listener_errors),
         }
+        busy = self._busy_since
+        if busy is not None and time.monotonic() - busy > self.config.ca_call_timeout:
+            body["ca_busy"] = f"a CA operation has been running for {time.monotonic() - busy:.0f} s"
         if root is not None and root - now < ROOT_CRL_WARNING:
             body["root_crl_hint"] = (
                 f"the root CRL expires {root:%Y-%m-%d %H:%M} UTC; every client is refused after"
@@ -257,7 +289,12 @@ class CAService:
         if root is not None and root - now < dt.timedelta(days=1):
             body["status"] = "failing"
             return 503, body
-        if self.crl.last_error or "root_crl_hint" in body or self.crl.listener_errors:
+        if (
+            self.crl.last_error
+            or "root_crl_hint" in body
+            or self.crl.listener_errors
+            or "ca_busy" in body
+        ):
             body["status"] = "degraded"
         return 200, body
 

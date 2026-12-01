@@ -640,6 +640,14 @@ class BadPassphraseError(EzmtlsError)
 
 A key could not be unlocked with the passphrase given.
 
+### `CABusyError`
+
+```python
+class CABusyError(EzmtlsError)
+```
+
+A CA operation did not finish in time (the CA service's worker is stuck): try again.
+
 ### `CAExistsError`
 
 ```python

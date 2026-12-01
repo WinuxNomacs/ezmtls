@@ -37,6 +37,7 @@ from ezmtls._files import read_bytes
 from ezmtls.ca import IssuedCertificate, Profile, RevocationReason
 from ezmtls.errors import (
     BadPassphraseError,
+    CABusyError,
     CAExistsError,
     EzmtlsError,
     InvalidNameError,
@@ -102,6 +103,7 @@ def identity_from_proxy(
 # ----- errors ------------------------------------------------------------------------------------
 
 _STATUS: list[tuple[type[Exception], int]] = [
+    (CABusyError, 503),
     (PeerNotVerifiedError, 401),
     (TokenRejectedError, 401),
     (UntrustedProxyError, 403),
@@ -119,6 +121,8 @@ _STATUS: list[tuple[type[Exception], int]] = [
 
 async def _ezmtls_error(request: Request, exc: Exception) -> Response:
     status = next(code for kind, code in _STATUS if isinstance(exc, kind))
+    if status == 503:
+        return JSONResponse({"error": str(exc)}, status, headers={"Retry-After": "30"})
     if status >= 500:
         log.error("%s %s failed: %s", request.method, request.url.path, exc)
         return JSONResponse({"error": "the CA service is misconfigured"}, status)

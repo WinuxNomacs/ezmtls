@@ -162,6 +162,11 @@ class ServiceRunner:
     admin_cert: str | None = None
     graceful_timeout: float = 10.0
     head_timeout: float = 10.0
+    stop_timeout: float = 10.0
+    """Seconds a stop waits for a running CA operation before abandoning it (see `serve`)."""
+    ca_work_abandoned: bool = False
+    """True when the stop gave up on a stuck CA operation: the process should exit at once."""
+    _loop: asyncio.AbstractEventLoop | None = None
     """Seconds a connection gets to deliver a complete request head (also after each response)."""
     ready: threading.Event = field(default_factory=threading.Event)
     ports: dict[str, int] = field(default_factory=lambda: {})
@@ -174,8 +179,23 @@ class ServiceRunner:
             server.should_exit = True
             if force:
                 server.force_exit = True
+        if force and self._loop is not None:
+            # May be called from another thread (a signal handler runs on the loop's own thread).
+            self._loop.call_soon_threadsafe(self._force_close)
+
+    def _force_close(self) -> None:
+        """uvicorn's force_exit only skips its waiting loops: cancel the requests in flight and
+        close their connections, so the stop does not wait for them."""
+        for server in self._servers:
+            for task in list(server.server_state.tasks):
+                task.cancel()
+            for connection in list(server.server_state.connections):
+                transport = getattr(connection, "transport", None)
+                if transport is not None:
+                    transport.close()
 
     async def run(self) -> int:
+        self._loop = asyncio.get_running_loop()
         if self.admin is not None:
             host = self.admin[0]
             if not ipaddress.ip_address(host).is_loopback:
@@ -225,7 +245,9 @@ class ServiceRunner:
                     await crl_task
             return 1 if failure else 0
         finally:
-            await service.stop()
+            forced = any(s.force_exit for s in self._servers)
+            if not await service.stop(self.stop_timeout if forced else None):
+                self.ca_work_abandoned = True
             for s in sockets.values():
                 s.close()
 

@@ -2,6 +2,7 @@
 
 __all__ = [
     "BadPassphraseError",
+    "CABusyError",
     "CAExistsError",
     "CANotFoundError",
     "EzmtlsError",
@@ -17,6 +18,10 @@ __all__ = [
 
 class EzmtlsError(Exception):
     """Base class for every error this package raises on purpose."""
+
+
+class CABusyError(EzmtlsError):
+    """A CA operation did not finish in time (the CA service's worker is stuck): try again."""
 
 
 class CAExistsError(EzmtlsError):

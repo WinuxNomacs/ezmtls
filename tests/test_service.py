@@ -1,6 +1,7 @@
 """The CA service, run for real on loopback ports, in proxy mode (as behind nginx)."""
 
 import asyncio
+import contextlib
 import datetime as dt
 import socket
 import time
@@ -532,6 +533,67 @@ def test_a_temporary_database_error_in_the_crl_loop_is_retried_not_fatal(
     with RunningService(make_runner(ca)) as running:
         assert _wait_for(lambda: calls["n"] >= 4)  # the loop kept going after the error
         assert running.exit_code is None
+
+
+def _slow_enroll(seconds: float):  # type: ignore[no-untyped-def]
+    def enroll(self: CA, token: str, csr_pem: bytes) -> object:
+        time.sleep(seconds)  # a CA operation stuck (a hung disk, a lock never released)
+        raise EzmtlsError("too late")
+
+    return enroll
+
+
+def test_a_ca_call_that_hangs_gets_a_503_and_shows_in_health(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+
+    monkeypatch.setattr(CA, "enroll", _slow_enroll(3.0))
+    with RunningService(make_runner(ca, ca_call_timeout=0.5)) as running:
+        with httpx.Client(base_url=running.public_url, timeout=10) as http:
+            started = time.monotonic()
+            response = http.post("/enroll", content=b"x", headers={"Authorization": "Bearer t"})
+            assert response.status_code == 503, response.text
+            assert time.monotonic() - started < 2
+            assert "busy" in response.json()["error"]
+
+            def busy_in_health() -> bool:
+                health = http.get("/health").json()
+                return health["status"] == "degraded" and "running for" in health.get("ca_busy", "")
+
+            assert _wait_for(busy_in_health)
+        done = threading.Event()
+        threading.Timer(3.5, done.set).start()
+        done.wait()  # let the stuck call finish before the service stops
+
+
+def test_a_forced_stop_ends_the_service_promptly_despite_a_hung_ca_call(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+
+    monkeypatch.setattr(CA, "enroll", _slow_enroll(8.0))
+    runner = make_runner(ca, ca_call_timeout=30.0)
+    runner.stop_timeout = 1.0
+    running = RunningService(runner).__enter__()
+
+    def stuck_request() -> None:
+        with contextlib.suppress(httpx.HTTPError):  # the forced stop closes the connection
+            httpx.post(
+                f"{running.public_url}/enroll",
+                content=b"x",
+                headers={"Authorization": "Bearer t"},
+                timeout=20,
+            )
+
+    hung = threading.Thread(target=stuck_request, daemon=True)
+    hung.start()
+    time.sleep(0.5)  # the request is now stuck inside the CA call
+    started = time.monotonic()
+    runner.request_stop(force=True)
+    running.wait_stopped(timeout=6)
+    assert time.monotonic() - started < 5
+    assert runner.ca_work_abandoned
 
 
 def test_an_unexpected_crash_of_the_crl_task_stops_the_service(
