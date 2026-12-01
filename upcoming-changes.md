@@ -777,6 +777,50 @@ http://, no port, a key that does not match, a certificate without a key; nginx 
 404/405 as JSON, authentication errors, body size and JSON errors, generic 5xx bodies; no file paths or
 exception types in any service response.
 
+R4 fixed (2026-11-30, the user chose: the mediums and the lows; each with tests seen failing first, merged
+into `main`): R4-1 (`CABusyError` 503 for the lock and a locked inventory, new `CAStorageError` 500 for
+storage), R4-5 (`parse_profile`), R4-9 (token checked before the CSR), R3-26 (client leaving mid-body at
+debug level); R4-2, R3-28 (the CLI names the file in any `OSError`; missing or damaged CRLs say how to
+republish), R4-7 (TLS helpers name missing files), R4-11 (export's message); R4-3 (lifetimes checked
+against year 9999 where certificates and CRLs are built), R4-4 (a string `sans` refused), R4-6 (`init`
+checks its name and permitted DNS names first); R4-8, R3-21 (connect target hints, header limit message,
+`nginx --wheel` checks); R4-10 (no crypto-library internals in messages); R3-18 (`EZMTLS_KEY_PASSPHRASE`
+and unencrypted keys). Found on the way: the forced stop's queued close was cancelled by the asyncio
+timeout, leaking the abandoned CA's connection (an intermittent failure in a later test, which slipped into
+`main` once because a commit was chained after a failing run); fixed with a test.
+
+### R5 report (2026-11-30)
+
+Method: Claude alone (as agreed for R5): typing escapes, the coverage map, the public API (from the
+generated reference), test names, skips and sleeps, and the docs, README, help texts, docstrings and
+CLAUDE.md against the code.
+
+| Id | Severity | Where | What | Confirmed by |
+|---|---|---|---|---|
+| R5-1 | low | `CHANGELOG.md` | The 0.1.0 entry is dated 2026-11-30 though nothing is released, and lists none of what the review added (proxy secrets, the CA folder lock, `/health` fields, `CABusyError`/`CAStorageError`, the CSR key policy, PKCS#12 CA keys with 600,000 rounds, no session tickets, the 16-character passphrase minimum). | Read |
+| R5-2 | low | `ca.py` `_build_leaf` | `def _build_leaf(self, *args: Any)` hides `_x509.build_leaf`'s signature: pyright checks none of its four call sites. | Read |
+| R5-3 | low | `ca.py` `locked()` | The public method returns `CALock`, a type from the private `_lock` module. | Read |
+| R5-4 | low | `tls.py`, `probe.py`, `errors.py` | `PeerNotVerifiedError`, `UntrustedProxyError` (tls) and `ProbeError` (probe) are not in `ezmtls.errors`, whose docstring says all errors derive from `EzmtlsError` there; callers must know three modules. | Read |
+| R5-5 | low | `tls.py` `PeerIdentity.role` | Typed `str \| None` though only `"client"`, `"admin"` or `None` occur (a `Literal` would let type checkers help). | Read |
+| R5-6 | low | docs, help, docstrings | The clients guide does not say the requests adapter ignores `verify=`/`REQUESTS_CA_BUNDLE` and refuses `cert=`; the service guide's "every request is answered" list predates the 503s; `connect --help` says the key passphrase "is read from EZMTLS_KEY_PASSPHRASE" (now: for keys that need one); the `ca.py` layout docstring misses `.ezmtls.lock`, `settings.json`, `intermediate/chain.pem` and `public/`; CLAUDE.md's structure misses `_lock.py`, `service/_net.py` and the rule that changing operations go through the CA lock. | Read |
+| R5-7 | note | tests | `test_renewal_over_direct_tls` is not a sentence; the other 285 test names are. Fixed sleeps are few (8) and used only to let something happen or not happen. Skips: 5 on Windows (POSIX permissions; openssl cross-checks without openssl), +2 on 3.12 (the docs generator needs 3.14), all with reasons. | Read |
+| R5-8 | note | coverage (93% branches) | No dead code found. User-visible behaviour without a test: connect's "TLS handshake failed" / "connection lost during the handshake" messages, binding an IPv6 listener; the signal handler is exercised only by the check-ca-service skill. | Coverage report |
+| R5-9 | note | tests | R3-30 (the flaky test): two causes of intermittent failures were found and fixed during R3/R4 (leaked SQLite connections after an abandoned CA operation); not seen in over ten full runs since. Closed. | Runs |
+| R5-10 | note | process | The R2 plan also named `security-review` and `code-review` passes over the tree; three independent subagent readers were used instead. A `code-review` pass on the final tree before the release is still possible. | - |
+
+Typing escapes reviewed and justified: click's loosely typed choices (`cast` in `cli.py`), uvicorn's
+`connection_made` override, Starlette's untyped scope and exception handler, the `Any` for cryptography's
+key-type union in the CRL signature check (commented), `MTLSAdapter`'s pass-through `**kwargs`.
+
+Still open from earlier phases (lows and notes): R2-11 (a leaf can outlive its intermediate), R2-13
+(`/health` shows raw exception text, now also `listener_errors`), R2-14 (`%` in systemd units), R2-15
+(empty `root/ca.key` created by the compose overmount), R2-16 (CRL watcher retries and supervision),
+R2-17 (container and systemd hardening), R2-18 (workflow gating and pinning), R2-19/20/21/22/23/25; R3-19
+(encrypted server keys for `echo`/`serve`), R3-20 rest (`days=0` silently replaced in `renew`), R3-22
+(crash between files and inventory during a renew), R3-23 (revoke ignores the service's `crl_days`), R3-24
+(a failed start leaks sockets and the CA thread), R3-27 (responses read files outside the CA thread),
+R3-29 notes; R4-12 (naive datetime in `expired`, fractional days).
+
 ## ezmtls-server (requested 2026-11-30, not yet planned)
 Request (new.md): "a simple, yet hardened module known as ezmtls-server that allows for simple setup of
 a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make clear
