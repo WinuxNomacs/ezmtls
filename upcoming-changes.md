@@ -3,15 +3,19 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Release 0.1.0: going public and the tag** - built and merged (see "Release 0.1.0" below); waits for
-   the user's choice of which remaining review lows land first (listed after the R5 report), the user's
-   PyPI/GitHub steps and the history decision.
+1. **ezmtls-server: a simple hardened async mTLS HTTP/TCP server** (requested 2026-11-30; see
+   "ezmtls-server" below). To plan with the user next.
+
+### Then
+2. **Client-side automatic renewal** (the server half is in the CA service), if the user counts it in
+   "feature complete".
+3. **EST compatibility** for the service, if wanted (see "CA service" below).
+4. **The first release: going public and the tag** - the release machinery is built and merged (see
+   "Release 0.1.0" below). Decided 2026-12-01: planned once ezmtls and ezmtls-server are feature
+   complete. Waits also for the remaining review lows the user picks, the user's PyPI/GitHub steps and the
+   history decision.
 
 ### Later
-2. **ezmtls-server: a simple hardened async mTLS HTTP/TCP server** (requested 2026-11-30; see
-   "ezmtls-server" below). Not yet planned with the user.
-3. **Client-side automatic renewal** (the server half is in the CA service).
-4. **EST compatibility** for the service, if wanted (see "CA service" below).
 5. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
     to this one, approached only once the Python release is feature complete. How to manage the repos and
     sessions is to be discussed then.
@@ -859,13 +863,17 @@ request; (3) docs (when to use it and when not, firewall guidance) and examples.
 
 Open decisions: module inside this package (`ezmtls.server`, an extra) or a separate distribution named
 `ezmtls-server`; HTTP on uvicorn (already in the `server` extra) or a minimal server of our own; the
-handler API shape (ASGI apps vs callbacks); where it goes in the order relative to the review and 0.1.0.
+handler API shape (ASGI apps vs callbacks). Order: decided 2026-12-01, it comes before the first release.
 
 ## Later: client-side automatic renewal
 A client helper that renews through the CA service's `/renew` on a schedule. Unattended-failure list: CA
 unreachable, clock skew, partial write of the new certificate, restart mid-renewal, revoked during renewal.
 
 ## Open decisions
+- The first release is planned once ezmtls and ezmtls-server are feature complete (user, 2026-12-01).
+  What "feature complete" includes (client-side renewal? EST?) is settled when planning it; so is its
+  version number and whether ezmtls-server ships in it (that depends on the package-or-extra decision).
+  The CHANGELOG entry stays "0.1.0 - not yet released" until then.
 - Going public and tagging v0.1.0 are deferred (2026-11-30): more work comes first. The user may cut git
   history when going public (a fresh root commit); decided then. If it happens, do it before the v0.1.0
   tag, since PyPI attestations name the tagged commit. A TestPyPI rehearsal can run earlier, from the
