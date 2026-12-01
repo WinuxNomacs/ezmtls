@@ -26,6 +26,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import os
 import re
 import secrets
 from collections.abc import Callable, Iterable, Sequence
@@ -360,6 +361,8 @@ class CertificateAuthority:
         )
 
         home.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            home.chmod(0o700)  # the inventory and the folders follow the umask otherwise
         atomic_write(home / ".gitignore", b"# Private CA material: never commit.\n*\n")
         settings = {"crl_base_url": base_url}
         atomic_write(home / "settings.json", json.dumps(settings, indent=2).encode() + b"\n")

@@ -188,7 +188,7 @@ def test_the_watcher_reloads_only_after_nginx_accepts_the_new_files(
     assert "if nginx -t -q" in script
     assert "nginx -s reload" in script
     assert "/etc/ezcerts/public/crl-bundle.pem" in script
-    assert script.rstrip().endswith("watch &")  # backgrounded: nginx still starts
+    assert "done ) &" in script  # backgrounded: nginx still starts
 
 
 def test_systemd_units_reload_nginx_when_the_crl_changes(

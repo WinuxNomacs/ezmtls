@@ -32,7 +32,11 @@ The secret files are owner-only on Linux and macOS only: secure the `secrets` fo
 - **Your app** (`--app-port`, 443): TLS 1.3, a valid client certificate from your CA is required (others
   get 400), CRLs of both CAs are checked, and the verified identity is passed to your app as
   `X-SSL-Client-Verify` / `X-SSL-Client-Cert`, always overwritten so a client cannot forge them. Read it
-  with [`peer_identity_from_headers`](clients.md#checking-clients-in-a-python-server).
+  with [`peer_identity_from_headers`](clients.md#checking-clients-in-a-python-server). Trust only these
+  two headers (and `X-Forwarded-For`, which nginx sets to the client's own address): any other header
+  reaches your app as the client sent it.
+- **An `https://` upstream** (`--app-upstream https://...`) is verified: its certificate must come from
+  this CA (issue it with `ezcerts issue server`), and must match the upstream's name.
 - **Proxy secrets:** nginx also sends `X-Ezmtls-Proxy-Secret`, with one secret for your app and another
   for the CA service. Other processes on the host can reach the upstreams on loopback too; without the
   secret they cannot pose as nginx. The CA service requires it; have your app require it as well.
@@ -40,8 +44,9 @@ The secret files are owner-only on Linux and macOS only: secure the `secrets` fo
   with a token; renew and whoami still see the client's certificate. The admin API is never exposed.
 - **Fresh CRLs:** nginx only reads CRLs when it reloads. In compose, a watcher in the nginx container
   reloads it when the CRL or its certificate changes (after `nginx -t` passes); with systemd, a path unit
-  does the same, plus an hourly safety net. If the CRL ever expires, nginx refuses every client (tested),
-  so keep the CA service running.
+  does the same, plus an hourly safety net. A reload that fails is retried, and if the watcher ever
+  stops it restarts itself; the nginx container's healthcheck turns unhealthy if it goes quiet. If the
+  CRL ever expires, nginx refuses every client (tested), so keep the CA service running.
 
 - **No session resumption:** every server block turns TLS session tickets and the session cache off.
   A resumed session would skip the client certificate and CRL checks, letting a client revoked since
@@ -64,8 +69,9 @@ docker compose up -d --build
 - Both containers run with `no-new-privileges` and a read-only filesystem; the CA service has no Linux
   capabilities, and nginx only those its root master process needs.
 - nginx gets read-only access to the CA's `public/` folder and its own certificate folders only. The CA
-  service gets the CA folder, with the root key hidden behind an empty file; it trusts identity headers
-  only from the nginx container's fixed address.
+  service gets the CA folder (so it can read every certificate's stored key: keep the host secure), with
+  the root key hidden behind an empty file when it is there (keep it offline and there is nothing to
+  hide); it trusts identity headers only from the nginx container's fixed address.
 - The CA service image installs the same ezcerts version from PyPI. To test unreleased code, build the
   wheels (`uv build --all-packages`) and pass the ezmtls and ezcerts wheels with `--wheel` (repeat it).
 - On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the

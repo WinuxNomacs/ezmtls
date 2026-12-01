@@ -108,6 +108,16 @@ def nginx_site(site: Site) -> str:
     if not re.fullmatch(r"[0-9]+[kKmM]?", site.max_body):
         raise EzcertsError(f"body size must look like 64k or 1m, not {site.max_body!r}")
     note = f"    # {site.comment}\n" if site.comment else ""
+    upstream_tls = ""
+    if site.upstream.startswith("https://"):
+        upstream_tls = (
+            "        # The upstream's certificate must come from this CA too.\n"
+            "        proxy_ssl_verify on;\n"
+            "        proxy_ssl_verify_depth 2;\n"
+            f"        proxy_ssl_trusted_certificate {public}/chain.pem;\n"
+            "        proxy_ssl_server_name on;\n"
+            "        proxy_ssl_protocols TLSv1.3;\n"
+        )
     secret = ""
     if site.proxy_secret_include is not None:
         include = _check_path(site.proxy_secret_include, "proxy secret include")
@@ -145,8 +155,9 @@ def nginx_site(site: Site) -> str:
 
     location / {{
         proxy_pass {site.upstream};
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+{upstream_tls}        proxy_set_header Host $host;
+        # The client's own address: a client-supplied X-Forwarded-For chain is not passed on.
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         # Always set (never passed through from the client), so they cannot be forged.
         proxy_set_header {CLIENT_VERIFY_HEADER} $ssl_client_verify;
@@ -170,7 +181,8 @@ def crl_watch_script(files: Iterable[str], interval: int = 30) -> str:
 # background and reloads nginx when the CRL bundle or a certificate changes. A change that fails
 # `nginx -t` is not applied: nginx keeps running with what it has, and the watcher retries.
 set -u
-INTERVAL="${{EZMTLS_WATCH_INTERVAL:-{int(interval)}}}"
+INTERVAL="${{EZCERTS_WATCH_INTERVAL:-{int(interval)}}}"
+ALIVE=/tmp/ezcerts-watcher.alive
 FILES="{paths}"
 
 fingerprint() {{
@@ -181,11 +193,16 @@ fingerprint() {{
 watch() {{
     last="$(fingerprint)"
     while sleep "$INTERVAL"; do
+        touch "$ALIVE"  # the container's healthcheck: a dead watcher shows as unhealthy
         now="$(fingerprint)"
         [ "$now" = "$last" ] && continue
         if nginx -t -q 2>/tmp/ezcerts-nginx-t.log; then
-            nginx -s reload && echo "ezcerts: reloaded nginx (CRL or certificate changed)"
-            last="$now"
+            if nginx -s reload; then
+                echo "ezcerts: reloaded nginx (CRL or certificate changed)"
+                last="$now"  # only now is the change handled; a failed reload is retried
+            else
+                echo "ezcerts: nginx -s reload failed; retrying" >&2
+            fi
         else
             echo "ezcerts: changed files fail 'nginx -t'; keeping the running configuration:" >&2
             cat /tmp/ezcerts-nginx-t.log >&2
@@ -193,7 +210,9 @@ watch() {{
     done
 }}
 
-watch &
+# Never let the watcher end quietly: if its loop ever stops, start it again.
+( while true; do watch; echo "ezcerts: CRL watcher stopped; restarting" >&2; sleep 5; done ) &
+touch "$ALIVE"
 """
 
 
@@ -336,6 +355,15 @@ def compose_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
         if with_ca
         else ""
     )
+    # The service never needs the root key: hide it, even encrypted, when it is in the CA folder. When
+    # it is kept offline there is nothing to hide (and mounting over a missing file would make Docker
+    # create an empty one in the host's CA folder).
+    root_key_mount = (
+        "      # The service never needs the root key: hide it, even encrypted.\n"
+        + _bind("./ca-service/empty", C_HOME + "/root/ca.key")
+        if (ca.home / "root" / "ca.key").is_file()
+        else ""
+    )
     compose = f"""# {HEADER.format(version=__version__)}
 # Start: docker compose up -d --build     Logs: docker compose logs -f
 name: ezcerts
@@ -367,7 +395,14 @@ services:
       - /tmp
     ports:
 {port_lines}    environment:
-      EZMTLS_WATCH_INTERVAL: {_q(str(d.watch_interval))}
+      EZCERTS_WATCH_INTERVAL: {_q(str(d.watch_interval))}
+    healthcheck:
+      # The CRL watcher touches this every interval; stale means revocations no longer reach nginx.
+      test: ["CMD-SHELL", "find /tmp/ezcerts-watcher.alive -mmin -{max(2, (d.watch_interval * 3) // 60 + 1)} | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -404,8 +439,7 @@ services:
       - ca_passphrase
       - proxy_secret
     volumes:
-{_bind(home, C_HOME, read_only=False)}      # The service never needs the root key: hide it, even encrypted.
-{_bind("./ca-service/empty", C_HOME + "/root/ca.key")}    healthcheck:
+{_bind(home, C_HOME, read_only=False)}{root_key_mount}    healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5).status != 200)"]
       interval: 30s
       timeout: 10s
@@ -481,6 +515,8 @@ def systemd_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
     if not exe.startswith("/"):
         raise EzcertsError("systemd needs the absolute path of the ezcerts command (--executable)")
     _check_listen(d.service_listen)
+    # systemd expands %-specifiers (%h, %u...) in unit files: a literal % is written %%.
+    home, exe = home.replace("%", "%%"), exe.replace("%", "%%")
     bundle = f"{home}/public/crl-bundle.pem"
     header = f"# {HEADER.format(version=__version__)}"
     return {
