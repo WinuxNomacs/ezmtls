@@ -660,6 +660,59 @@ the identity headers (tested with the pinned image), never exposes the admin API
 mounts; passphrases never on command lines or printed; workflow permissions minimal, no injection through
 `github` context, action SHAs match their tags.
 
+### R3 report (2026-11-30)
+
+Readers: Claude, plus three fresh subagents (service robustness; CA core and storage; client side and
+CLI). Findings reported by more than one reader are merged. "Reproduced" means Claude reproduced it
+against throwaway CAs on 127.0.0.1 (Windows 11, Python 3.14, uvicorn 0.55.0); "read" means Claude
+checked the cited code and the reader reproduced it. Severity is Claude's (some readers' differ).
+
+| Id | Severity | Where | What happens | Confirmed by |
+|---|---|---|---|---|
+| R3-1 | high | `_inventory.py` `_Transaction.__exit__` | A failed COMMIT (database locked past the busy timeout by a backup, a DB browser or another process; disk full) leaves the connection inside its write transaction: every later write fails ("cannot start a transaction within a transaction") and the held lock blocks other processes, until restart; `/health` stays ok. | Reproduced |
+| R3-2 | high | `_inventory.py` `Inventory.open` | `sqlite3.OperationalError` (locked, read-only) is a `DatabaseError`, so a busy or read-only inventory is treated as corrupt: moved aside and rebuilt (tokens lost). On Windows the move fails with a raw `PermissionError`; on POSIX a live inventory would be moved away under a running service (two inventories). | Reproduced (read-only file moved aside) |
+| R3-3 | high | `ca.py` rebuild (326-336, 878) | One unreadable file in `issued/` makes the rebuild raise a raw `ValueError` halfway, after some rows were committed, and the CA is not closed. The next open finds a readable inventory and never rebuilds: the remaining certificates and their revocations are gone, so the next CRL un-revokes them. | Reproduced |
+| R3-4 | high | `ca.py` 326, `_inventory.py` 113-126 | A zero-byte (or schema-less) inventory passes the integrity check and is accepted as an empty CA: every certificate and revocation forgotten, CRL numbering restarts at 1. | Reproduced |
+| R3-5 | high | `ca.py` `_require_new`/`_store`, `crl()` (756-764) | Nothing serialises CA operations across processes (CLI and service, two CLIs, two services): two `issue client <same name>` at once both succeed (5 of 5 attempts), and could interleave key and certificate files; a CRL published by one instance can overwrite a newer one without a revocation (the service's own write then hides it from its watcher). | Reproduced (issue); read (CRL race, reader forced the interleaving) |
+| R3-6 | high | `ca.py` `revoke` (731-736), `_files.py` 27, `service/core.py` | A revocation is committed to the inventory, then the CRL write fails (on Windows any reader of the file makes the replace fail: 20 of 40 revokes failed under concurrent downloads; disk full): the certificate stays valid in the CRL until the CRL is due by age (up to 10 days), nothing retries, `/health` stays ok, and `crl-bundle.pem`/`public/` can be left older than `crl.pem`. | Reproduced (revoked in inventory, not in CRL) |
+| R3-7 | high | `service/core.py` health | The root CRL's expiry is ignored (R2-12, now reproduced): once it passes, every CRL-checking handshake fails while `/health` says ok. | Reproduced |
+| R3-8 | medium | `ca.py` `revoke` 732, admin API | Any `ReasonFlags` member is accepted; `remove_from_crl` publishes an entry OpenSSL treats as not revoked: the inventory says revoked, the client is still accepted. The admin API passes any reason string. | Reproduced |
+| R3-9 | medium | `ca.py` `_NAME` | On Windows `web.` shares `web`'s folder (trailing dots are stripped): issuing it overwrites web's certificate and key while the inventory keeps the old serial; `web..` and `nul` fail with raw OS errors. With R2-10 (case). | Reproduced |
+| R3-10 | medium | `service/core.py` 79-80, 109, 119, 172 | A damaged or missing intermediate `crl.pem` is fatal at start (raw `ValueError`/`FileNotFoundError`) and stops a running service; deleted mid-run, every CA request fails with 500 and nothing republishes while `/health` says ok. The service holds the key and could republish. | Reproduced |
+| R3-11 | medium | `service/core.py` 174 | A temporary `sqlite3.OperationalError` (locked, disk full) in the CRL loop escapes and stops the service (exit 1), while a disk-full file write is retried. | Read |
+| R3-12 | medium | `service/core.py` 144-152, `runner.py` 193 | A listener whose reload fails keeps its old context (revoked clients accepted until the old CRL expires) and only logs it; listeners reload only on CRL changes, so a CLI renewal of the listener's own certificate is not picked up (can serve an expired certificate). | Read |
+| R3-13 | medium | `service/core.py` 87-105, `runner.py` 168-173 | No deadline on CA calls (a hung call stalls every request and the CRL loop; health ok), and the forced stop does not force: it still waits for open connections and joins the CA thread (stop took 11.5 s with force requested at 0.5 s). | Read (reader measured) |
+| R3-14 | medium | `service/echo.py` `_watch_crl` | The watcher catches only `OSError`/`ssl.SSLError`: any other error ends the task silently while `echo` keeps serving a CRL that never reloads (R1-3). | Reproduced |
+| R3-15 | medium | `probe.py` `_read_until_closed` | `connect` crashes with a `TimeoutError` traceback when a read times out: a server silent after the handshake, and a server that sent a complete response but keeps the connection open (the response is lost). | Reproduced |
+| R3-16 | medium | `tls.py` 90/115, `cli.py` echo/serve, `probe.py` 146-151, `ca.py` 160 | Tracebacks instead of messages: a garbage `--ca` file (`ssl.SSLError`); `echo` port in use / port 70000 (`OSError`, `OverflowError`; the "echo server on ..." line is printed before binding); `serve --admin-listen localhost:0` / `--listen ...:70000` (`ValueError`, `OverflowError`; `--listen` is checked only after the passphrase prompt); a non-ASCII path in `connect` (`UnicodeEncodeError`); a damaged `ca.crt` (`ValueError`); a damaged CA key reads as "wrong passphrase". | Reproduced |
+| R3-17 | medium | `ca.py` `enroll` 540-558, `create_token` | A failed enrollment burns its one-time token (R2-19): a disk-full write gave 500 then 401 on retry; `create_token(days=10**9)` is accepted and every enrollment with it fails. | Read (reader reproduced) |
+| R3-18 | low | `cli.py` connect/export | `EZMTLS_KEY_PASSPHRASE` set (for new keys) breaks `connect` and `export` with unencrypted keys ("not encrypted but a passphrase was given"). | Reproduced |
+| R3-19 | low | `service/echo.py` 37, `runner.py` | `echo` and `serve --tls-cert/--admin-cert` cannot use an encrypted server key; the message suggests a passphrase that cannot be given. | Reproduced |
+| R3-20 | low | `_x509.py`, `ca.py`, admin API | Out-of-range numbers raise raw errors (`days=10**9` OverflowError; `valid_hours=inf`/`1e308`; admin API answers 500 for those, a bogus `profile` and a 50000-deep JSON body); `days=0` is silently replaced by a default in `renew`/`create_token`; `init` with a long name or `*.`/IDN/empty DNS constraint gives a raw `ValueError` (an empty constraint is accepted and means "everything" to OpenSSL). | Reproduced (most) |
+| R3-21 | low | `probe.py` 40-62, 159-161, `cli.py` nginx | `connect` target parsing: `https://h:0/` becomes port 443, `h:443/path` drops the path, unbracketed IPv6 gives no hint; oversized headers reported as "not HTTP"; `nginx --wheel` silently ignored without the CA service block (and the copy skips the overwrite check). | Reproduced |
+| R3-22 | low | `ca.py` `_store` 658-679 | A failure between writing files and recording the row during a renew leaves a deployed certificate the inventory does not know (cannot be revoked); `open()` does not reconcile. | Read (reader simulated) |
+| R3-23 | low | `ca.py` 736, `service/core.py` 107-114 | Revoking republishes with the default 30 days, not the service's `crl_days`; `/health` then shows a stale next update. | Read |
+| R3-24 | low | `service/runner.py` 182-188 | A failed start (e.g. wrong passphrase) leaks the bound sockets and the CA thread (matters in-process and in tests). | Read |
+| R3-25 | low | `service/echo.py` 85-93 | `drain()` has no deadline: a client that never reads holds the handler forever. | Read |
+| R3-26 | low | `service/app.py` 156-163 | A client leaving mid-body is logged as an unexpected error with a traceback (`ClientDisconnect`). | Read |
+| R3-27 | low | `service/app.py` 208, 350-382 | Responses read certificate and key files on the event loop, outside the CA thread: a concurrent renew can return files of another serial than the JSON says; on Windows a concurrent replace can turn a successful issuance into a 500. | Read |
+| R3-28 | low | `ca.py` | Other raw errors: `renew_with_csr` with `cert.pem` missing, `crl()` with `root/crl.pem` missing (`FileNotFoundError`), `IssuedCertificate.expired(naive datetime)` (`TypeError`). | Read |
+| R3-29 | note | various | Behaviour to decide: duplicate SANs kept (`a.example`/`A.EXAMPLE`); unusual DNS names accepted (trailing dot, `*`, `a..b`, 300-character labels); a `urn:` server SAN changes type on renew; scoped IPv6 loses its scope; `sign_csr(replace=True)` on an admin name downgrades it; `ca_days > root_days` accepted; `crl_base_url` from `settings.json` not re-validated; no directory fsync after rename (POSIX durability); `settings.json` that does not read is fatal at start (right: it holds the CRL URL); Windows console close gives about 5 s, less than the 10 s graceful stop; `timeout_graceful_shutdown=int(...)` truncates; chunked bodies printed raw by `connect`; a garbage `.p12` prompts for a passphrase first; `peer_identity_from_headers` refuses `::ffff:127.0.0.1` (fails closed; matters for dual-stack apps). | Read |
+| R3-30 | note | tests | The flaky failure seen once during R2 did not recur in eleven full runs (2026-11-30); left for R5. | Eleven runs |
+
+Checked and sound (summary): every service CA call runs on the one executor; `/health` does no CA work; the
+CRL loop is supervised; port-in-use is a clear error for `serve`; signal handlers are main-thread only and
+restored; the head deadline and body limits; `CatchAllMiddleware`; CRL due maths and thresholds; monotonic
+scheduling; `ReloadableServerContext` keeps the previous context on failure; the watcher skips the
+service's own writes; atomic writes clean up temp files; corrupt inventory and newer schema handled
+(except R3-2/R3-4); name regex and `.`/`..`; IDNs refused cleanly; revoking twice is idempotent; the
+`current` flag; CRL numbering in one process; token single use; `settings.json` errors; `export` errors;
+`write_deployment` refuses before writing; target parsing for bracketed IPv6, defaults and query strings;
+timeouts on connect and handshake; silent-close and early-close handling; PKCS#12 temp file removed on
+every path; encrypted PEM keys via env, prompt and wrong passphrase; the requests adapter; `peer_identity`
+on sockets and SSL objects; CLI home handling and paths with spaces and non-ASCII characters; parallel
+issues with different names.
+
 ## ezmtls-server (requested 2026-11-30, not yet planned)
 Request (new.md): "a simple, yet hardened module known as ezmtls-server that allows for simple setup of
 a python mtls capable asynchronous http/tcp server listener endpoint. Documentation should make clear
