@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Concatenate, Literal, Self, cast
+from typing import Any, Concatenate, Literal, Self, cast, get_args
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -94,12 +94,27 @@ _PKCS12_KEY_TYPES = (
 )
 
 
+# Windows maps these to devices, with or without an extension; refused everywhere so CA folders
+# stay portable.
+_WINDOWS_DEVICES = frozenset(
+    ["con", "prn", "aux", "nul", "conin$", "conout$"]
+    + [f"{kind}{n}" for kind in ("com", "lpt") for n in "123456789"]
+)
+
+
 def validate_name(name: str) -> str:
     """Certificate names become folder names, so only a safe set of characters is allowed."""
     if not _NAME.fullmatch(name) or name in {".", ".."}:
         raise InvalidNameError(
             f"invalid certificate name {name!r}: use 1-64 letters, digits, '.', '_' or '-',"
             " starting with a letter or digit"
+        )
+    if name.endswith("."):
+        # Windows drops trailing dots: "web." would share the folder of "web".
+        raise InvalidNameError(f"invalid certificate name {name!r}: it must not end with '.'")
+    if name.split(".", 1)[0].lower() in _WINDOWS_DEVICES:
+        raise InvalidNameError(
+            f"invalid certificate name {name!r}: Windows reserves it for a device"
         )
     return name
 
@@ -664,6 +679,12 @@ class CertificateAuthority:
     def _require_new(self, name: str) -> None:
         if self._inventory.name_exists(validate_name(name)):
             raise NameInUseError(f"a certificate named {name!r} already exists; renew it instead")
+        other = self._inventory.name_ignoring_case(name)
+        if other is not None:
+            # Windows and macOS folders ignore case: "Bob" would overwrite the files of "bob".
+            raise NameInUseError(
+                f"a certificate named {other!r} exists; names may not differ only in case"
+            )
 
     def _issue(
         self,
@@ -775,8 +796,11 @@ class CertificateAuthority:
         return self._issued(self._inventory.require(record.serial))
 
     def _revoke_serial(self, serial: int, reason: RevocationReason) -> None:
-        if reason not in x509.ReasonFlags.__members__:
-            raise EzmtlsError(f"unknown revocation reason {reason!r}")
+        if reason not in get_args(RevocationReason):
+            # Other CRL reason codes (remove_from_crl, certificate_hold) mean "not revoked" or
+            # "on hold" to verifiers: a certificate revoked with them would still be accepted.
+            allowed = ", ".join(get_args(RevocationReason))
+            raise EzmtlsError(f"unknown revocation reason {reason!r}: use one of {allowed}")
         if self._inventory.revoke(serial, _x509.now(), reason):
             log.info("revoked serial %x (%s)", serial, reason)
         try:
