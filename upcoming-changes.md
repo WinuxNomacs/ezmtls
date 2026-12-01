@@ -3,26 +3,25 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Code review R1: dependencies and automated baseline** (see "Code review before going public").
-2. **Code review R2: security, by trust boundary.**
-3. **Code review R3: correctness and unattended robustness.**
-4. **Code review R4: errors that reach the user.**
-5. **Code review R5: code quality, tests and docs against behaviour.**
-
-### Then
-6. **Release 0.1.0: going public and the tag** - built and merged (see "Release 0.1.0" below); waits for
-   the review, the user's PyPI/GitHub steps and the history decision.
+1. **Release 0.1.0: going public and the tag** - built and merged (see "Release 0.1.0" below); waits for
+   the user's choice of which remaining review lows land first (listed after the R5 report), the user's
+   PyPI/GitHub steps and the history decision.
 
 ### Later
-7. **ezmtls-server: a simple hardened async mTLS HTTP/TCP server** (requested 2026-11-30; see
+2. **ezmtls-server: a simple hardened async mTLS HTTP/TCP server** (requested 2026-11-30; see
    "ezmtls-server" below). Not yet planned with the user.
-8. **Client-side automatic renewal** (the server half is in the CA service).
-9. **EST compatibility** for the service, if wanted (see "CA service" below).
-10. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
+3. **Client-side automatic renewal** (the server half is in the CA service).
+4. **EST compatibility** for the service, if wanted (see "CA service" below).
+5. **Go and Rust versions of ezmtls and ezmtls-server** (requested 2026-11-30): separate projects related
     to this one, approached only once the Python release is feature complete. How to manage the repos and
     sessions is to be discussed then.
 
 ### Done
+- **Code review R1-R5 (2026-11-30 to 2026-12-01)** - reports and fix status under "Code review before
+  going public". All highs and mediums of R2-R4, the R4 lows, all of R5, and R2-13/17/18 fixed, each with
+  a test seen failing first where code changed. New checks: `tests/test_ca_concurrency.py`,
+  `test_cli_errors.py`, `test_session_resumption.py`, `test_docs_reference.py`; skill
+  `.claude/skills/check-systemd-unit/`.
 - **Clean slate (phase 1)** - removed committed dev keys/certs, the bash/openssl and cfssl scripts, Go and
   Python stubs, Pipfile and IDE files; added the uv project (`pyproject.toml`, `src/ezmtls/`, `tests/`),
   `CLAUDE.md` and this file. Tests: `tests/test_cli.py`.
@@ -448,7 +447,9 @@ What the user does (Claude cannot):
 - On pypi.org and test.pypi.org: add a pending trusted publisher (project `ezmtls`, owner `WinuxNomacs`,
   repo `ezmtls`, workflow `release.yml`, environments `pypi` / `testpypi`).
 - On GitHub: create the `pypi` environment with yourself as required reviewer (a gate before anything
-  publishes), the `testpypi` environment, set Pages to "GitHub Actions"; make the repo public.
+  publishes) and "Deployment branches and tags" limited to tags `v*`; the `testpypi` environment; limit
+  the `github-pages` environment to `main` and tags `v*`; a tag ruleset so only you can create `v*` tags;
+  set Pages to "GitHub Actions"; make the repo public.
 - Before going public: Claude scans the whole history for key material and secret-like strings and reports
   what it finds (the dev keys removed in phase 1 are still in history: that was decided while private).
 - Run the TestPyPI rehearsal by hand, then push the tag `v0.1.0`. Before the tag, Claude dates the
@@ -813,10 +814,28 @@ Typing escapes reviewed and justified: click's loosely typed choices (`cast` in 
 `connection_made` override, Starlette's untyped scope and exception handler, the `Any` for cryptography's
 key-type union in the CRL signature check (commented), `MTLSAdapter`'s pass-through `**kwargs`.
 
-Still open from earlier phases (lows and notes): R2-11 (a leaf can outlive its intermediate), R2-13
-(`/health` shows raw exception text, now also `listener_errors`), R2-14 (`%` in systemd units), R2-15
-(empty `root/ca.key` created by the compose overmount), R2-16 (CRL watcher retries and supervision),
-R2-17 (container and systemd hardening), R2-18 (workflow gating and pinning), R2-19/20/21/22/23/25; R3-19
+Status (2026-12-01): fixed on branch `review-r5-fixes`, at the user's choice: all of R5 (R5-7's test
+name too) and R2-13, R2-17, R2-18.
+- R5-2..5: `_build_leaf` spells out its parameters; `locked()` returns `AbstractContextManager[None]`;
+  `PeerNotVerifiedError`, `UntrustedProxyError`, `ProbeError` moved to `ezmtls.errors`; `PeerRole`
+  Literal. R5-1/6: CHANGELOG 0.1.0 "not yet released" with the review's additions; the docs gaps closed.
+- R2-13: `/health` names only the error type (`OSError (details in the service log)`); tests check that
+  file names stay out.
+- R2-17: both compose containers `no-new-privileges`, `cap_drop: ALL`, read-only root (nginx keeps
+  CHOWN, DAC_READ_SEARCH, NET_BIND_SERVICE, SETGID, SETUID); the systemd unit sandboxed with `UMask=0077`
+  (`systemd-analyze security` 1.4 "OK"); `--executable` defaults to `/usr/local/bin/ezmtls` and warns when
+  users other than root can change it. Checked with `-m docker` (8 passed) and the new check-systemd-unit
+  skill (real systemd 257 in a container: health, enrollment, a 0700 folder, clean stop). The nginx
+  capabilities were also checked on a Docker volume with real ownership (key 0600, uid 1000): `nginx -t`
+  passes with them and fails without DAC_READ_SEARCH (Docker Desktop's shared folders, used by the docker
+  tests, do not keep host ownership).
+- R2-18: a tag publishes only if it names a commit on `main`; Pages deploys only from `main` or a `v*` tag;
+  uv pinned to 0.12.3 with setup-uv's bundled checksum; `uv_build==0.12.3`. actionlint 1.7.12 clean. The
+  environment protection rules are the user's GitHub steps (listed under "Release 0.1.0").
+
+Still open from earlier phases (lows and notes): R2-11 (a leaf can outlive its intermediate), R2-14 (`%`
+in systemd units), R2-15 (empty `root/ca.key` created by the compose overmount), R2-16 (CRL watcher
+retries and supervision), R2-19/20/21/22/23/25; R3-19
 (encrypted server keys for `echo`/`serve`), R3-20 rest (`days=0` silently replaced in `renew`), R3-22
 (crash between files and inventory during a renew), R3-23 (revoke ignores the service's `crl_days`), R3-24
 (a failed start leaks sockets and the CA thread), R3-27 (responses read files outside the CA thread),
