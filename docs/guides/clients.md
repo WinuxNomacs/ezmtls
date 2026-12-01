@@ -32,6 +32,10 @@ ctx = client_context("alice.pem", ca="ca.crt")  # or ("fullchain.pem", "key.pem"
 | asyncio | `asyncio.open_connection(host, port, ssl=ctx)` |
 | requests | `session.mount("https://", MTLSAdapter(ctx))` with `from ezmtls.requests_adapter import MTLSAdapter` |
 
+With requests, the context decides everything on that session: requests' own trust settings (`verify=`,
+`REQUESTS_CA_BUNDLE`, the certifi bundle) are ignored, `verify=False` cannot turn verification off, and
+`cert=` is refused rather than silently ignored.
+
 The context trusts only your CA (not the public CAs), checks the server's name, and requires TLS 1.3 (pass
 `minimum_version=` to change it). Encrypted keys take `key_passphrase=`.
 

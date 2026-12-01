@@ -88,8 +88,10 @@ keep it private.
   turns `/health` "degraded" (`listener_errors`).
 - **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
   intermediate key is unlocked.
-- **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and
-  unexpected errors a logged 500.
+- **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, a busy
+  CA 503 with `Retry-After` (another ezmtls process held the CA folder's lock for over 30 seconds, or the
+  CA worker is stuck), CA files that cannot be written (read-only, disk full) a logged 500 with a generic
+  message, and unexpected errors a logged 500.
 - **Stopping:** Ctrl+C (or SIGTERM, or Ctrl+Break on Windows) stops gracefully, waiting up to 10 seconds
   for open requests. A second Ctrl+C forces the stop: open requests are cancelled, and a CA operation
   still stuck after 10 seconds is abandoned (the process exits; every write is atomic).

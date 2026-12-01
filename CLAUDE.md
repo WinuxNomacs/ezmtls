@@ -16,8 +16,10 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 
 ## Structure
 - `src/ezmtls/` - the package. The CLI is a thin layer over the library API; logic goes in the library.
-  `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `service/` (CA service: Starlette +
-  uvicorn, optional extra `server`; the dev group installs it).
+  `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `errors.py` (every exception),
+  `_lock.py` (the CA folder lock), `service/` (CA service: Starlette + uvicorn, optional extra `server`;
+  the dev group installs it), `service/_net.py` (socket binding shared with `echo`, which must not need
+  the extra).
 - `tests/` - pytest. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
   random ports (`tests/service_harness.py`); never bind other interfaces in tests.
 
@@ -29,6 +31,8 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   stops it by PID. Run it after changing the service, runner or `serve` command.
 
 ## Rules specific to this repo
+- **Every operation that changes a CA holds the CA folder lock** (`CALock`, via the `_locked` decorator in
+  `ca.py`): the CLI and the service may work on one CA at once.
 - **Never commit key material.** Tests generate throwaway CAs and certificates at runtime in temp dirs;
   `.gitignore` blocks `*.pem`, `*.key`, `*.crt` and friends.
 - **Only dependency for crypto is pyca/cryptography.** No openssl/cfssl binaries at runtime.

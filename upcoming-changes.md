@@ -451,7 +451,8 @@ What the user does (Claude cannot):
   publishes), the `testpypi` environment, set Pages to "GitHub Actions"; make the repo public.
 - Before going public: Claude scans the whole history for key material and secret-like strings and reports
   what it finds (the dev keys removed in phase 1 are still in history: that was decided while private).
-- Run the TestPyPI rehearsal by hand, then push the tag `v0.1.0`.
+- Run the TestPyPI rehearsal by hand, then push the tag `v0.1.0`. Before the tag, Claude dates the
+  CHANGELOG's 0.1.0 entry (now "not yet released") on a release branch.
 
 Status (2026-11-30): steps 1-6 built and merged into `main` (version 0.1.0). Checked: suite on 3.14
 (230 passed) and 3.12 (228 passed), and on Linux in the pinned python container (235 passed, reference

@@ -233,8 +233,9 @@ Usage: ezmtls connect [OPTIONS] TARGET
 
   Shows the server certificate, TLS version and cipher, and for https:// the
   response. Exits with status 1 and the reason if the connection, the handshake
-  or the server's check of the client certificate fails. A key passphrase is
-  read from EZMTLS_KEY_PASSPHRASE or prompted for.
+  or the server's check of the client certificate fails. A key that needs a
+  passphrase takes it from EZMTLS_KEY_PASSPHRASE when set, otherwise it is
+  prompted for.
 
 Options:
   --cert FILE               Client certificate: the file from `export`, a

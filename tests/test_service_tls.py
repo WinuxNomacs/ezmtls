@@ -78,7 +78,9 @@ def test_forged_identity_headers_are_ignored_in_direct_mode(
         assert http.get("/whoami", headers=headers).status_code == 401
 
 
-def test_renewal_over_direct_tls(ca: CertificateAuthority, direct: RunningService):
+def test_a_client_renews_its_certificate_over_direct_tls(
+    ca: CertificateAuthority, direct: RunningService
+):
     alice = ca.issue_client("alice", days=5)
     key = ec.generate_private_key(ec.SECP256R1())
     csr = (

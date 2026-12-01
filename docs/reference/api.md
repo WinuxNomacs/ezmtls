@@ -11,14 +11,19 @@ A small two-tier certificate authority kept in one folder (the CA home).
 Layout of a CA home:
 
     .gitignore              "*": the folder is never committed by accident
+    .ezmtls.lock            held by every operation that changes the CA (see `ezmtls._lock`)
+    settings.json           choices made at `init` (the CRL base URL)
     inventory.sqlite3       every certificate issued, and which are revoked
     root/ca.crt             trust anchor: give this to clients and servers
     root/ca.key             encrypted with the root passphrase; can be kept offline
     root/crl.pem            revocations by the root (of intermediates)
     intermediate/ca.crt     signs all leaf certificates
     intermediate/ca.key     encrypted with the CA passphrase
+    intermediate/chain.pem  intermediate then root certificate
     intermediate/crl.pem    revocations of leaf certificates
     crl-bundle.pem          intermediate CRL then root CRL, the form nginx's ssl_crl needs
+    public/                 ca.crt, chain.pem, crl.pem, root-crl.pem, crl-bundle.pem: everything
+                            servers and containers need, kept current; mount this folder
     issued/<name>/          cert.pem, key.pem, chain.pem, fullchain.pem; archive/<serial>.pem
 
 ### `CertificateAuthority`
