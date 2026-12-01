@@ -24,11 +24,17 @@ Needs Docker (Docker Desktop on Windows/macOS). The default `uv run pytest` skip
    certificate get 400; a revocation reaches nginx via the watcher (log line "ezcerts: reloaded
    nginx"); an expired CRL makes nginx refuse everyone until a fresh one is published; enrollment works
    through the CA block without a certificate; forged identity headers are overwritten; the CA service
-   container sees an empty root key.
-4. Removes the project with `docker compose down --volumes --rmi local` (containers, network, built
+   container sees an empty root key; the CA block accepts TLS 1.2 (the deployment uses
+   `--ca-min-tls 1.2`) and the app block does not.
+4. EST interop: builds globalsign/est's `estclient` (tag commit of v1.0.7, in the digest-pinned
+   `golang:1.25-bookworm` image, since it needs cgo) and runs it on the compose network against
+   `nginx:8443`: cacerts, csrattrs, enroll with a token, rekey with its certificate, serverkeygen.
+   The estclient image is removed afterwards.
+5. Removes the project with `docker compose down --volumes --rmi local` (containers, network, built
    image). The pinned base images (nginx, python) stay cached.
 
 ## When it fails
 
-`compose up` failures print the compose logs. Check the pinned image digests in `deploy.py` still pull,
+`compose up` failures print the compose logs. Check the pinned image digests in `deploy.py` (and the Go
+image in `tests/test_nginx_docker.py`) still pull,
 and that the subnet does not clash with an existing Docker network (`docker network ls`).

@@ -60,8 +60,12 @@ identities, `connect`) and `ezmtls-server` (receiving mTLS directly). Plans and 
   `CAService.call` (SQLite connections are bound to the thread that opened them).
 - **Containers mount folders, never single CA files:** the CA replaces files by rename, so a single-file
   bind mount would keep showing the old file. That is why `public/` exists.
-- **Pinned container images** (nginx, python) are in `deploy.py` with their digests; re-check and update
-  them deliberately, then run the docker tests.
+- **Pinned container images** (nginx, python) are in `deploy.py` with their digests, and the Go image and
+  estclient commit for the EST interop test in `tests/test_nginx_docker.py`; re-check and update them
+  deliberately, then run the docker tests.
+- **Servers that require client certificates are TLS 1.3 only** (`ezmtls.tls.server_context` refuses lower):
+  Python cannot turn off TLS 1.2 session resumption, which skips the CRL check. TLS 1.2 is nginx's job
+  (`--ca-min-tls 1.2`), with tickets and the session cache off.
 - **uvicorn internals are relied on in one place:** `service/runner.py` `_PeerAwareH11` puts the client
   certificate into the request scope (uvicorn has no ASGI TLS extension) and enforces the request-head
   deadline (it hooks `connection_made`, `handle_events`, `on_response_complete`, `connection_lost` and

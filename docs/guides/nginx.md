@@ -43,6 +43,13 @@ The secret files are owner-only on Linux and macOS only: secure the `secrets` fo
   does the same, plus an hourly safety net. If the CRL ever expires, nginx refuses every client (tested),
   so keep the CA service running.
 
+- **No session resumption:** every server block turns TLS session tickets and the session cache off.
+  A resumed session would skip the client certificate and CRL checks, letting a client revoked since
+  its first connection back in.
+- **TLS 1.2 for EST devices** (optional): `--ca-min-tls 1.2` lets the CA service's block also accept TLS
+  1.2, with forward-secret AEAD ciphers only, for devices that cannot do TLS 1.3 (libest-based ones).
+  Your app's block stays TLS 1.3.
+
 ## Running the compose project
 
 ```

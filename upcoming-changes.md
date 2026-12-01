@@ -3,25 +3,33 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
-   serverkeygen; TLS 1.2 opt-in; estclient interop test).
+1. **E2: EST client in ezmtls.**
 
 ### Then
-2. **E2: EST client in ezmtls.**
-3. **Client-side CRL checking in ezmtls.**
-4. **Docs for the three packages, ezmtls-server and EST.**
-5. **API review for 1.0** (all three packages).
-6. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+2. **Client-side CRL checking in ezmtls.**
+3. **Docs for the three packages, ezmtls-server and EST.**
+4. **API review for 1.0** (all three packages).
+5. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-7. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+6. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-8. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+7. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **E1: EST in the CA service (2026-12-01)** - `packages/ezcerts/src/ezcerts/service/est.py` (encodings,
+  csrattrs DER, multipart) and the `/.well-known/est/` routes in `service/app.py`; CA methods
+  `enroll_with_server_key`, `renew_with_server_key`, and `name=` on enroll (a token for another name
+  is refused and stays usable). TLS 1.2 nginx-only (user's decision): `ezcerts nginx --ca-min-tls 1.2`;
+  `ezmtls.tls.server_context` refuses below TLS 1.3 with client certificates (closed a real hole:
+  tested that TLS 1.2 resumption let a revoked client in, even after the CRL reloaded); the generated
+  nginx turns session tickets and the session cache off. Policy, Claude's call: simpleenroll needs the
+  token even when a client certificate is presented (a certificate holder uses simplereenroll).
+  Tests: `tests/test_est.py`, `test_enrollment.py` additions, docker tests with estclient (enroll,
+  rekey, serverkeygen, cacerts, csrattrs) and the TLS 1.2 opt-in. Open: same-key renewal (below).
 - **S3: ezmtls-server HTTPS handlers (2026-12-01)** - `packages/ezmtls-server/src/ezmtls_server/https.py`
   (`HTTPSServer`, `Request`, `Response`, `Route`; `HTTPError` in `errors.py`), on h11 (new runtime
   dependency `h11>=0.16.0`). Claude's calls within the recorded decisions: `{name}` path segments,
@@ -1075,9 +1083,13 @@ the top.
    the user's PyPI/GitHub steps (a second trusted publisher for ezmtls-server), the TestPyPI rehearsal,
    then the tags. No upgrade rehearsal: nothing earlier was published.
 
-Open (to settle while building, not blocking): whether client-side automatic renewal is in 1.0; whether
-simpleenroll from a client that already holds a valid certificate for that name is treated as reenroll or
-refused.
+Open (to settle while building, not blocking): whether client-side automatic renewal is in 1.0. Settled
+2026-12-01 (Claude's call): simpleenroll always needs the token; a client with a certificate uses
+simplereenroll.
+
+Open decision for the user (found 2026-12-01 by the estclient test): RFC 7030 renewal keeps the same key
+(estclient's plain `reenroll` does that; devices with keys in hardware can do nothing else), but ezcerts
+refuses same-key renewals (`/renew` and simplereenroll require a new key).
 
 ## Split into ezcerts, ezmtls and ezmtls-server (planned 2026-12-01)
 Requests (new.md, 2026-12-01):
