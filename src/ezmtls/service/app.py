@@ -33,6 +33,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ezmtls._files import read_bytes
 from ezmtls.ca import IssuedCertificate, Profile, RevocationReason
 from ezmtls.errors import (
     BadPassphraseError,
@@ -243,7 +244,7 @@ def _issued_json(issued: IssuedCertificate) -> dict[str, Any]:
 def create_public_app(service: CAService, identity: IdentitySource) -> Starlette:
     def file_route(path: Callable[[], Path]) -> Callable[[Request], Any]:
         async def endpoint(request: Request) -> Response:
-            data = await asyncio.to_thread(path().read_bytes)
+            data = await asyncio.to_thread(read_bytes, path())
             return Response(data, media_type=PEM, headers={"Cache-Control": "no-cache"})
 
         return endpoint

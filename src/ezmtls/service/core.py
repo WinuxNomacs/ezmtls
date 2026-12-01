@@ -167,6 +167,10 @@ class CAService:
                 if loop.time() >= next_due_check:
                     next_due_check = loop.time() + self.config.crl_check_interval
                     await self.refresh_crl_if_due()
+                if await self._run(self.ca.unpublished_revocations):
+                    # A revocation was recorded but its CRL never got out (the write failed).
+                    log.warning("the published CRL lacks recorded revocations; republishing")
+                    await self.publish_crl()
                 mtime = self.ca.ca_crl_path.stat().st_mtime_ns
                 if mtime != self._crl_mtime:
                     self.crl.next_update = (await self._run(self.ca.crl_expiry))[0]

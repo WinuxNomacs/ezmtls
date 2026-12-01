@@ -44,7 +44,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 from ezmtls import _x509
-from ezmtls._files import atomic_write
+from ezmtls._files import atomic_write, read_bytes
 from ezmtls._inventory import Inventory, Record
 from ezmtls._lock import CALock
 from ezmtls._x509 import NameConstraints, Profile, Revocation
@@ -779,7 +779,25 @@ class CertificateAuthority:
             raise EzmtlsError(f"unknown revocation reason {reason!r}")
         if self._inventory.revoke(serial, _x509.now(), reason):
             log.info("revoked serial %x (%s)", serial, reason)
-        self.crl()
+        try:
+            self.crl()
+        except (OSError, EzmtlsError) as exc:
+            raise EzmtlsError(
+                f"serial {serial:x} is revoked in the inventory, but publishing the CRL failed"
+                f" ({exc}); run `ezmtls crl` to publish it (the CA service retries by itself)"
+            ) from exc
+
+    def unpublished_revocations(self) -> int:
+        """How many revocations in the inventory the published intermediate CRL does not list
+        (all of them when the CRL cannot be read): non-zero means a CRL must be published."""
+        revoked = {r.serial for r in self._inventory.revoked() if r.revoked_at is not None}
+        if not revoked:
+            return 0
+        try:
+            crl = x509.load_pem_x509_crl(read_bytes(self.ca_crl_path))
+        except (OSError, ValueError):
+            return len(revoked)
+        return len(revoked - {entry.serial_number for entry in crl})
 
     @_locked
     def crl(

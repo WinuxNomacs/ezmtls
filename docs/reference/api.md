@@ -263,6 +263,15 @@ Revoke the current certificate of `name` (or one of its older ones, by serial).
 
 The intermediate CRL and the CRL bundle are rewritten straight away.
 
+#### `unpublished_revocations`
+
+```python
+def unpublished_revocations() -> int
+```
+
+How many revocations in the inventory the published intermediate CRL does not list
+(all of them when the CRL cannot be read): non-zero means a CRL must be published.
+
 #### `crl`
 
 ```python
