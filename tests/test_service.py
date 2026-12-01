@@ -596,6 +596,55 @@ def test_a_forced_stop_ends_the_service_promptly_despite_a_hung_ca_call(
     assert runner.ca_work_abandoned
 
 
+def test_a_ca_held_by_another_process_gets_a_503_not_a_400(
+    ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls import _lock
+
+    monkeypatch.setattr(_lock, "LOCK_TIMEOUT", 0.3)
+    token = ca.create_token("device-1", "client")
+    with ca.locked():  # as if the CLI were in the middle of a long operation
+        response = http.post(
+            "/enroll", content=_csr()[1], headers={"Authorization": f"Bearer {token}"}
+        )
+    assert response.status_code == 503, response.text
+    assert response.headers["Retry-After"]
+
+
+def test_a_storage_failure_is_a_500_with_a_generic_message(
+    ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls.errors import CAStorageError
+
+    def full(self: CA, token: str, csr_pem: bytes) -> object:
+        raise CAStorageError("the inventory could not be written: the disk is full")
+
+    monkeypatch.setattr(CA, "enroll", full)
+    response = http.post("/enroll", content=b"x", headers={"Authorization": "Bearer t"})
+    assert response.status_code == 500
+    assert "disk" not in response.json()["error"]  # the details are logged, not sent
+
+
+def test_a_wrong_token_is_a_401_whatever_the_body(ca: CertificateAuthority, http: httpx.Client):
+    response = http.post(
+        "/enroll", content=b"not a CSR", headers={"Authorization": "Bearer ezm_wrong"}
+    )
+    assert response.status_code == 401
+
+
+def test_a_client_leaving_mid_body_is_not_logged_as_an_unexpected_error(
+    ca: CertificateAuthority, service: RunningService, caplog: pytest.LogCaptureFixture
+):
+    token = ca.create_token("device-1", "client")  # a valid token: the body is then read
+    with socket.create_connection(("127.0.0.1", service.runner.ports["public"])) as conn:
+        conn.sendall(
+            b"POST /enroll HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n"
+            + f"Authorization: Bearer {token}\r\n\r\npartial".encode()
+        )
+    time.sleep(0.5)
+    assert not [r for r in caplog.records if "unexpected error" in r.getMessage()]
+
+
 def test_an_unexpected_crash_of_the_crl_task_stops_the_service(
     ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
 ):

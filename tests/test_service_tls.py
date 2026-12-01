@@ -416,3 +416,10 @@ def test_a_listener_that_cannot_reload_shows_in_health(ca: CertificateAuthority)
             return body["status"] == "degraded" and "public" in body["listener_errors"]
 
         assert _wait_for(degraded)
+
+
+@pytest.mark.parametrize("path", ["/admin/certificates", "/admin/tokens"])
+def test_the_admin_api_answers_an_unknown_profile_with_a_400(admin_http: httpx.Client, path: str):
+    response = admin_http.post(path, json={"name": "x", "profile": "bogus"})
+    assert response.status_code == 400
+    assert "profile" in response.json()["error"]

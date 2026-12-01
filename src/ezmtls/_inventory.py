@@ -10,7 +10,7 @@ from contextlib import AbstractContextManager, closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from ezmtls.errors import EzmtlsError
+from ezmtls.errors import CABusyError, CAStorageError, EzmtlsError
 
 log = logging.getLogger(__name__)
 
@@ -411,16 +411,17 @@ def _is_damage(exc: sqlite3.DatabaseError) -> bool:
 
 
 def _usable_error(exc: sqlite3.Error, path: Path | None) -> EzmtlsError:
-    """A message for an inventory that works but cannot be used right now."""
+    """A message for an inventory that works but cannot be used right now: busy (try again) or a
+    storage problem on this host, never the requester's fault."""
     where = f"the inventory {path}" if path is not None else "the inventory"
     code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
     if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-        return EzmtlsError(
+        return CABusyError(
             f"{where} is locked by another process (another ezmtls command, the CA service, or a"
             " backup); try again"
         )
     if code == sqlite3.SQLITE_READONLY:
-        return EzmtlsError(f"{where} is read-only: give the CA's owner write permission")
+        return CAStorageError(f"{where} is read-only: give the CA's owner write permission")
     if code == sqlite3.SQLITE_FULL:
-        return EzmtlsError(f"{where} could not be written: the disk is full")
-    return EzmtlsError(f"{where} could not be used: {exc}")
+        return CAStorageError(f"{where} could not be written: the disk is full")
+    return CAStorageError(f"{where} could not be used: {exc}")

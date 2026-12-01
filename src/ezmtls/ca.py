@@ -103,6 +103,14 @@ _WINDOWS_DEVICES = frozenset(
 )
 
 
+def parse_profile(value: "Profile | str") -> "Profile":
+    """`value` as a Profile, or an EzmtlsError naming the two that exist."""
+    try:
+        return Profile(value)
+    except ValueError:
+        raise EzmtlsError(f"unknown profile {value!r}: use 'server' or 'client'") from None
+
+
 def validate_name(name: str) -> str:
     """Certificate names become folder names, so only a safe set of characters is allowed."""
     if not _NAME.fullmatch(name) or name in {".", ".."}:
@@ -476,7 +484,7 @@ class CertificateAuthority:
 
         With `replace=True` an existing certificate of that name is superseded (a renewal).
         """
-        profile = Profile(profile)
+        profile = parse_profile(profile)
         csr = _x509.load_csr(csr_pem)
         old = self._inventory.current(validate_name(name))
         if old is not None and not replace:
@@ -565,7 +573,7 @@ class CertificateAuthority:
         The certificate's names are fixed here, not taken from the request: a server token must
         list them in `sans`. Only a hash of the token is stored; the token is shown once.
         """
-        profile = Profile(profile)
+        profile = parse_profile(profile)
         self._require_new(name)
         if self._inventory.open_token_for(name, _x509.now()):
             raise NameInUseError(f"an unused enrollment token for {name!r} already exists")
@@ -598,14 +606,14 @@ class CertificateAuthority:
     @_locked
     def enroll(self, token: str, csr_pem: bytes) -> IssuedCertificate:
         """Issue the certificate a token was created for, for the key in the CSR (single use)."""
-        csr = _x509.load_csr(csr_pem)
         self._signing_key()
         token_hash = _token_hash(token.strip())
+        # The token first: a wrong token gets "rejected" (401), and no CSR work is done for it.
         record = self._inventory.take_token(token_hash, _x509.now())
         if record is None:
             raise TokenRejectedError("the enrollment token is unknown, already used or expired")
         try:
-            return self._enroll(record, csr)
+            return self._enroll(record, _x509.load_csr(csr_pem))
         except BaseException:
             # Issuing failed (a disk-full write, the name taken meanwhile): give the token back so
             # the device can retry. Safe: the CA lock is held for the whole enrollment.

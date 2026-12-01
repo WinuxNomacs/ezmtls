@@ -411,3 +411,10 @@ def test_only_the_documented_revocation_reasons_are_accepted(ca: CertificateAuth
     with pytest.raises(EzmtlsError, match="revocation reason"):
         ca.revoke("alice", reason=reason)  # type: ignore[arg-type]
     assert not ca.get("alice").revoked
+
+
+def test_an_unknown_profile_string_is_an_ezmtls_error(ca: CertificateAuthority):
+    with pytest.raises(EzmtlsError, match="profile"):
+        ca.sign_csr("x", _csr(["a.example"])[1], "admin")
+    with pytest.raises(EzmtlsError, match="profile"):
+        ca.create_token("y", "bogus")
