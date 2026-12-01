@@ -1,26 +1,31 @@
 # Changelog
 
-All notable changes to ezmtls. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may break
-compatibility).
+All notable changes to the ezmtls packages: ezmtls, ezcerts and ezmtls-server, released together from this
+repository with their own tags (`ezmtls-v1.0.0`, `ezcerts-v1.0.0`, `ezmtls-server-v1.0.0`). The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.1.0] - not yet released
+## [1.0.0] - not yet released
 
-The first release (dated when tagged).
+The first release of all three packages (dated when tagged).
+
+- **ezcerts:** the CA, the CA service and deployment generation (the `ezcerts` command).
+- **ezmtls:** the client side and server helpers (the `ezmtls` command).
+- **ezmtls-server:** receiving mTLS directly (the `ezmtls-server` command).
 
 ### Added
 
-- A two-tier CA in one folder: `init`, `issue server|client|admin`, `sign-csr`, `list`, `renew`,
+- ezcerts: a two-tier CA in one folder: `init`, `issue server|client|admin`, `sign-csr`, `list`, `renew`,
   `revoke`, `crl`, `export` (PEM or PKCS#12). Encrypted CA keys, ECDSA P-256, strict certificate roles,
   name constraints, an optional CRL URL, an inventory rebuilt from the files if lost.
-- Client and server helpers: `client_context`, `server_context`, `peer_identity`,
+- ezmtls: client and server helpers: `client_context`, `server_context`, `peer_identity`,
   `peer_identity_from_headers`, an adapter for requests, and `ezmtls connect` to test any TLS endpoint.
-- The CA service (`ezmtls serve`, extra `server`): CA certificates and CRLs over HTTP, automatic CRL
+- ezcerts: the CA service (`ezcerts serve`, extra `server`): CA certificates and CRLs over HTTP, automatic CRL
   refresh, enrollment with one-time tokens, renewal, `/whoami`, `/health`, and a loopback-only admin API.
-  `ezmtls echo` for testing non-HTTP clients.
-- `ezmtls nginx`: nginx server blocks requiring client certificates, a compose project with nginx and the
+- ezmtls-server: `ezmtls-server echo` for testing non-HTTP clients.
+- ezcerts: `ezcerts nginx`: nginx server blocks requiring client certificates, a compose project with nginx and the
   CA service, and systemd units, all reloading nginx when the CRL changes.
 - A documentation site, with CLI and API reference pages generated from the code.
 
@@ -35,11 +40,12 @@ The first release (dated when tagged).
 - Behind nginx, the CA service trusts identity headers only with a shared proxy secret
   (`X-Ezmtls-Proxy-Secret`, `serve --proxy-secret-file`), which the generated deployment sets up.
 - A lock on the CA folder lets the CLI and the CA service work on one CA at once.
-- All errors derive from `EzmtlsError` in `ezmtls.errors`; `CABusyError` (the service answers 503 with
-  `Retry-After`) and `CAStorageError` (CA files cannot be written) name conditions worth retrying or fixing.
+- All errors derive from `ezmtls.errors.EzmtlsError` (ezcerts' through `ezcerts.errors.EzcertsError`);
+  `CABusyError` (the service answers 503 with `Retry-After`) and `CAStorageError` (CA files cannot be
+  written) name conditions worth retrying or fixing.
 - The CA service bounds connections and request-head time, stops within a deadline, picks up new
   certificates and CRLs from disk, republishes missing or damaged CRLs, and reports the root CRL's expiry,
   listener errors and a busy CA in `/health`.
 
-[Unreleased]: https://github.com/WinuxNomacs/ezmtls/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/WinuxNomacs/ezmtls/releases/tag/v0.1.0
+[Unreleased]: https://github.com/WinuxNomacs/ezmtls/compare/ezmtls-v1.0.0...HEAD
+[1.0.0]: https://github.com/WinuxNomacs/ezmtls/releases/tag/ezmtls-v1.0.0

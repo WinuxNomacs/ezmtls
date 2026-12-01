@@ -3,28 +3,29 @@
 In ten minutes: create a CA, issue a server and a client certificate, run a server that requires client
 certificates, and connect to it. Everything runs on your machine, on 127.0.0.1.
 
-You need `pip install "ezmtls[server]"` (see [Install](install.md)).
+You need `pip install "ezcerts[server]"`, which also installs ezmtls and its `ezmtls connect` (see
+[Install](install.md)).
 
 ## 1. Create the CA
 
 ```
-export EZMTLS_HOME=~/my-ca          # the CA folder (or pass --home to every command)
-ezmtls init "My Project"
+export EZCERTS_HOME=~/my-ca          # the CA folder (or pass --home to every command)
+ezcerts init "My Project"
 ```
 
 `init` asks for two passphrases of at least 16 characters: one for the root key and one for the CA (intermediate) key. Use different
 ones. The root key is only needed again to refresh the root CRL, so it can be kept offline.
 
-On Windows PowerShell, set the folder with `$env:EZMTLS_HOME = "$HOME\my-ca"`.
+On Windows PowerShell, set the folder with `$env:EZCERTS_HOME = "$HOME\my-ca"`.
 
 ## 2. Issue certificates
 
 ```
-ezmtls issue server demo-server --san 127.0.0.1 --san localhost
-ezmtls issue client alice
+ezcerts issue server demo-server --san 127.0.0.1 --san localhost
+ezcerts issue client alice
 ```
 
-Each command asks for the CA passphrase (or reads `EZMTLS_CA_PASSPHRASE`) and prints where the files are.
+Each command asks for the CA passphrase (or reads `EZCERTS_CA_PASSPHRASE`) and prints where the files are.
 A server certificate can only be used by a server, and a client certificate only by a client.
 
 ## 3. Run a server that requires client certificates
@@ -33,17 +34,17 @@ The CA service has a `/whoami` endpoint that shows which client identity reached
 development it can do mTLS itself:
 
 ```
-ezmtls serve --listen 127.0.0.1:8443 --tls-cert demo-server
+ezcerts serve --listen 127.0.0.1:8443 --tls-cert demo-server
 ```
 
-Leave it running and open a second terminal (set `EZMTLS_HOME` there too).
+Leave it running and open a second terminal (set `EZCERTS_HOME` there too).
 
 ## 4. Connect as the client
 
 Give the client its certificate bundle and the CA certificate it should trust:
 
 ```
-ezmtls export alice --out alice.pem
+ezcerts export alice --out alice.pem
 ezmtls connect https://127.0.0.1:8443/whoami --cert alice.pem --ca ~/my-ca/root/ca.crt
 ```
 
@@ -66,7 +67,7 @@ with httpx.Client(verify=ctx) as client:
 ## 5. Revoke the client
 
 ```
-ezmtls revoke alice
+ezcerts revoke alice
 # a few seconds later:
 ezmtls connect https://127.0.0.1:8443/whoami --cert alice.pem --ca ~/my-ca/root/ca.crt
 ```

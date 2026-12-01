@@ -1,6 +1,7 @@
 # Security notes
 
-What ezmtls protects, what it relies on you to protect, and the defaults it chooses.
+What the ezmtls packages (ezcerts, ezmtls, ezmtls-server) protect, what they rely on you to protect,
+and the defaults they choose.
 
 ## What to protect
 
@@ -43,7 +44,7 @@ back it up.
 
 Revocation uses CRLs. A server that checks CRLs rejects **every** client once the CRL is past its expiry,
 so publishing must never stop: run the CA service (it republishes after a third of the lifetime and reports
-trouble in `/health`), or schedule `ezmtls crl` well inside the CRL lifetime. Short certificate lifetimes
+trouble in `/health`), or schedule `ezcerts crl` well inside the CRL lifetime. Short certificate lifetimes
 limit how long a missed revocation matters.
 
 ## Defaults

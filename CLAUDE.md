@@ -1,7 +1,8 @@
-# CLAUDE.md (ezmtls)
+# CLAUDE.md (ezmtls, ezcerts, ezmtls-server)
 
-Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server/client certificates, client
-`ssl.SSLContext` helpers, nginx config generation and a test receiving server. Plans and phases live in
+Three PyPI-bound Python packages that let developers set up mTLS, in one uv workspace: `ezcerts` (a small
+CA, the CA service, nginx/compose/systemd generation), `ezmtls` (client `ssl.SSLContext` helpers, peer
+identities, `connect`) and `ezmtls-server` (receiving mTLS directly). Plans and phases live in
 `upcoming-changes.md`.
 
 ## Environment and commands
@@ -12,33 +13,46 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
   types (strict).
 - `uv run prek install` once per clone: git pre-commit hook runs ruff and pyright (`.pre-commit-config.yaml`,
   local hooks using the locked tool versions). `uv run prek run --all-files` runs them by hand.
-- CLI entry point: `ezmtls` -> `src/ezmtls/cli.py:main`.
+- CLI entry points: `ezcerts` -> `ezcerts.cli:main`, `ezmtls` -> `ezmtls.cli:main`, `ezmtls-server` ->
+  `ezmtls_server.cli:main`.
+- The repo root is a virtual workspace (no package): `uv sync` installs all three editable; `uv build
+  --package NAME` builds one, `uv build --all-packages` all.
 
 ## Structure
-- `src/ezmtls/` - the package. The CLI is a thin layer over the library API; logic goes in the library.
-  `ca.py` (CA), `tls.py` (client/server contexts, peer identity), `errors.py` (every exception),
-  `_lock.py` (the CA folder lock), `service/` (CA service: Starlette + uvicorn, optional extra `server`;
-  the dev group installs it), `service/_net.py` (socket binding shared with `echo`, which must not need
-  the extra).
-- `tests/` - pytest. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
+- `packages/<name>/` - one folder per distribution (`pyproject.toml`, PyPI `README.md`, `LICENSE`,
+  `src/`). Each CLI is a thin layer over its library API; logic goes in the library.
+  - `packages/ezmtls/src/ezmtls/`: `tls.py` (client/server contexts, peer identity), `probe.py`
+    (`connect`), `requests_adapter.py`, `errors.py` (`EzmtlsError`, the base of every package's errors),
+    and private helpers shared with the siblings: `_x509.py` (keys, SANs, identity URNs), `_files.py`
+    (atomic writes), `_net.py` (socket binding), `_cli.py` (error mapping, passphrase prompts).
+  - `packages/ezcerts/src/ezcerts/`: `ca.py` (CA), `_x509.py` (CA builders; re-exports the shared
+    helpers), `_inventory.py`, `_lock.py` (the CA folder lock), `errors.py` (`EzcertsError` and the CA
+    errors), `deploy.py`, `service/` (CA service: Starlette + uvicorn, optional extra `server`; the dev
+    group installs it).
+  - `packages/ezmtls-server/src/ezmtls_server/`: `echo.py`, `cli.py`.
+- `tests/` - pytest, one suite for all three packages. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
   random ports (`tests/service_harness.py`); never bind other interfaces in tests.
 
 ## Checks beyond pytest (skills)
 - `uv run pytest -m docker` (skill `.claude/skills/check-nginx-e2e/`) - the generated compose project with
   real nginx and the CA service containers. Excluded from the default run (slow, needs Docker); run it after
   changing `deploy.py`, the `nginx` command, the CA service or anything nginx-facing, before merging.
-- `.claude/skills/check-ca-service/` - runs the real `ezmtls serve` process against a throwaway CA and
+- `.claude/skills/check-ca-service/` - runs the real `ezcerts serve` process against a throwaway CA and
   stops it by PID. Run it after changing the service, runner or `serve` command.
 - `.claude/skills/check-systemd-unit/` - boots systemd in a throwaway container and runs the generated
-  `ezmtls-ca.service` (sandboxing, credentials, enrollment). Run it after changing the systemd units.
+  `ezcerts-ca.service` (sandboxing, credentials, enrollment). Run it after changing the systemd units.
 
 ## Rules specific to this repo
+- **ezmtls's private modules are shared with the siblings** (`_x509`, `_files`, `_net`, `_cli`): ezcerts
+  and ezmtls-server import them, so a change there is checked against all three packages. ezmtls never
+  imports ezcerts or ezmtls-server.
 - **Every operation that changes a CA holds the CA folder lock** (`CALock`, via the `_locked` decorator in
   `ca.py`): the CLI and the service may work on one CA at once.
 - **Never commit key material.** Tests generate throwaway CAs and certificates at runtime in temp dirs;
   `.gitignore` blocks `*.pem`, `*.key`, `*.crt` and friends.
 - **Only dependency for crypto is pyca/cryptography.** No openssl/cfssl binaries at runtime.
-- **Dependency pins:** runtime `dependencies` use lower bounds (a library must not pin its users' environment);
+- **Dependency pins:** runtime `dependencies` use lower bounds (a library must not pin its users' environment;
+  the siblings require `ezmtls>=` the version they were built with);
   `uv.lock` pins exact versions for development; dev tools are pinned exactly in `pyproject.toml`.
 - **Secure defaults:** ECDSA P-256, TLS 1.3 minimum, strict EKUs (server = serverAuth, client = clientAuth),
   encrypted CA keys, 0600 key files. Durations are the developer's choice; defaults are short.
@@ -56,12 +70,13 @@ Python package (PyPI-bound) that lets developers set up mTLS: a small CA, server
 
 ## What a push publishes
 - Pushing a branch publishes nothing and starts no workflow.
-- Pushing a tag `v*` starts both workflows: `.github/workflows/release.yml` (tests, build, then publishes to
-  PyPI through the `pypi` environment, which waits for the owner's approval) and `docs.yml` (builds the
-  Zensical site and deploys it to GitHub Pages). The tag must name a commit on `main` and equal the package
-  version, or the release fails before publishing.
-- Running `release.yml` by hand publishes to TestPyPI (the rehearsal); running `docs.yml` by hand deploys the
-  site when run from `main` (from another branch it only builds).
+- Pushing a package tag (`ezmtls-v*`, `ezcerts-v*`, `ezmtls-server-v*`) starts both workflows:
+  `.github/workflows/release.yml` (tests, builds that one package, then publishes it to PyPI through the
+  `pypi` environment, which waits for the owner's approval) and `docs.yml` (builds the Zensical site and
+  deploys it to GitHub Pages). The tag must name a commit on `main` and equal that package's version, or the
+  release fails before publishing. Publish ezmtls first: the others depend on it.
+- Running `release.yml` by hand (choosing the package) publishes to TestPyPI (the rehearsal); running
+  `docs.yml` by hand deploys the site when run from `main` (from another branch it only builds).
 - Actions are pinned by commit SHA, uv by version (`setup-uv` `version:`, with its bundled checksum) and the
   build backend exactly (`uv_build==`); re-vet and update them deliberately, together with the local uv.
 

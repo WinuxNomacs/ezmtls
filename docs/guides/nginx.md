@@ -1,13 +1,13 @@
 # nginx in front of your app
 
 In production, nginx terminates TLS, requires a valid client certificate from your CA, and passes the
-verified identity to your application. `ezmtls nginx` generates that configuration, plus a compose project
+verified identity to your application. `ezcerts nginx` generates that configuration, plus a compose project
 and systemd units.
 
 ```
-ezmtls issue server web --san api.internal
-ezmtls issue server ca-service --san ca.internal          # optional: the CA service behind nginx
-ezmtls nginx --out deploy \
+ezcerts issue server web --san api.internal
+ezcerts issue server ca-service --san ca.internal          # optional: the CA service behind nginx
+ezcerts nginx --out deploy \
     --app-cert web --app-name api.internal --app-upstream http://127.0.0.1:8000 \
     --ca-service-cert ca-service --ca-name ca.internal
 ```
@@ -18,12 +18,12 @@ It writes:
 |---|---|---|
 | `deploy/nginx-host/` | nginx installed on the host | Server blocks reading the CA folder directly; include from `nginx.conf`. |
 | `deploy/compose/` | Docker | `compose.yaml` with nginx and the CA service, the nginx config, the CRL watcher, the CA service `Dockerfile`. |
-| `deploy/systemd/` | hosts without Docker | `ezmtls-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
+| `deploy/systemd/` | hosts without Docker | `ezcerts-ca.service` (the CA service) and units that reload nginx when the CRL changes. |
 | `deploy/*/secrets/` | both | Fresh proxy secrets (owner-only files): the nginx includes that send them, and the raw values for your app (`app_proxy_secret`) and the CA service (`ca_proxy_secret`). Never commit them. |
 
-On a host install, copy `nginx-host/secrets/*` to `/etc/ezmtls/` (mode 0600, owned by root): the server
+On a host install, copy `nginx-host/secrets/*` to `/etc/ezcerts/` (mode 0600, owned by root): the server
 blocks include `proxy-secret-*.conf` from there, and the CA service's unit loads `ca_proxy_secret`. Every
-run of `ezmtls nginx` makes new secrets, so install them on both sides together.
+run of `ezcerts nginx` makes new secrets, so install them on both sides together.
 
 ## What the generated nginx does
 
@@ -46,7 +46,7 @@ run of `ezmtls nginx` makes new secrets, so install them on both sides together.
 ```
 cd deploy/compose
 # The CA passphrase, readable only by you (compose hands it to the service as a secret):
-printf '%s' "$EZMTLS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secrets/ca_passphrase
+printf '%s' "$EZCERTS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secrets/ca_passphrase
 docker compose up -d --build
 ```
 
@@ -57,24 +57,24 @@ docker compose up -d --build
 - nginx gets read-only access to the CA's `public/` folder and its own certificate folders only. The CA
   service gets the CA folder, with the root key hidden behind an empty file; it trusts identity headers
   only from the nginx container's fixed address.
-- The CA service image installs the same ezmtls version from PyPI. To test unreleased code, build a wheel
-  (`uv build`) and pass it with `--wheel`.
+- The CA service image installs the same ezcerts version from PyPI. To test unreleased code, build the
+  wheels (`uv build --all-packages`) and pass the ezmtls and ezcerts wheels with `--wheel` (repeat it).
 - On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the
   host while the service runs worked in testing, but SQLite over shared folders is less proven than on
   Linux: prefer one writer at a time.
 
 ## Running on a host with systemd
 
-The CA service unit runs as the user `ezmtls`, holding the CA key, so the program it runs must be
-writable only by root. Install ezmtls into a root-owned environment and point `/usr/local/bin/ezmtls` at it
-(or pass that path with `--executable`):
+The CA service unit runs as the user `ezcerts`, holding the CA key, so the program it runs must be
+writable only by root. Install ezcerts into a root-owned environment and point `/usr/local/bin/ezcerts` at
+it (or pass that path with `--executable`):
 
 ```
-sudo python3 -m venv /opt/ezmtls
-sudo /opt/ezmtls/bin/pip install "ezmtls[server]"
-sudo ln -s /opt/ezmtls/bin/ezmtls /usr/local/bin/ezmtls
+sudo python3 -m venv /opt/ezcerts
+sudo /opt/ezcerts/bin/pip install "ezcerts[server]"
+sudo ln -s /opt/ezcerts/bin/ezcerts /usr/local/bin/ezcerts
 ```
 
-`ezmtls nginx` warns when the executable it writes into the unit is one you could change (such as your own
+`ezcerts nginx` warns when the executable it writes into the unit is one you could change (such as your own
 virtual environment). The unit is sandboxed: no capabilities, a read-only system, write access to the CA
 folder only, files created owner-only (`UMask=0077`), and the usual systemd protections.

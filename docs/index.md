@@ -8,7 +8,7 @@ trusted, encrypted, mutually authenticated connection as simple to pick up and w
 people will flock to it: just look at the prevalence of dinner forks!
 
 ```
-pip install ezmtls
+pip install ezcerts ezmtls     # the CA, and the client side
 ```
 
 [Get started](getting-started.md){ .md-button .md-button--primary } [Install](install.md){ .md-button }
@@ -16,8 +16,8 @@ pip install ezmtls
 ## Why ezmtls
 
 Setting up mTLS in a Python project usually means stitching together openssl commands, a hand-run CA, PEM
-files copied around, and `ssl` settings that fail with unhelpful errors. ezmtls does the whole loop in one
-Python package:
+files copied around, and `ssl` settings that fail with unhelpful errors. The ezmtls packages do the whole
+loop in Python:
 
 - **Nothing to install outside Python.** No openssl or cfssl binaries, no GnuPG, no Docker, no system
   certificate stores. The CA, certificates, revocation lists and verification all use
@@ -40,20 +40,22 @@ Python package:
 
 ## What it does
 
-From Python code or the `ezmtls` command line:
+Three packages, each for one role, from Python code or the command line:
 
-- **Run a small CA:** a root CA and an intermediate CA, both keys encrypted with their own passphrase.
+- **Run a small CA** (ezcerts): a root CA and an intermediate CA, both keys encrypted with their own passphrase.
   Issue server and client certificates; list, renew, revoke, and publish a certificate revocation list
   (CRL). [CA guide](guides/ca.md)
-- **Connect as a client:** a ready `ssl.SSLContext` for httpx, aiohttp, requests or plain asyncio, and
+- **Connect as a client** (ezmtls): a ready `ssl.SSLContext` for httpx, aiohttp, requests or plain asyncio, and
   `ezmtls connect` to test an endpoint. [Client guide](guides/clients.md)
-- **Check clients in Python servers:** a server context that requires client certificates and checks
+- **Check clients in Python servers** (ezmtls): a server context that requires client certificates and checks
   revocation, and `peer_identity` to see who connected. [Client guide](guides/clients.md#checking-clients-in-a-python-server)
-- **Run the CA as a service:** CA certificates and CRLs over HTTP, automatic CRL refresh, enrollment with
+- **Run the CA as a service** (ezcerts): CA certificates and CRLs over HTTP, automatic CRL refresh, enrollment with
   one-time tokens, renewal, `/whoami`, and a loopback-only admin API. [CA service guide](guides/service.md)
-- **Configure the server side:** `ezmtls nginx` generates nginx server blocks that require client
-  certificates and pass the verified identity to your application, a compose project and systemd units.
-  [nginx guide](guides/nginx.md)
+- **Configure the server side** (ezcerts): `ezcerts nginx` generates nginx server blocks that require
+  client certificates and pass the verified identity to your application, a compose project and systemd
+  units. [nginx guide](guides/nginx.md)
+- **Receive mTLS directly** (ezmtls-server): for trusted networks where nothing can sit in front of your
+  application. Today a raw TLS test server; handlers for your own code come with 1.0.
 
 Secure defaults (ECDSA P-256 keys, TLS 1.3, strict certificate roles, short-lived certificates), with the
 final say left to you, such as how long a certificate lives.
@@ -64,11 +66,11 @@ Other Python packages named for mTLS solve different problems (as of 2026-11-30,
 
 | Package | What it is for | What it needs |
 |---|---|---|
-| ezmtls | mTLS between your own programs: a CA, Python client/server helpers and a CA service | Python only |
+| ezcerts, ezmtls, ezmtls-server | mTLS between your own programs: a CA and CA service, Python client/server helpers, a direct mTLS server | Python only |
 | [mtls](https://pypi.org/project/mtls/) + [mtls-server](https://pypi.org/project/mtls-server/) | Short-lived certificates for *people* (browser second factor), approved through a PGP web of trust | GnuPG, OS/Firefox certificate stores, Docker for the server |
 | [mtls-pluggable](https://pypi.org/project/mtls-pluggable/) | "PKI, crypto, and handshake utilities" | Not documented |
 
 If you need short-lived browser certificates for people, mtls and mtls-server are built for that. For an
 organisation-wide PKI with ACME and many kinds of clients, [step-ca](https://smallstep.com/docs/step-ca/) is
-the established choice. ezmtls is for the developer who wants mTLS in a Python project without running
+the established choice. The ezmtls packages are for the developer who wants mTLS in a Python project without running
 separate infrastructure.

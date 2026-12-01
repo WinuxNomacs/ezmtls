@@ -1,11 +1,11 @@
-# Builds the docs site with Zensical and deploys it to GitHub Pages, when a version tag is pushed
+# Builds the docs site with Zensical and deploys it to GitHub Pages, when a package version tag is pushed
 # or by hand (Actions > Docs > Run workflow). Actions are pinned by commit. Only main and version
 # tags deploy; a manual run from another branch only builds (a check).
 name: Docs
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["ezmtls-v*", "ezcerts-v*", "ezmtls-server-v*"]
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
           path: site/
 
   deploy:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

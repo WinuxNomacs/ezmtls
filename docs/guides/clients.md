@@ -3,7 +3,7 @@
 A client needs two files from the CA: its own certificate bundle and the CA certificate it trusts.
 
 ```
-ezmtls export alice --out alice.pem      # key + certificate + intermediate, one file
+ezcerts export alice --out alice.pem      # key + certificate + intermediate, one file
 cp ~/my-ca/root/ca.crt ca.crt            # the trust anchor
 ```
 
@@ -61,7 +61,7 @@ Behind nginx, `peer_identity_from_headers` reads the identity nginx forwards (`X
 ```python
 from ezmtls.tls import peer_identity_from_headers
 
-proxy_secret = open("/etc/ezmtls/app_proxy_secret").read().strip()  # from `ezmtls nginx`
+proxy_secret = open("/etc/ezcerts/app_proxy_secret").read().strip()  # from `ezcerts nginx`
 who = peer_identity_from_headers(
     request.headers, peer_address, proxy_secret=proxy_secret, ca="chain.pem"
 )
@@ -75,5 +75,10 @@ additionally requires the forwarded certificate to be issued by your CA. See
 
 ## Testing non-HTTP clients
 
-`ezmtls echo --cert <server cert name> --listen 127.0.0.1:9443` is a raw TCP mTLS server: it sends the
-verified client identity as one JSON line, then echoes each line back.
+`ezmtls-server echo` (package ezmtls-server) is a raw TCP mTLS server: it sends the verified client
+identity as one JSON line, then echoes each line back.
+
+```
+ezmtls-server echo --cert ~/my-ca/issued/web/fullchain.pem --key ~/my-ca/issued/web/key.pem \
+    --ca ~/my-ca/public/ca.crt --crl ~/my-ca/public/crl-bundle.pem --listen 127.0.0.1:9443
+```
