@@ -82,6 +82,14 @@ once a CRL is past its expiry, so CRLs must be republished on a schedule:
   themselves can. Use the CA service's address, preferably plain `http://` (CRLs are signed, and fetching
   them must not depend on TLS that needs them). It is fixed for the life of the CA.
 
+## Several processes, one CA
+
+The CLI and the CA service can use the same CA folder at once: every operation that changes the CA
+holds a lock (`.ezmtls.lock` in the folder), so the others wait a moment (up to 30 seconds) instead of
+interleaving. If publishing a CRL fails after a revocation, the revocation is still recorded: run
+`ezmtls crl`, or let the CA service, which republishes by itself. The lock may not work across
+Docker Desktop's shared folders (a VM in between): there, prefer one writer at a time.
+
 ## Windows
 
 Key files are created owner-only on Linux and macOS. On Windows they inherit the folder's permissions, so

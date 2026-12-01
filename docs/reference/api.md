@@ -44,6 +44,17 @@ CRLs. The root passphrase is only needed by `init` and to refresh the root CRL.
 | `public_dir` | `Path` | ca.crt, chain.pem and the CRLs, kept current: safe to share and to mount read-only. |
 | `inventory_path` | `Path` | The SQLite inventory of every certificate; rebuilt from the files if lost. |
 
+#### `locked`
+
+```python
+def locked() -> CALock
+```
+
+Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
+
+Every operation that changes the CA takes it anyway; other ezmtls processes using the same
+folder wait for it (see `ezmtls._lock`).
+
 #### `init`
 
 ```python
@@ -251,6 +262,15 @@ def revoke(
 Revoke the current certificate of `name` (or one of its older ones, by serial).
 
 The intermediate CRL and the CRL bundle are rewritten straight away.
+
+#### `unpublished_revocations`
+
+```python
+def unpublished_revocations() -> int
+```
+
+How many revocations in the inventory the published intermediate CRL does not list
+(all of them when the CRL cannot be read): non-zero means a CRL must be published.
 
 #### `crl`
 

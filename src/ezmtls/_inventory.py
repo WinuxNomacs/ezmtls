@@ -1,10 +1,12 @@
 """SQLite record of every certificate the intermediate CA issued, and which are revoked."""
 
+import contextlib
 import datetime as dt
 import json
 import logging
 import sqlite3
-from contextlib import closing
+from collections.abc import Generator
+from contextlib import AbstractContextManager, closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,12 +104,17 @@ class TokenRecord:
     expires_at: dt.datetime
 
 
+#: Seconds a write waits for another process holding the database before giving up.
+BUSY_TIMEOUT = 30.0
+
+
 class Inventory:
     """One connection to the inventory database. Each public method is one transaction."""
 
     def __init__(self, conn: sqlite3.Connection, path: Path) -> None:
         self._conn = conn
         self.path = path
+        self._bulk = False
 
     @classmethod
     def open(cls, path: Path) -> tuple["Inventory", Path | None]:
@@ -119,6 +126,10 @@ class Inventory:
         try:
             return cls._connect(path), None
         except sqlite3.DatabaseError as exc:
+            if not _is_damage(exc):
+                # Locked by another process, read-only, disk full: not corruption. Moving the file
+                # aside would lose its records (or, under a running service, split them in two).
+                raise _usable_error(exc, path) from exc
             stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
             aside = path.with_name(f"{path.name}.corrupt-{stamp}")
             path.replace(aside)
@@ -127,11 +138,11 @@ class Inventory:
 
     @classmethod
     def _connect(cls, path: Path) -> "Inventory":
-        conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+        conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT, isolation_level=None)
         try:
             conn.row_factory = sqlite3.Row
             if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                raise sqlite3.DatabaseError("integrity check failed")
+                raise _Damaged("integrity check failed")
             conn.executescript(_META)
             with closing(conn.execute("SELECT value FROM meta WHERE key = 'schema'")) as cur:
                 row = cur.fetchone()
@@ -155,8 +166,36 @@ class Inventory:
     def close(self) -> None:
         self._conn.close()
 
-    def _tx(self) -> "_Transaction":
-        return _Transaction(self._conn)
+    def _tx(self) -> AbstractContextManager[None]:
+        # Inside `rebuilding()` every write joins the one rebuild transaction.
+        return contextlib.nullcontext() if self._bulk else _Transaction(self._conn)
+
+    def is_complete(self) -> bool:
+        """Whether this inventory was fully written by `init` or a rebuild (see `mark_complete`).
+
+        A zero-byte or schema-less file, or a rebuild that never finished, lacks the mark.
+        """
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'complete'").fetchone()
+        return row is not None and row[0] == "1"
+
+    def mark_complete(self) -> None:
+        with self._tx():
+            self._conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('complete', '1')"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+
+    @contextlib.contextmanager
+    def rebuilding(self) -> Generator[None]:
+        """One transaction for a whole rebuild, marked complete at the end: a rebuild that fails
+        halfway leaves nothing behind, so the next open starts it again."""
+        with _Transaction(self._conn):
+            self._bulk = True
+            try:
+                yield
+                self.mark_complete()
+            finally:
+                self._bulk = False
 
     def add(
         self,
@@ -321,7 +360,51 @@ class _Transaction:
         self._conn = conn
 
     def __enter__(self) -> None:
-        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            raise _usable_error(exc, None) from exc
 
     def __exit__(self, exc_type: type[BaseException] | None, *_: object) -> None:
-        self._conn.execute("ROLLBACK" if exc_type else "COMMIT")
+        if exc_type is not None:
+            if self._conn.in_transaction:
+                self._conn.execute("ROLLBACK")
+            return
+        try:
+            self._conn.execute("COMMIT")
+        except sqlite3.Error as exc:
+            # A failed COMMIT leaves the transaction open: every later write would fail with
+            # "cannot start a transaction within a transaction". Roll back, then report it.
+            if self._conn.in_transaction:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.execute("ROLLBACK")
+            raise _usable_error(exc, None) from exc
+
+
+class _Damaged(sqlite3.DatabaseError):
+    """The file is not a sound SQLite database (as opposed to busy or read-only)."""
+
+
+def _is_damage(exc: sqlite3.DatabaseError) -> bool:
+    if isinstance(exc, _Damaged):
+        return True
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is None:
+        return not isinstance(exc, sqlite3.OperationalError)
+    return code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def _usable_error(exc: sqlite3.Error, path: Path | None) -> EzmtlsError:
+    """A message for an inventory that works but cannot be used right now."""
+    where = f"the inventory {path}" if path is not None else "the inventory"
+    code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+    if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return EzmtlsError(
+            f"{where} is locked by another process (another ezmtls command, the CA service, or a"
+            " backup); try again"
+        )
+    if code == sqlite3.SQLITE_READONLY:
+        return EzmtlsError(f"{where} is read-only: give the CA's owner write permission")
+    if code == sqlite3.SQLITE_FULL:
+        return EzmtlsError(f"{where} could not be written: the disk is full")
+    return EzmtlsError(f"{where} could not be used: {exc}")

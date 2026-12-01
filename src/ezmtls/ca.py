@@ -15,6 +15,7 @@ Layout of a CA home::
 """
 
 import datetime as dt
+import functools
 import hashlib
 import hmac
 import ipaddress
@@ -22,11 +23,11 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Self, cast
+from typing import Any, Concatenate, Literal, Self, cast
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
@@ -43,8 +44,9 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 from ezmtls import _x509
-from ezmtls._files import atomic_write
+from ezmtls._files import atomic_write, read_bytes
 from ezmtls._inventory import Inventory, Record
+from ezmtls._lock import CALock
 from ezmtls._x509 import NameConstraints, Profile, Revocation
 from ezmtls.errors import (
     CAExistsError,
@@ -146,6 +148,19 @@ class IssuedCertificate:
         return self.folder / "fullchain.pem"
 
 
+def _locked[**P, R](
+    method: Callable[Concatenate["CertificateAuthority", P], R],
+) -> Callable[Concatenate["CertificateAuthority", P], R]:
+    """Run a CA operation holding the CA folder's lock (reentrant within one CA object)."""
+
+    @functools.wraps(method)
+    def wrapper(self: "CertificateAuthority", *args: P.args, **kwargs: P.kwargs) -> R:
+        with self._lock:  # pyright: ignore[reportPrivateUsage]
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class CertificateAuthority:
     """Root and intermediate CA in one folder. Create with `init`, reopen with `open`.
 
@@ -157,12 +172,21 @@ class CertificateAuthority:
         self.home = home
         self._inventory = inventory
         self._ca_passphrase = ca_passphrase
+        self._lock = CALock(home)
         self.root_cert = x509.load_pem_x509_certificate(self.root_cert_path.read_bytes())
         self.ca_cert = x509.load_pem_x509_certificate(self.ca_cert_path.read_bytes())
         self._ca_key: CertificateIssuerPrivateKeyTypes | None = None
         self.crl_base_url = _load_settings(home).get("crl_base_url")
         if ca_passphrase is not None:
             self._ca_key = self._load_ca_key()
+
+    def locked(self) -> CALock:
+        """Hold the CA folder's lock across several operations (`with ca.locked(): ...`).
+
+        Every operation that changes the CA takes it anyway; other ezmtls processes using the same
+        folder wait for it (see `ezmtls._lock`).
+        """
+        return self._lock
 
     @classmethod
     def _create(cls, home: Path, inventory: Inventory, ca_passphrase: Passphrase | None) -> Self:
@@ -309,6 +333,7 @@ class CertificateAuthority:
         try:
             ca._write_root_crl(root_key, root_crl_days, at)
             ca.crl(days=crl_days)
+            inventory.mark_complete()
         except BaseException:
             ca.close()
             raise
@@ -325,13 +350,25 @@ class CertificateAuthority:
         # A missing inventory is rebuilt too: starting empty would un-revoke certificates.
         missing = not (home / "inventory.sqlite3").exists()
         inventory, set_aside = Inventory.open(home / "inventory.sqlite3")
-        ca = cls._create(home, inventory, ca_passphrase)
-        if missing or set_aside is not None:
-            ca._rebuild_inventory()
-            log.warning(
-                "rebuilt the inventory from the certificates on disk (%s)",
-                f"unreadable file moved to {set_aside}" if set_aside else "it was missing",
+        try:
+            ca = cls._create(home, inventory, ca_passphrase)
+        except BaseException:
+            inventory.close()
+            raise
+        if missing or set_aside is not None or not inventory.is_complete():
+            reason = (
+                f"unreadable file moved to {set_aside}"
+                if set_aside
+                else "it was missing"
+                if missing
+                else "it was empty or never finished"
             )
+            try:
+                ca._rebuild_inventory()
+            except BaseException:
+                ca.close()
+                raise
+            log.warning("rebuilt the inventory from the certificates on disk (%s)", reason)
             ca.inventory_rebuilt = True
         ca.recovered_inventory = set_aside
         return ca
@@ -373,6 +410,7 @@ class CertificateAuthority:
 
     # ----- issuing -----------------------------------------------------------------------------
 
+    @_locked
     def issue_server(
         self,
         name: str,
@@ -386,6 +424,7 @@ class CertificateAuthority:
         general = [_x509.parse_san(s) for s in sans]
         return self._issue(name, Profile.SERVER, general, days, key_passphrase)
 
+    @_locked
     def issue_client(
         self,
         name: str,
@@ -403,6 +442,7 @@ class CertificateAuthority:
         general = [_x509.client_identity(name), *(_x509.parse_san(s) for s in sans)]
         return self._issue(name, Profile.CLIENT, general, days, key_passphrase)
 
+    @_locked
     def sign_csr(
         self,
         name: str,
@@ -449,6 +489,7 @@ class CertificateAuthority:
             self._revoke_serial(old.serial, "superseded")
         return issued
 
+    @_locked
     def renew(
         self,
         name: str,
@@ -475,6 +516,7 @@ class CertificateAuthority:
             self._revoke_serial(old.serial, "superseded")
         return issued
 
+    @_locked
     def issue_admin(
         self,
         name: str,
@@ -492,6 +534,7 @@ class CertificateAuthority:
 
     # ----- enrollment tokens -------------------------------------------------------------------
 
+    @_locked
     def create_token(
         self,
         name: str,
@@ -533,6 +576,7 @@ class CertificateAuthority:
         )
         return token
 
+    @_locked
     def enroll(self, token: str, csr_pem: bytes) -> IssuedCertificate:
         """Issue the certificate a token was created for, for the key in the CSR (single use)."""
         csr = _x509.load_csr(csr_pem)
@@ -557,6 +601,7 @@ class CertificateAuthority:
         )
         return self._store(record.name, profile, cert, key=None, key_passphrase=None, from_csr=True)
 
+    @_locked
     def renew_with_csr(
         self,
         serial: int,
@@ -711,6 +756,7 @@ class CertificateAuthority:
 
     # ----- revocation --------------------------------------------------------------------------
 
+    @_locked
     def revoke(
         self, name: str, *, reason: RevocationReason = "unspecified", serial: int | None = None
     ) -> IssuedCertificate:
@@ -733,8 +779,27 @@ class CertificateAuthority:
             raise EzmtlsError(f"unknown revocation reason {reason!r}")
         if self._inventory.revoke(serial, _x509.now(), reason):
             log.info("revoked serial %x (%s)", serial, reason)
-        self.crl()
+        try:
+            self.crl()
+        except (OSError, EzmtlsError) as exc:
+            raise EzmtlsError(
+                f"serial {serial:x} is revoked in the inventory, but publishing the CRL failed"
+                f" ({exc}); run `ezmtls crl` to publish it (the CA service retries by itself)"
+            ) from exc
 
+    def unpublished_revocations(self) -> int:
+        """How many revocations in the inventory the published intermediate CRL does not list
+        (all of them when the CRL cannot be read): non-zero means a CRL must be published."""
+        revoked = {r.serial for r in self._inventory.revoked() if r.revoked_at is not None}
+        if not revoked:
+            return 0
+        try:
+            crl = x509.load_pem_x509_crl(read_bytes(self.ca_crl_path))
+        except (OSError, ValueError):
+            return len(revoked)
+        return len(revoked - {entry.serial_number for entry in crl})
+
+    @_locked
     def crl(
         self,
         *,
@@ -758,6 +823,18 @@ class CertificateAuthority:
             for r in self._inventory.revoked()
             if r.revoked_at is not None
         ]
+        # Revocation is never undone: entries of the genuine CRLs already published stay, even if
+        # the inventory lost them (damaged, rebuilt without the certificate's file).
+        listed = {r.serial for r in revoked}
+        for old in self._genuine_crls():
+            for entry in old:
+                if entry.serial_number not in listed:
+                    listed.add(entry.serial_number)
+                    revoked.append(
+                        Revocation(
+                            entry.serial_number, entry.revocation_date_utc, _reason_of(entry)
+                        )
+                    )
         crl = _x509.build_crl(
             self.ca_cert, self._signing_key(), revoked, self._inventory.next_crl_number(), days, at
         )
@@ -845,6 +922,7 @@ class CertificateAuthority:
 
     # ----- recovery ----------------------------------------------------------------------------
 
+    @_locked
     def _rebuild_inventory(self) -> None:
         """Recreate the inventory from issued/ and the intermediate's CRLs (with revocations).
 
@@ -852,6 +930,10 @@ class CertificateAuthority:
         signed by it. Revocations are merged from every copy of the CRL the CA keeps and the CRL
         number never goes backwards, so restoring one old copy cannot un-revoke a certificate.
         """
+        with self._inventory.rebuilding():
+            self._rebuild_records()
+
+    def _rebuild_records(self) -> None:
         revocations: dict[int, tuple[dt.datetime, str]] = {}
         for crl in self._genuine_crls():
             number = crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
@@ -875,7 +957,12 @@ class CertificateAuthority:
             for path, current in files:
                 if not path.is_file():
                     continue
-                cert = x509.load_pem_x509_certificate(path.read_bytes())
+                try:
+                    cert = x509.load_pem_x509_certificate(path.read_bytes())
+                except (ValueError, OSError) as exc:
+                    # Its revocation, if any, still reaches every new CRL (see `crl`).
+                    log.warning("skipping %s: unreadable (%s)", path, exc)
+                    continue
                 try:
                     cert.verify_directly_issued_by(self.ca_cert)
                 except (ValueError, TypeError, InvalidSignature):

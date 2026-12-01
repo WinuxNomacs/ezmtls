@@ -5,6 +5,7 @@ import datetime as dt
 import socket
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from urllib.parse import quote
 
 import httpx
@@ -13,6 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from helpers import CA_PASS
 from service_harness import RunningService, make_runner
 
 from ezmtls import CertificateAuthority, IssuedCertificate
@@ -222,6 +224,33 @@ def test_a_forwarded_certificate_not_issued_by_this_ca_is_refused(
     finally:
         other.close()
     assert ca.get("victim").serial == victim.serial  # nothing was renewed
+
+
+def test_a_revocation_whose_crl_never_got_out_is_published_by_the_service(
+    ca: CertificateAuthority, http: httpx.Client, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls import ca as ca_module
+
+    alice = ca.issue_client("alice")
+    real = ca_module.atomic_write
+
+    def crl_write_fails(path: Path, data: bytes, *, private: bool = False) -> None:
+        if path.name == "crl.pem" and path.parent.name == "intermediate":
+            raise OSError(28, "No space left on device")
+        real(path, data, private=private)
+
+    with CA.open(ca.home, ca_passphrase=CA_PASS) as cli:  # the CLI, on the same host
+        monkeypatch.setattr(ca_module, "atomic_write", crl_write_fails)
+        with pytest.raises(EzmtlsError, match="ezmtls crl"):
+            cli.revoke("alice")
+        monkeypatch.setattr(ca_module, "atomic_write", real)
+    assert ca.get("alice").revoked
+
+    def published() -> bool:
+        crl = x509.load_pem_x509_crl(http.get("/crl.pem").content)
+        return crl.get_revoked_certificate_by_serial_number(alice.serial) is not None
+
+    assert _wait_for(published)
 
 
 def test_with_a_proxy_secret_only_requests_carrying_it_are_believed(ca: CertificateAuthority):

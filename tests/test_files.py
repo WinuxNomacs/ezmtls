@@ -51,3 +51,43 @@ def test_private_files_are_readable_by_the_owner_only(tmp_path: Path):
     atomic_write(tmp_path / "cert.pem", b"public")
     assert stat.S_IMODE((tmp_path / "key.pem").stat().st_mode) == 0o600
     assert stat.S_IMODE((tmp_path / "cert.pem").stat().st_mode) == 0o644
+
+
+def test_a_replace_refused_for_a_moment_on_windows_is_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls import _files
+
+    monkeypatch.setattr(_files, "_WINDOWS", True)
+    target = tmp_path / "crl.pem"
+    target.write_bytes(b"old")
+    real = Path.replace
+    refusals = {"left": 3}
+
+    def busy_replace(self: Path, other: Path) -> Path:
+        if refusals["left"]:
+            refusals["left"] -= 1
+            raise PermissionError(5, "Access is denied")  # another process has the file open
+        return real(self, other)
+
+    monkeypatch.setattr(Path, "replace", busy_replace)
+    atomic_write(target, b"new")
+    assert target.read_bytes() == b"new"
+    assert [p.name for p in tmp_path.iterdir()] == ["crl.pem"]  # no temp file left
+
+
+def test_a_replace_refused_for_too_long_still_fails_and_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from ezmtls import _files
+
+    monkeypatch.setattr(_files, "_WINDOWS", True)
+    monkeypatch.setattr(_files, "REPLACE_RETRY_SECONDS", 0.2)
+
+    def always_busy(self: Path, other: Path) -> Path:
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(Path, "replace", always_busy)
+    with pytest.raises(PermissionError):
+        atomic_write(tmp_path / "crl.pem", b"new")
+    assert list(tmp_path.iterdir()) == []

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from cryptography import x509
 from helpers import CA_PASS
 
@@ -157,3 +158,129 @@ def test_a_crl_or_certificate_not_signed_by_the_intermediate_is_ignored_on_rebui
         crl = x509.load_pem_x509_crl(reopened.ca_crl_path.read_bytes())
         assert crl.get_revoked_certificate_by_serial_number(alice.serial) is not None
         assert _crl_number(reopened) < 10**6  # the forged number was not adopted
+
+
+def test_a_failed_commit_rolls_back_so_later_writes_still_work(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import sqlite3
+
+    from ezmtls import _inventory
+    from ezmtls.errors import EzmtlsError
+
+    ca.close()
+    monkeypatch.setattr(_inventory, "BUSY_TIMEOUT", 0.3)
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as busy:
+        reader = sqlite3.connect(busy.inventory_path, timeout=0.3, isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM certificates").fetchall()  # a shared lock, as a backup holds
+        with pytest.raises(EzmtlsError, match="locked"):
+            busy.issue_client("first")
+        reader.execute("COMMIT")
+        reader.close()
+        busy.issue_client("second")  # the inventory is not stuck in a transaction
+        assert "second" in [c.name for c in busy.list()]
+
+
+def test_a_locked_inventory_is_reported_not_moved_aside(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    import sqlite3
+
+    from ezmtls import _inventory
+    from ezmtls.errors import EzmtlsError
+
+    ca.close()
+    monkeypatch.setattr(_inventory, "BUSY_TIMEOUT", 0.3)
+    holder = sqlite3.connect(ca.inventory_path, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        with pytest.raises(EzmtlsError, match="locked"):
+            CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
+
+
+def test_a_read_only_inventory_is_reported_not_moved_aside(ca: CertificateAuthority):
+    import stat
+
+    from ezmtls.errors import EzmtlsError
+
+    ca.issue_client("alice")
+    ca.close()
+    ca.inventory_path.chmod(stat.S_IREAD)
+    try:
+        with pytest.raises(EzmtlsError, match="read-only|readonly|write"):
+            CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS)
+    finally:
+        ca.inventory_path.chmod(stat.S_IREAD | stat.S_IWRITE)
+    assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert [c.name for c in reopened.list()] == ["alice"]
+
+
+def _crl_lists(ca: CertificateAuthority, serial: int) -> bool:
+    crl = x509.load_pem_x509_crl(ca.ca_crl_path.read_bytes())
+    return crl.get_revoked_certificate_by_serial_number(serial) is not None
+
+
+def test_an_unreadable_certificate_file_is_skipped_and_the_rest_rebuilt_in_one_go(
+    ca: CertificateAuthority,
+):
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.issue_client("bob")
+    zed = ca.issue_client("zed")
+    ca.revoke("zed")
+    ca.close()
+    (ca.home / "issued" / "bob" / "cert.pem").write_text("damaged")
+    ca.inventory_path.unlink()
+
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert reopened.inventory_rebuilt
+        assert {(c.name, c.revoked) for c in reopened.list()} == {("alice", True), ("zed", True)}
+        reopened.crl()
+        assert _crl_lists(reopened, alice.serial) and _crl_lists(reopened, zed.serial)
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as again:
+        assert not again.inventory_rebuilt  # the rebuild finished: nothing left half done
+
+
+@pytest.mark.parametrize("damage", ["zero-bytes", "no-tables", "rebuild-never-finished"])
+def test_an_inventory_without_its_completion_mark_is_rebuilt(ca: CertificateAuthority, damage: str):
+    import sqlite3
+
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.close()
+    if damage == "zero-bytes":
+        ca.inventory_path.write_bytes(b"")
+    elif damage == "no-tables":
+        ca.inventory_path.unlink()
+        sqlite3.connect(ca.inventory_path).close()  # a valid, empty SQLite file
+    else:
+        with sqlite3.connect(ca.inventory_path) as conn:
+            conn.execute("DELETE FROM certificates")
+            conn.execute("DELETE FROM meta WHERE key = 'complete'")
+        conn.close()
+
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert reopened.inventory_rebuilt
+        assert reopened.get("alice").revoked
+        reopened.crl()
+        assert _crl_lists(reopened, alice.serial)
+
+
+def test_a_new_crl_keeps_revocations_the_inventory_has_lost(ca: CertificateAuthority):
+    import sqlite3
+
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.close()
+    with sqlite3.connect(ca.inventory_path) as conn:
+        conn.execute("UPDATE certificates SET revoked_at = NULL, reason = NULL")
+    conn.close()
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        reopened.crl()
+        assert _crl_lists(reopened, alice.serial)  # revocation is never undone by a CRL
