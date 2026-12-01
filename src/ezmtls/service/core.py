@@ -11,7 +11,7 @@ import datetime as dt
 import functools
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,6 +61,8 @@ class CRLHealth:
     last_published: dt.datetime | None = None
     last_error: str | None = None
     consecutive_failures: int = 0
+    listener_errors: dict[str, str] = field(default_factory=lambda: {})
+    """Listeners whose TLS context could not be reloaded (they keep the previous one)."""
 
 
 @dataclass
@@ -69,7 +71,7 @@ class CAService:
 
     config: ServiceConfig
     crl: CRLHealth = field(default_factory=CRLHealth)
-    _listeners: list[Callable[[], None]] = field(default_factory=lambda: [])
+    _listeners: list["_Listener"] = field(default_factory=lambda: [])
     _executor: ThreadPoolExecutor = field(
         default_factory=lambda: ThreadPoolExecutor(max_workers=1, thread_name_prefix="ezmtls-ca")
     )
@@ -105,9 +107,22 @@ class CAService:
             raise EzmtlsError("the CA service is not running")
         return self._ca
 
-    def on_crl_change(self, callback: Callable[[], None]) -> None:
-        """Call `callback` (in the event loop) after a new CRL is published."""
-        self._listeners.append(callback)
+    def add_listener(self, name: str, reload: Callable[[], None], files: Sequence[Path]) -> None:
+        """Call `reload` (in the event loop) after a new CRL is published and whenever one of
+        `files` (the listener's certificate and key) changes; failures show in /health."""
+        listener = _Listener(name, reload, tuple(files))
+        listener.mtimes = listener.current_mtimes()
+        self._listeners.append(listener)
+
+    def _reload(self, listener: "_Listener") -> None:
+        try:
+            listener.reload()
+        except Exception as exc:
+            # The listener keeps serving its previous context; say so loudly, and in /health.
+            self.crl.listener_errors[listener.name] = f"{type(exc).__name__}: {exc}"
+            log.exception("could not reload the %s listener's TLS context", listener.name)
+        else:
+            self.crl.listener_errors.pop(listener.name, None)
 
     async def _run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         loop = asyncio.get_running_loop()
@@ -176,12 +191,8 @@ class CAService:
     def _crl_published(self) -> None:
         with contextlib.suppress(OSError):
             self._crl_mtime = self.ca.ca_crl_path.stat().st_mtime_ns
-        for callback in self._listeners:
-            try:
-                callback()
-            except Exception:
-                # A listener that cannot reload keeps serving its previous context; say so loudly.
-                log.exception("could not apply the new CRL to a listener")
+        for listener in self._listeners:
+            self._reload(listener)
 
     async def crl_loop(self) -> None:
         """Keep the CRL fresh. Errors are recorded (and shown by /health) and retried; anything
@@ -209,6 +220,11 @@ class CAService:
                 if self._crl_mtime_now() != self._crl_mtime:
                     await self._read_expiry()
                     self._crl_published()
+                for listener in self._listeners:
+                    mtimes = listener.current_mtimes()
+                    if mtimes != listener.mtimes:  # its certificate was renewed (the CLI)
+                        listener.mtimes = mtimes
+                        self._reload(listener)
             except (OSError, ValueError, EzmtlsError, sqlite3.OperationalError) as exc:
                 # Temporary (disk, a locked inventory, a damaged file): shown in /health, retried.
                 self.crl.last_error = f"{type(exc).__name__}: {exc}"
@@ -228,6 +244,7 @@ class CAService:
             else None,
             "crl_last_error": self.crl.last_error,
             "root_crl_next_update": root.isoformat() if root else None,
+            "listener_errors": dict(self.crl.listener_errors),
         }
         if root is not None and root - now < ROOT_CRL_WARNING:
             body["root_crl_hint"] = (
@@ -240,6 +257,23 @@ class CAService:
         if root is not None and root - now < dt.timedelta(days=1):
             body["status"] = "failing"
             return 503, body
-        if self.crl.last_error or "root_crl_hint" in body:
+        if self.crl.last_error or "root_crl_hint" in body or self.crl.listener_errors:
             body["status"] = "degraded"
         return 200, body
+
+
+@dataclass
+class _Listener:
+    name: str
+    reload: Callable[[], None]
+    files: tuple[Path, ...]
+    mtimes: tuple[int, ...] = ()
+
+    def current_mtimes(self) -> tuple[int, ...]:
+        result: list[int] = []
+        for path in self.files:
+            try:
+                result.append(path.stat().st_mtime_ns)
+            except OSError:
+                result.append(0)
+        return tuple(result)

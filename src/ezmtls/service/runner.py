@@ -22,6 +22,7 @@ import ssl
 import threading
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import FrameType
 from typing import Any
 
@@ -111,6 +112,8 @@ class Listener:
     port: int
     app: Starlette
     tls: ReloadableServerContext | None = None
+    files: tuple[Path, ...] = ()
+    """The certificate and key files the TLS context reloads when they change."""
 
 
 def bind(host: str, port: int) -> socket.socket:
@@ -188,9 +191,9 @@ class ServiceRunner:
         await service.start()
         try:
             listeners = await self._listeners(service)
-            for listener in listeners.values():
+            for name, listener in listeners.items():
                 if listener.tls is not None:
-                    service.on_crl_change(listener.tls.reload)
+                    service.add_listener(name, listener.tls.reload, listener.files)
                 config = _uvicorn_config(listener, self.graceful_timeout, self.head_timeout)
                 self._servers.append(_Server(config))
             crl_task = asyncio.create_task(service.crl_loop(), name="crl-refresh")
@@ -240,7 +243,8 @@ class ServiceRunner:
                 require_client_cert=False,  # CA certs and CRLs are fetched without one
             )
             app = create_public_app(service, identity_from_tls)
-            result["public"] = Listener(*self.public, app=app, tls=tls)
+            files = (cert.fullchain_path, cert.key_path)
+            result["public"] = Listener(*self.public, app=app, tls=tls, files=files)
         else:
             chain = ca.home / "intermediate" / "chain.pem"
             if self.config.proxy_secret is None:
@@ -259,7 +263,9 @@ class ServiceRunner:
             tls = ReloadableServerContext(
                 cert.fullchain_path, cert.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path
             )
-            result["admin"] = Listener(*self.admin, app=create_admin_app(service), tls=tls)
+            files = (cert.fullchain_path, cert.key_path)
+            app = create_admin_app(service)
+            result["admin"] = Listener(*self.admin, app=app, tls=tls, files=files)
         return result
 
     async def _announce_when_started(self) -> None:
