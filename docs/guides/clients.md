@@ -74,6 +74,37 @@ A `.p12` file works too. Python's `ssl` module can only load keys from files, so
 written to a private temporary file, re-encrypted with a random one-time password (never in the clear),
 and deleted at once.
 
+## Refusing revoked servers (CRLs)
+
+Servers check clients against the CA's CRLs; clients can check servers too. Keep a fresh copy of the
+CRLs on the client and give it to the context:
+
+```python
+from ezmtls.crl import CRLCache
+
+crls = CRLCache("https://ca.internal:8443", ca="ca.crt", path="crl-bundle.pem")
+crls.refresh_if_due()  # at start, and now and then (hourly is plenty)
+ctx = crls.context("device.pem")  # refuses a server whose certificate was revoked
+```
+
+- A fetched CRL replaces the cache only if your CA signed it and it is not older than the cached one (a
+  replayed old CRL would un-revoke a server). Otherwise the cache is kept and a warning is logged.
+- `refresh_if_due()` fetches once half the CRLs' lifetime has passed (30-day CRLs: every 15 days at
+  the most), and never raises: a CA service that is down does not stop the client while the cache
+  is valid.
+- **When the cached CRLs expire** (the CA service down for too long), `on_stale` decides:
+  `"fail"` (the default) refuses to make a context; `"allow"` makes one without the revocation check
+  and logs a warning every time. Choose availability or certainty for your case.
+- Without the cache: `client_context(..., crl="crl-bundle.pem")` takes any CRL file; an expired one makes
+  every handshake fail.
+
+From the command line (a cron job, for example):
+
+```
+ezmtls crl fetch https://ca.internal:8443 --ca ca.crt --out crl-bundle.pem --if-due
+ezmtls connect https://api.internal:8443/ --cert device.pem --ca ca.crt --crl crl-bundle.pem
+```
+
 ## Checking clients in a Python server
 
 ```python

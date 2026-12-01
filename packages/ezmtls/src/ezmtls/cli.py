@@ -12,7 +12,10 @@ TOKEN_ENV = "EZMTLS_EST_TOKEN"  # noqa: S105 (a variable name)
 
 
 class _MainGroup(SectionedGroup):
-    sections = (("Clients", ("connect",)), ("Certificates from a CA (EST)", ("est",)))
+    sections = (
+        ("Clients", ("connect", "crl")),
+        ("Certificates from a CA (EST)", ("est",)),
+    )
 
 
 @click.group(
@@ -53,6 +56,11 @@ def main() -> None:
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="The CA certificate to trust (with ezcerts: public/ca.crt in the CA folder).",
 )
+@click.option(
+    "--crl",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="CRL bundle: refuse a revoked server (`ezmtls crl fetch` keeps one fresh).",
+)
 @click.option("--server-name", help="Name to verify the server against (default: the target host).")
 @click.option(
     "--timeout",
@@ -73,6 +81,7 @@ def connect(
     cert: Path,
     key: Path | None,
     ca: Path,
+    crl: Path | None,
     server_name: str | None,
     timeout: float,
     max_body: int,
@@ -88,7 +97,7 @@ def connect(
     from ezmtls.tls import client_context
 
     ctx = with_key_passphrase(
-        lambda passphrase: client_context(cert, key, ca=ca, key_passphrase=passphrase),
+        lambda passphrase: client_context(cert, key, ca=ca, crl=crl, key_passphrase=passphrase),
         f"Passphrase for {key or cert}",
     )
     result = probe(target, ctx, server_name=server_name, timeout=timeout)
@@ -225,3 +234,39 @@ def est_renew(url: str, cert: Path, key: Path | None, ca: Path, same_key: bool) 
     renewed = with_key_passphrase(renew, f"Passphrase for {key or cert}")
     renewed.save(cert, key, key_passphrase=used[-1])
     _report(renewed, [cert, *([key] if key else [])])
+
+
+# ----- CRLs --------------------------------------------------------------------------------------
+
+
+@main.group(cls=Group)
+def crl() -> None:
+    """Keep the CA's CRLs on this machine, to refuse revoked servers."""
+
+
+@crl.command("fetch")
+@click.argument("url")
+@_CA_OPTION
+@click.option(
+    "--out",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="The cached CRL bundle (use it with --crl, or CRLCache in Python).",
+)
+@click.option(
+    "--if-due", is_flag=True, help="Only when half the cached CRLs' lifetime has passed (cron)."
+)
+def crl_fetch(url: str, ca: Path, out: Path, if_due: bool) -> None:
+    """Fetch the CRLs from the CA service at URL (https://host[:port]) into --out.
+
+    They must be signed by the CA in --ca and not older than the cached ones; otherwise the cache
+    is kept and the command fails.
+    """
+    from ezmtls.crl import CRLCache
+
+    cache = CRLCache(url, ca=ca, path=out)
+    if if_due and not cache.due():
+        click.echo(f"{out} is fresh until {cache.next_update():%Y-%m-%d %H:%M} UTC; not due")
+        return
+    cache.refresh()
+    click.echo(f"wrote {out} (next update {cache.next_update():%Y-%m-%d %H:%M} UTC)")

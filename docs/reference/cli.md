@@ -375,6 +375,7 @@ Options:
 
 Clients:
   connect  Test a TLS endpoint with a client certificate.
+  crl      Keep the CA's CRLs on this machine, to refuse revoked servers.
 
 Certificates from a CA (EST):
   est      Get and renew certificates from an EST server (RFC 7030), such...
@@ -409,6 +410,8 @@ Options:
   --key FILE                Private key file.
   --ca FILE                 The CA certificate to trust (with ezcerts:
                             public/ca.crt in the CA folder).  [required]
+  --crl FILE                CRL bundle: refuse a revoked server (`ezmtls crl
+                            fetch` keeps one fresh).
   --server-name TEXT        Name to verify the server against (default: the
                             target host).
   --timeout FLOAT RANGE     Seconds to wait for the connection, the handshake
@@ -416,6 +419,39 @@ Options:
   --max-body INTEGER RANGE  Bytes of the response to print (0: none).  [default:
                             2048; x>=0]
   --help                    Show this message and exit.
+```
+
+#### `ezmtls crl`
+
+```text
+Usage: ezmtls crl [OPTIONS] COMMAND [ARGS]...
+
+  Keep the CA's CRLs on this machine, to refuse revoked servers.
+
+Options:
+  --help  Show this message and exit.
+
+Commands:
+  fetch  Fetch the CRLs from the CA service at URL (https://host[:port])...
+```
+
+#### `ezmtls crl fetch`
+
+```text
+Usage: ezmtls crl fetch [OPTIONS] URL
+
+  Fetch the CRLs from the CA service at URL (https://host[:port]) into --out.
+
+  They must be signed by the CA in --ca and not older than the cached ones;
+  otherwise the cache is kept and the command fails.
+
+Options:
+  --ca FILE   The CA certificate to trust (with ezcerts: public/ca.crt).
+              [required]
+  --out FILE  The cached CRL bundle (use it with --crl, or CRLCache in Python).
+              [required]
+  --if-due    Only when half the cached CRLs' lifetime has passed (cron).
+  --help      Show this message and exit.
 ```
 
 ### Certificates from a CA (EST)
