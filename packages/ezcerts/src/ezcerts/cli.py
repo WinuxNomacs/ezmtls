@@ -424,6 +424,13 @@ def export(ctx: click.Context, name: str, fmt: str, out: Path, encrypt: bool, fo
     )
     atomic_write(out, data, private=True)
     click.echo(f"Wrote {out}")
+    stored = ca.get(name).key_path
+    if export_pass is None and stored.is_file() and b"ENCRYPTED" in stored.read_bytes():
+        click.echo(
+            f"warning: the stored key of {name!r} is encrypted, but {out} holds it unencrypted"
+            " (use --encrypt to protect the exported file)",
+            err=True,
+        )
 
 
 @main.group(cls=_Group)
@@ -467,6 +474,8 @@ def token_create(
 
 
 def _read_secret_file(path: Path) -> str:
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        click.echo(f"warning: {path} is readable by others: chmod 600 {path}", err=True)
     value = path.read_text(encoding="utf-8").strip()
     if not value:
         raise click.UsageError(f"{path} is empty")
@@ -484,7 +493,8 @@ def _service_passphrase(passphrase_file: Path | None) -> str:
 @click.option(
     "--tls-cert",
     help="Serve mTLS directly with this server certificate (development; default: plain HTTP"
-    " behind nginx, client identity from its headers).",
+    " behind nginx, client identity from its headers). An encrypted key's passphrase comes from"
+    " EZMTLS_KEY_PASSPHRASE, or is prompted for.",
 )
 @click.option(
     "--trusted-proxy",
@@ -581,12 +591,25 @@ def serve(
         trusted_proxies=trusted_proxies or ServiceConfig.trusted_proxies,
         proxy_secret=_read_secret_file(proxy_secret_file) if proxy_secret_file else None,
     )
+    encrypted = [
+        name
+        for name in (tls_cert, admin_cert)
+        if name is not None
+        and (key_file := config.home / "issued" / name / "key.pem").is_file()
+        and b"ENCRYPTED" in key_file.read_bytes()
+    ]
+    key_passphrase = (
+        _passphrase(KEY_ENV, f"Passphrase for the key of {', '.join(encrypted)}")
+        if encrypted
+        else None
+    )
     runner = ServiceRunner(
         config,
         public=public,
         public_tls_cert=tls_cert,
         admin=admin,
         admin_cert=admin_cert,
+        tls_key_passphrase=key_passphrase,
     )
     code = asyncio.run(runner.run())
     if runner.ca_work_abandoned:

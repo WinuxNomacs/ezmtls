@@ -1000,7 +1000,7 @@ A certificate the CA issued, as recorded in its inventory.
 def expired(at: dt.datetime | None = None) -> bool
 ```
 
-Whether it is past its expiry, now or at `at`.
+Whether it is past its expiry, now or at `at` (a timezone-aware datetime).
 
 ### `Profile`
 

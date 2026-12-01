@@ -27,7 +27,7 @@ import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from cryptography import x509
 from starlette.applications import Starlette
@@ -38,7 +38,14 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ezcerts.ca import IssuedCertificate, Profile, RevocationReason, parse_profile
+from ezcerts.ca import (
+    DEFAULT_CLIENT_DAYS,
+    DEFAULT_SERVER_DAYS,
+    IssuedCertificate,
+    Profile,
+    RevocationReason,
+    parse_profile,
+)
 from ezcerts.errors import (
     CABusyError,
     CAExistsError,
@@ -219,9 +226,37 @@ async def _json(request: Request, service: CAService) -> dict[str, Any]:
     return cast(dict[str, Any], data)
 
 
-def _cert_response(issued: IssuedCertificate, status: int = 201) -> Response:
+class _Issued(NamedTuple):
+    """A certificate the CA just issued, with its files as read right after issuing."""
+
+    record: IssuedCertificate
+    fullchain: bytes
+    cert: bytes
+    key: bytes | None
+
+
+async def _issue(
+    service: CAService, operation: Callable[..., IssuedCertificate], *args: Any, **kwargs: Any
+) -> _Issued:
+    """Run a CA operation and read its files in the same CA-thread call, holding the CA folder's
+    lock: another process (the CLI renewing the same name) cannot replace them in between, so the
+    answer always carries the certificate that was issued."""
+
+    def work() -> _Issued:
+        with service.ca.locked():
+            issued = operation(*args, **kwargs)
+            key = read_bytes(issued.key_path) if issued.key_path.is_file() else None
+            return _Issued(
+                issued, read_bytes(issued.fullchain_path), read_bytes(issued.cert_path), key
+            )
+
+    return await service.call(work)
+
+
+def _cert_response(got: _Issued, status: int = 201) -> Response:
+    issued = got.record
     return Response(
-        issued.fullchain_path.read_bytes(),
+        got.fullchain,
         status,
         media_type=PEM,
         headers={"X-Certificate-Serial": f"{issued.serial:x}", "X-Certificate-Name": issued.name},
@@ -274,14 +309,15 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
         if scheme.lower() != "bearer" or not token.strip():
             raise HTTPException(401, "send the enrollment token as: Authorization: Bearer <token>")
         csr = await _body(request, service)
-        issued = await service.call(service.ca.enroll, token.strip(), csr)
-        log.info("enrolled %s certificate %r", issued.profile.value, issued.name)
-        return _cert_response(issued)
+        got = await _issue(service, service.ca.enroll, token.strip(), csr)
+        log.info("enrolled %s certificate %r", got.record.profile.value, got.record.name)
+        return _cert_response(got)
 
     async def renew(request: Request) -> Response:
         who = identity(request)
         csr = await _body(request, service)
-        issued = await service.call(
+        got = await _issue(
+            service,
             service.ca.renew_with_csr,
             who.serial,
             csr,
@@ -290,8 +326,9 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
             revoke_old=service.config.revoke_on_renew,
             allow_same_key=service.config.allow_same_key_renewal,
         )
+        issued = got.record
         log.info("renewed certificate %r (serial %x -> %x)", issued.name, who.serial, issued.serial)
-        return _cert_response(issued)
+        return _cert_response(got)
 
     async def whoami(request: Request) -> Response:
         who = identity(request)
@@ -330,11 +367,11 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
                         headers=challenge,
                     )  # fmt: skip
                 user, token = credentials
-                issued = await service.call(service.ca.enroll, token, csr, name=user)
+                got = await _issue(service, service.ca.enroll, token, csr, name=user)
             elif op == "simplereenroll":
                 who = identity(request)
-                issued = await service.call(
-                    service.ca.renew_with_csr, who.serial, csr,
+                got = await _issue(
+                    service, service.ca.renew_with_csr, who.serial, csr,
                     fingerprint_sha256=who.fingerprint_sha256,
                     window_days=service.config.renew_window_days,
                     revoke_old=service.config.revoke_on_renew,
@@ -342,22 +379,24 @@ def create_public_app(service: CAService, identity: IdentitySource) -> Starlette
                 )  # fmt: skip
             elif credentials is not None:  # serverkeygen, first enrollment
                 user, token = credentials
-                issued = await service.call(service.ca.enroll_with_server_key, token, name=user)
+                got = await _issue(service, service.ca.enroll_with_server_key, token, name=user)
             else:  # serverkeygen, a new key for a current certificate
                 who = identity(request)
-                issued = await service.call(
-                    service.ca.renew_with_server_key, who.serial,
+                got = await _issue(
+                    service, service.ca.renew_with_server_key, who.serial,
                     fingerprint_sha256=who.fingerprint_sha256,
                     window_days=service.config.renew_window_days,
                     revoke_old=service.config.revoke_on_renew,
                 )  # fmt: skip
         except TokenRejectedError as exc:
             raise HTTPException(401, str(exc), headers=challenge) from exc
-        cert = x509.load_pem_x509_certificate(await asyncio.to_thread(read_bytes, issued.cert_path))
-        log.info("EST %s: %s certificate %r", op, issued.profile.value, issued.name)
+        cert = x509.load_pem_x509_certificate(got.cert)
+        log.info("EST %s: %s certificate %r", op, got.record.profile.value, got.record.name)
         if op != "serverkeygen":
             return Response(est.certs_only([cert]), media_type=est.CERTS_ONLY, headers=base64_body)
-        key = _x509.load_key(await asyncio.to_thread(read_bytes, issued.key_path), None, "new key")
+        if got.key is None:
+            raise HTTPException(500, "the new key was not stored")
+        key = _x509.load_key(got.key, None, "new key")
         body, content_type = est.server_key_response(key, cert)
         return Response(body, media_type=content_type)
 
@@ -411,20 +450,22 @@ def create_admin_app(service: CAService) -> Starlette:
         csr = _field(data, "csr", str, default=None)
         ca = service.ca
         if csr is not None:
-            issued = await service.call(ca.sign_csr, name, csr.encode(), profile, days=days)
-            body: dict[str, Any] = {}
+            got = await _issue(service, ca.sign_csr, name, csr.encode(), profile, days=days)
+        elif profile is Profile.SERVER:
+            lifetime = DEFAULT_SERVER_DAYS if days is None else days
+            got = await _issue(
+                service, ca.issue_server, name, [str(s) for s in sans], days=lifetime
+            )
         else:
-            if profile is Profile.SERVER:
-                issued = await service.call(
-                    ca.issue_server, name, [str(s) for s in sans], days=days or 90
-                )
-            else:
-                issued = await service.call(
-                    ca.issue_client, name, sans=[str(s) for s in sans], days=days or 30
-                )
-            body = {"private_key": issued.key_path.read_text()}
+            lifetime = DEFAULT_CLIENT_DAYS if days is None else days
+            got = await _issue(
+                service, ca.issue_client, name, sans=[str(s) for s in sans], days=lifetime
+            )
+        body: dict[str, Any] = (
+            {} if csr is not None or got.key is None else {"private_key": got.key.decode()}
+        )
         log.info("admin %s issued %s certificate %r", who.name, profile.value, name)
-        body.update(_issued_json(issued), certificate=issued.fullchain_path.read_text())
+        body.update(_issued_json(got.record), certificate=got.fullchain.decode())
         return JSONResponse(body, 201)
 
     async def revoke(request: Request) -> Response:
@@ -445,17 +486,16 @@ def create_admin_app(service: CAService) -> Starlette:
         who = require_admin(request)
         data = await _json(request, service)
         name = request.path_params["name"]
-        issued = await service.call(
+        got = await _issue(
+            service,
             service.ca.renew,
             name,
             days=_field(data, "days", int, default=None),
             revoke_old=bool(_field(data, "revoke_old", bool, default=False)),
         )
         log.info("admin %s renewed %r", who.name, name)
-        body = _issued_json(issued)
-        body.update(
-            certificate=issued.fullchain_path.read_text(), private_key=issued.key_path.read_text()
-        )
+        body = _issued_json(got.record)
+        body.update(certificate=got.fullchain.decode(), private_key=(got.key or b"").decode())
         return JSONResponse(body)
 
     async def create_token(request: Request) -> Response:

@@ -902,7 +902,27 @@ name too) and R2-13, R2-17, R2-18.
   uv pinned to 0.12.3 with setup-uv's bundled checksum; `uv_build==0.12.3`. actionlint 1.7.12 clean. The
   environment protection rules are the user's GitHub steps (listed under "Release 0.1.0").
 
-Still open from earlier phases (lows and notes): R2-11 (a leaf can outlive its intermediate), R2-14 (`%`
+Lows fixed before 1.0 (2026-12-01, the user's choice of all three groups; each with a test failing on
+the old code):
+- CA correctness: R2-11 (leaves capped to the intermediate's expiry), R3-20 (`days=0` refused in
+  renew/create_token), R3-22 (`open()` records current certificates the inventory lacks), R3-23
+  (revocation keeps the published CRL's lifetime), R4-12 (whole days; `expired()` needs an aware
+  datetime). Tests: `tests/test_ca_edges.py`.
+- Deployment: R2-14 (`%%` in systemd units), R2-15 (root key hidden only when present), R2-16 (watcher
+  retries failed reloads, restarts itself, heartbeat and nginx healthcheck), R2-23 (X-Forwarded-For is
+  the client address, `https://` upstreams verified against the CA, export warns about a cleartext
+  copy of an encrypted key, passphrase file permission warning, CA folder 0700; the rest documented).
+  Tests: `tests/test_deploy_edges.py`.
+- CA service: R3-19 (TLS certificate keys may be encrypted: `ServiceRunner(tls_key_passphrase=)`,
+  `serve` prompts), R3-24 (a failed start releases ports and the CA thread), R3-27 (answers carry the
+  files read with the operation, under the CA lock); R2-20 was already closed (token before any CSR
+  work). Tests: `tests/test_service_edges.py`.
+- Also closed along the way: R2-19 (token released on failure), R2-25 (nginx session resumption off).
+Not changed (notes): R2-21 (`connect` prints server bytes raw), R2-22 (no way to revoke the
+intermediate), R3-29 (behaviour notes), and from R2-23: the Dockerfile installs without hashes,
+`server_context(crl=None)` checks no revocation (documented), passphrases are not Unicode-normalised.
+
+Previously open list (before the fixes above): R2-11 (a leaf can outlive its intermediate), R2-14 (`%`
 in systemd units), R2-15 (empty `root/ca.key` created by the compose overmount), R2-16 (CRL watcher
 retries and supervision), R2-19/20/21/22/23/25; R3-19
 (encrypted server keys for `echo`/`serve`), R3-20 rest (`days=0` silently replaced in `renew`), R3-22

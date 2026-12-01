@@ -149,6 +149,8 @@ class ServiceRunner:
     """Name of a server certificate in the CA: the public listener serves mTLS itself (dev)."""
     admin: tuple[str, int] | None = None
     admin_cert: str | None = None
+    tls_key_passphrase: str | None = None
+    """Passphrase of the TLS certificates' keys (public and admin), when they are encrypted."""
     graceful_timeout: float = 10.0
     head_timeout: float = 10.0
     stop_timeout: float = 10.0
@@ -196,12 +198,18 @@ class ServiceRunner:
             if self.admin_cert is None:
                 raise EzcertsError("the admin listener needs a server certificate (admin_cert)")
         sockets = {"public": bind(*self.public)}
-        if self.admin is not None:
-            sockets["admin"] = bind(*self.admin)
-        self.ports = {k: s.getsockname()[1] for k, s in sockets.items()}
-
         service = CAService(self.config)
-        await service.start()
+        try:
+            if self.admin is not None:
+                sockets["admin"] = bind(*self.admin)
+            self.ports = {k: s.getsockname()[1] for k, s in sockets.items()}
+            await service.start()
+        except BaseException:
+            # A failed start (a wrong passphrase, a port in use) leaves nothing behind.
+            await service.stop()
+            for s in sockets.values():
+                s.close()
+            raise
         try:
             listeners = await self._listeners(service)
             for name, listener in listeners.items():
@@ -255,6 +263,7 @@ class ServiceRunner:
                 cert.key_path,
                 ca=ca.root_cert_path,
                 crl=ca.crl_bundle_path,
+                key_passphrase=self.tls_key_passphrase,
                 require_client_cert=False,  # CA certs and CRLs are fetched without one
             )
             app = create_public_app(service, identity_from_tls)
@@ -276,7 +285,11 @@ class ServiceRunner:
         if self.admin is not None and self.admin_cert is not None:
             cert = await service.call(ca.get, self.admin_cert)
             tls = ReloadableServerContext(
-                cert.fullchain_path, cert.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path
+                cert.fullchain_path,
+                cert.key_path,
+                ca=ca.root_cert_path,
+                crl=ca.crl_bundle_path,
+                key_passphrase=self.tls_key_passphrase,
             )
             files = (cert.fullchain_path, cert.key_path)
             app = create_admin_app(service)

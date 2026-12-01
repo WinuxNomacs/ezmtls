@@ -58,8 +58,9 @@ The folder writes its own `.gitignore`, so it is never committed by accident.
 - **Roles are strict:** a server certificate cannot be used as a client and vice versa.
 - **Client identity:** every client certificate carries `urn:ezmtls:client:<name>` as a Subject
   Alternative Name, so your server has a stable identity to read.
-- **Lifetimes:** defaults are short (servers 90 days, clients 30 days); `--days` sets any lifetime you
-  want.
+- **Lifetimes:** defaults are short (servers 90 days, clients 30 days); `--days` sets any whole number of
+  days, but a certificate never outlives the intermediate that signs it: a longer one ends with the
+  intermediate.
 - **Renewal:** `renew` issues a new key with the same names; the old certificate stays valid until it
   expires unless you pass `--revoke-old`.
 - **Keys the requester keeps:** `sign-csr` issues a certificate for a certificate signing request, so the
@@ -75,7 +76,8 @@ Servers that check revocation (nginx with `ssl_crl`, `server_context(crl=...)`) 
 once a CRL is past its expiry, so CRLs must be republished on a schedule:
 
 - `ezcerts crl` refreshes the intermediate CRL (valid 30 days by default). Run it from cron or a scheduled
-  task well inside that window, or let the [CA service](service.md) do it.
+  task well inside that window, or let the [CA service](service.md) do it. A revocation republishes it
+  at once, keeping the lifetime of the CRL already published (the service's `--crl-days`, say).
 - `ezcerts crl --with-root` also refreshes the root CRL (valid a year), which needs the root passphrase.
 - **CRL URL:** `init --crl-url http://ca.internal` makes every certificate name where its CRL is
   published (`/crl.pem` for leaves, `/root-crl.pem` for the intermediate), so verifiers that fetch CRLs

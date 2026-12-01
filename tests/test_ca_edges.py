@@ -1,0 +1,74 @@
+"""CA edge cases from the review's remaining lows (R2-11, R3-20, R3-22, R3-23, R4-12)."""
+
+import datetime as dt
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from helpers import CA_PASS
+
+from ezcerts import CertificateAuthority
+from ezcerts._inventory import Inventory
+from ezcerts.errors import EzcertsError
+
+
+def test_a_certificate_never_outlives_the_intermediate_that_signed_it(ca: CertificateAuthority):
+    long = ca.issue_client("long", days=100_000)  # far past the intermediate's 5 years
+    assert long.not_after <= ca.ca_cert.not_valid_after_utc
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_zero_or_negative_days_are_refused_not_replaced_by_a_default(
+    ca: CertificateAuthority, days: int
+):
+    ca.issue_client("alice")
+    with pytest.raises(EzcertsError, match="at least 1 day"):
+        ca.renew("alice", days=days)
+    with pytest.raises(EzcertsError, match="at least 1 day"):
+        ca.create_token("bob", "client", days=days)
+
+
+def test_fractional_days_are_refused(ca: CertificateAuthority):
+    with pytest.raises(EzcertsError, match="whole number of days"):
+        ca.issue_client("alice", days=1.5)  # type: ignore[arg-type]
+
+
+def test_expired_with_a_naive_datetime_says_what_is_wrong(ca: CertificateAuthority):
+    alice = ca.issue_client("alice")
+    with pytest.raises(ValueError, match="timezone"):
+        alice.expired(dt.datetime(2030, 1, 1))  # noqa: DTZ001 (the point of the test)
+    assert alice.expired(dt.datetime(2100, 1, 1, tzinfo=dt.UTC))
+
+
+def test_a_renewal_interrupted_before_the_inventory_is_recorded_on_the_next_open(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    ca.issue_client("alice")
+    real_add = Inventory.add
+
+    def crash(self: Inventory, **kwargs: object) -> None:
+        raise OSError("power cut")
+
+    monkeypatch.setattr(Inventory, "add", crash)
+    with pytest.raises(OSError):
+        ca.renew("alice")
+    monkeypatch.setattr(Inventory, "add", real_add)
+    on_disk = x509.load_pem_x509_certificate(
+        (ca.home / "issued" / "alice" / "cert.pem").read_bytes()
+    )
+    home: Path = ca.home
+    ca.close()
+    with CertificateAuthority.open(home, ca_passphrase=CA_PASS) as reopened:
+        assert reopened.get("alice").serial == on_disk.serial_number  # known now
+        reopened.revoke("alice")  # and so it can be revoked
+        assert reopened.get("alice").revoked
+
+
+def test_revoking_keeps_the_crl_lifetime_already_in_use(ca: CertificateAuthority):
+    ca.crl(days=7)
+    ca.issue_client("alice")
+    ca.revoke("alice")
+    crl = x509.load_pem_x509_crl(ca.ca_crl_path.read_bytes())
+    assert crl.next_update_utc is not None
+    lifetime = crl.next_update_utc - crl.last_update_utc
+    assert dt.timedelta(days=6, hours=23) < lifetime < dt.timedelta(days=7, hours=1)

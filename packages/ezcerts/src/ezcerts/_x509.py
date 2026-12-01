@@ -116,7 +116,9 @@ def issuer_key(
 
 
 def check_lifetime(days: int) -> None:
-    """Refuse a certificate lifetime that would end after year 9999 (or overflow)."""
+    """Refuse a lifetime that is not a whole number of days, or would end after year 9999."""
+    if type(days) is not int:  # bool, float and Decimal are not whole days
+        raise EzcertsError(f"a lifetime is a whole number of days, not {days!r}")
     try:
         end = now() + dt.timedelta(days=days)
     except OverflowError:
@@ -158,10 +160,15 @@ def _builder(
     public_key: CertificatePublicKeyTypes,
     days: int,
     at: dt.datetime,
+    latest: dt.datetime | None = None,
 ) -> x509.CertificateBuilder:
+    """`latest`: the issuer's own expiry; a certificate never outlives the CA that signed it."""
+    check_lifetime(days)
     if days < 1:
         raise EzcertsError("a certificate must be valid for at least 1 day")
-    check_lifetime(days)
+    not_after = at + dt.timedelta(days=days)
+    if latest is not None and not_after > latest:
+        not_after = latest
     return (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -169,7 +176,7 @@ def _builder(
         .public_key(public_key)
         .serial_number(x509.random_serial_number())
         .not_valid_before(at - CLOCK_SKEW)
-        .not_valid_after(at + dt.timedelta(days=days))
+        .not_valid_after(not_after)
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(public_key), critical=False)
     )
 
@@ -340,7 +347,14 @@ def build_leaf(
         else ExtendedKeyUsageOID.CLIENT_AUTH
     )
     builder = (
-        _builder(_name(common_name, None), ca_cert.subject, public_key, days, at)
+        _builder(
+            _name(common_name, None),
+            ca_cert.subject,
+            public_key,
+            days,
+            at,
+            latest=ca_cert.not_valid_after_utc,
+        )
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(_leaf_key_usage(), critical=True)
         .add_extension(x509.ExtendedKeyUsage([usage]), critical=False)

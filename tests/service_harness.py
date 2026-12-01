@@ -18,6 +18,7 @@ def make_runner(
     public_tls_cert: str | None = None,
     admin_cert: str | None = None,
     head_timeout: float = 10.0,
+    tls_key_passphrase: str | None = None,
     **config: object,
 ) -> ServiceRunner:
     settings: dict[str, object] = {
@@ -35,6 +36,7 @@ def make_runner(
         admin_cert=admin_cert,
         graceful_timeout=2,
         head_timeout=head_timeout,
+        tls_key_passphrase=tls_key_passphrase,
     )
 
 

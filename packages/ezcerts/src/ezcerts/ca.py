@@ -26,6 +26,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import os
 import re
 import secrets
 from collections.abc import Callable, Iterable, Sequence
@@ -165,7 +166,9 @@ class IssuedCertificate:
         return self.revoked_at is not None
 
     def expired(self, at: dt.datetime | None = None) -> bool:
-        """Whether it is past its expiry, now or at `at`."""
+        """Whether it is past its expiry, now or at `at` (a timezone-aware datetime)."""
+        if at is not None and at.utcoffset() is None:
+            raise ValueError("give a timezone-aware datetime, such as datetime.now(datetime.UTC)")
         return (at or _x509.now()) >= self.not_after
 
     @property
@@ -358,6 +361,8 @@ class CertificateAuthority:
         )
 
         home.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            home.chmod(0o700)  # the inventory and the folders follow the umask otherwise
         atomic_write(home / ".gitignore", b"# Private CA material: never commit.\n*\n")
         settings = {"crl_base_url": base_url}
         atomic_write(home / "settings.json", json.dumps(settings, indent=2).encode() + b"\n")
@@ -416,6 +421,12 @@ class CertificateAuthority:
                 raise
             log.warning("rebuilt the inventory from the certificates on disk (%s)", reason)
             ca.inventory_rebuilt = True
+        else:
+            try:
+                ca._record_strays()
+            except BaseException:
+                ca.close()
+                raise
         ca.recovered_inventory = set_aside
         return ca
 
@@ -569,7 +580,8 @@ class CertificateAuthority:
             )
         profile = Profile(old.profile)
         general = [_x509.general_name(s) for s in old.sans]
-        issued = self._issue(name, profile, general, days or _lifetime_days(old), key_passphrase)
+        lifetime = _lifetime_days(old) if days is None else days
+        issued = self._issue(name, profile, general, lifetime, key_passphrase)
         if revoke_old:
             self._revoke_serial(old.serial, "superseded")
         return issued
@@ -618,7 +630,9 @@ class CertificateAuthority:
                 f"a token's validity must be more than 0 and at most {MAX_TOKEN_HOURS} hours"
             )
         names = [_x509.san_to_str(_x509.parse_san(s)) for s in _names(sans)]
-        days = days or (DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS)
+        if days is None:
+            days = DEFAULT_SERVER_DAYS if profile is Profile.SERVER else DEFAULT_CLIENT_DAYS
+        _x509.check_lifetime(days)
         if days < 1:
             raise EzcertsError("a certificate must be valid for at least 1 day")
         _x509.check_lifetime(days)  # refused now, not at enrollment
@@ -938,12 +952,23 @@ class CertificateAuthority:
         if self._inventory.revoke(serial, _x509.now(), reason):
             log.info("revoked serial %x (%s)", serial, reason)
         try:
-            self.crl()
+            self.crl(days=self._crl_days_in_use())
         except (OSError, EzmtlsError) as exc:
             raise EzcertsError(
                 f"serial {serial:x} is revoked in the inventory, but publishing the CRL failed"
                 f" ({exc}); run `ezcerts crl` to publish it (the CA service retries by itself)"
             ) from exc
+
+    def _crl_days_in_use(self) -> int:
+        """The lifetime of the published intermediate CRL (the CA service's --crl-days, say), so a
+        revocation does not shorten or stretch it; the default when it cannot be read."""
+        try:
+            crl = x509.load_pem_x509_crl(read_bytes(self.ca_crl_path))
+        except (OSError, ValueError):
+            return DEFAULT_CRL_DAYS
+        if crl.next_update_utc is None:
+            return DEFAULT_CRL_DAYS
+        return max(1, round((crl.next_update_utc - crl.last_update_utc) / dt.timedelta(days=1)))
 
     def unpublished_revocations(self) -> int:
         """How many revocations in the inventory the published intermediate CRL does not list
@@ -1162,6 +1187,45 @@ class CertificateAuthority:
                     revoked_at=revoked_at,
                     reason=reason,
                 )
+
+    def _record_strays(self) -> None:
+        """Record current certificates on disk that the inventory lacks: an operation interrupted
+        between writing the files and recording them (a crash, a full disk). Otherwise such a
+        certificate could never be revoked. Only files the intermediate signed count."""
+        issued = self.home / "issued"
+        if not issued.is_dir():
+            return
+        for path in sorted(issued.glob("*/cert.pem")):
+            try:
+                cert = x509.load_pem_x509_certificate(path.read_bytes())
+            except (OSError, ValueError):
+                continue
+            if self._inventory.by_serial(cert.serial_number) is not None:
+                continue
+            try:
+                cert.verify_directly_issued_by(self.ca_cert)
+                name = validate_name(path.parent.name)
+            except (ValueError, TypeError, InvalidSignature, InvalidNameError):
+                continue
+            profile = _profile_of(cert)
+            if profile is None:
+                continue
+            with self._lock:
+                self._inventory.add(
+                    serial=cert.serial_number,
+                    name=name,
+                    profile=profile.value,
+                    subject=cert.subject.rfc4514_string(),
+                    sans=[_x509.san_to_str(s) for s in _x509.sans_of(cert)],
+                    not_before=cert.not_valid_before_utc,
+                    not_after=cert.not_valid_after_utc,
+                    from_csr=not (path.parent / "key.pem").is_file(),
+                )
+            log.warning(
+                "recorded certificate %r serial %x, left unrecorded by an interrupted operation",
+                name,
+                cert.serial_number,
+            )
 
     def _genuine_crls(self) -> Sequence[x509.CertificateRevocationList]:
         """Every intermediate CRL in the CA folder that the intermediate really signed."""
