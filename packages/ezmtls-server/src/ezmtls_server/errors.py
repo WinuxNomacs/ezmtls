@@ -2,7 +2,7 @@
 
 from ezmtls.errors import EzmtlsError
 
-__all__ = ["IdleTimeoutError", "LineTooLongError"]
+__all__ = ["HTTPError", "IdleTimeoutError", "LineTooLongError"]
 
 
 class IdleTimeoutError(EzmtlsError, TimeoutError):
@@ -11,3 +11,13 @@ class IdleTimeoutError(EzmtlsError, TimeoutError):
 
 class LineTooLongError(EzmtlsError):
     """The client sent a line longer than the server's `max_line`."""
+
+
+class HTTPError(EzmtlsError):
+    """Raise it in an HTTPS handler to answer with `status` and `message` (as JSON
+    `{"error": message}`)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message

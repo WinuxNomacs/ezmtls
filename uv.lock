@@ -678,6 +678,7 @@ dependencies = [
     { name = "click" },
     { name = "cryptography" },
     { name = "ezmtls" },
+    { name = "h11" },
 ]
 
 [package.metadata]
@@ -685,6 +686,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "ezmtls", editable = "packages/ezmtls" },
+    { name = "h11", specifier = ">=0.16.0" },
 ]
 
 [[package]]

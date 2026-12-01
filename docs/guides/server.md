@@ -14,6 +14,57 @@ verified identity.
 pip install ezmtls-server
 ```
 
+## HTTPS handlers
+
+One function per method and path. It gets the request, with the client's verified identity in
+`req.peer`, and returns the answer. Plain functions run in a worker thread, so blocking code (files, a
+database driver) is fine; `async def` handlers run on the event loop.
+
+```python
+from pathlib import Path
+
+from ezmtls_server import HTTPSServer, Request, Response
+from ezmtls_server.errors import HTTPError
+
+server = HTTPSServer("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+
+
+@server.post("/upload/{name}")
+def upload(req: Request) -> dict[str, object]:
+    if req.peer.role != "client":
+        raise HTTPError(403, "clients only")
+    inbox = Path("inbox", req.peer.name or "unknown")
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / Path(req.params["name"]).name).write_bytes(req.body)
+    return {"stored": len(req.body)}
+
+
+@server.get("/status")
+async def status(req: Request) -> str:
+    return f"hello {req.peer.name}"
+
+
+server.run("127.0.0.1:8443")
+```
+
+- **The request:** `req.method`, `req.path`, `req.params` (the path's `{name}` parts), `req.query`,
+  `req.headers` (lower-case names), `req.body`, `req.text()`, `req.json()` (a 400 if it is not JSON),
+  `req.remote`.
+- **The answer:** return a `str` (text), `bytes`, a `dict` or `list` (JSON), `None` (204), or a
+  `Response(status, body, headers=..., content_type=...)`. Raise `HTTPError(status, message)` to answer
+  `{"error": message}` with that status.
+- **Answered for you:** 404 (no such path), 405 with `Allow` (wrong method), 400 (malformed request,
+  or `Content-Length` together with `Transfer-Encoding`), 408 (head or body too slow), 413 (body over
+  `max_body`, 1 MiB), 431 (head over `max_header_bytes`, 16 KiB), 501 (a transfer coding other than
+  chunked), 503 (a handler over `handler_timeout`), and 500 for a handler that raises (logged with
+  its traceback).
+- HTTP/1.1 with keep-alive; a request head must arrive within `head_timeout` (10 s), a body within
+  `body_timeout` (30 s). When the server stops, kept-alive connections between requests close at once,
+  and requests in progress get `stop_timeout` to finish.
+
+Keep the path in `{name}` from escaping its folder, as `Path(...).name` does above: the value comes from
+the client.
+
 ## Raw TLS handlers
 
 For protocols other than HTTP. Write one `async` function; it gets each verified client's connection.

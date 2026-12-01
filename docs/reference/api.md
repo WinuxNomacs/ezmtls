@@ -920,9 +920,223 @@ def handler(fn: Handler) -> Handler
 
 Decorator: the `async def` function that serves each connection.
 
+## `ezmtls_server.https`
+
+HTTPS: handler functions per method and path, each getting the request with the client's verified
+identity. Handlers may be `async def` or plain functions (run in a worker thread).
+
+```python
+server = HTTPSServer("fullchain.pem", "key.pem", ca="ca.crt", crl="crl-bundle.pem")
+
+@server.post("/upload/{name}")
+def upload(req: Request) -> dict[str, object]:
+    Path("inbox", req.peer.name or "unknown", req.params["name"]).write_bytes(req.body)
+    return {"stored": len(req.body)}
+
+server.run("0.0.0.0:8443")
+```
+
+HTTP/1.1 only, on h11. Every request is answered:
+- 400: malformed, or Content-Length together with Transfer-Encoding;
+- 404, 405: no such path, or not with this method;
+- 408: the head or body too slow;
+- 413, 431: a body over `max_body`, a head over `max_header_bytes`;
+- 501: a transfer coding other than chunked;
+- 503: a handler over `handler_timeout`;
+- 500: a handler error (logged with its traceback).
+
+### `DEFAULT_LISTEN`
+
+```python
+DEFAULT_LISTEN = '127.0.0.1:9443'
+```
+
+### `HTTPSServer`
+
+```python
+class HTTPSServer(
+    cert: StrPath,
+    key: StrPath | None = None,
+    *,
+    ca: StrPath,
+    crl: StrPath | None = None,
+    key_passphrase: Passphrase | None = None,
+    handshake_timeout: float = 10.0,
+    head_timeout: float = 10.0,
+    body_timeout: float = 30.0,
+    idle_timeout: float = 60.0,
+    max_header_bytes: int = 16384,
+    max_body: int = 1048576,
+    max_connections: int = 256,
+    handler_timeout: float | None = None,
+    stop_timeout: float = 10.0,
+    reload_interval: float = 5.0,
+    crl_warning: dt.timedelta = datetime.timedelta(days=1),
+)
+```
+
+An HTTPS server requiring client certificates from your CA. Register handlers with
+`@server.get(path)`, `.post`, `.put`, `.patch`, `.delete` (or `.route(method, path)`), then
+`server.run()` (or `await server.serve()` in your event loop).
+
+The certificate, CA, CRL, `handshake_timeout`, `max_connections`, `stop_timeout`,
+`reload_interval` and `crl_warning` work as for TLSServer. A request head must arrive within
+`head_timeout` seconds (also between requests on a kept-alive connection) and be at most
+`max_header_bytes`; a body within `body_timeout` and at most `max_body` bytes; every write
+within `idle_timeout`. With `handler_timeout`, a slower handler gets a 503 (an async one is
+cancelled; a plain function's thread runs on).
+
+| Property | Type | What it is |
+|---|---|---|
+| `port` | `int | None` | The port listened on while serving (useful with port 0), else None. |
+
+#### `run`
+
+```python
+def run(listen: str = '127.0.0.1:9443', *, sock: socket.socket | None = None) -> None
+```
+
+Serve until Ctrl+C, SIGTERM or Ctrl+Break (Windows), then stop gracefully; a second
+signal stops at once. Blocks; for use in a program's main thread.
+
+#### `serve`
+
+```python
+async def serve(
+    listen: str = '127.0.0.1:9443',
+    *,
+    sock: socket.socket | None = None,
+) -> None
+```
+
+Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
+listening), serve on it instead of binding `listen`.
+
+#### `stop`
+
+```python
+def stop(force: bool = False) -> None
+```
+
+Ask the server to stop (from any thread): open connections get `stop_timeout` seconds,
+or are cancelled at once with `force` (or when stop was already asked for).
+
+#### `route`
+
+```python
+def route(method: str, path: str) -> Callable[[RouteHandler], RouteHandler]
+```
+
+Decorator: `handler(request)` answers `method` requests to `path`. `{name}` in the
+path matches one segment, passed in `request.params`.
+
+#### `get`
+
+```python
+def get(path: str) -> Callable[[RouteHandler], RouteHandler]
+```
+
+Decorator for GET requests to `path`.
+
+#### `post`
+
+```python
+def post(path: str) -> Callable[[RouteHandler], RouteHandler]
+```
+
+Decorator for POST requests to `path`.
+
+#### `put`
+
+```python
+def put(path: str) -> Callable[[RouteHandler], RouteHandler]
+```
+
+Decorator for PUT requests to `path`.
+
+#### `patch`
+
+```python
+def patch(path: str) -> Callable[[RouteHandler], RouteHandler]
+```
+
+Decorator for PATCH requests to `path`.
+
+#### `delete`
+
+```python
+def delete(path: str) -> Callable[[RouteHandler], RouteHandler]
+```
+
+Decorator for DELETE requests to `path`.
+
+### `Request`
+
+```python
+class Request(
+    peer: PeerIdentity,
+    method: str,
+    path: str,
+    params: Mapping[str, str],
+    query: Mapping[str, str],
+    headers: Mapping[str, str],
+    body: bytes,
+    remote: tuple[str, int],
+)
+```
+
+One HTTP request from a verified client.
+
+#### `text`
+
+```python
+def text() -> str
+```
+
+The body as UTF-8 text (400 if it is not).
+
+#### `json`
+
+```python
+def json() -> Any
+```
+
+The body parsed as JSON (400 if it is not).
+
+### `Response`
+
+```python
+class Response(
+    status: int = 200,
+    body: bytes | str | dict[str, Any] | list[Any] | None = None,
+    headers: Mapping[str, str] = <factory>,
+    content_type: str | None = None,
+)
+```
+
+What a handler may return for full control. Handlers may also return bytes
+(application/octet-stream), str (text/plain), a dict or list (JSON), or None (204).
+
+### `Route`
+
+```python
+class Route(method: str, path: str, handler: RouteHandler, pattern: re.Pattern[str])
+```
+
+A registered handler: `method` and `path` (with `{name}` segments).
+
 ## `ezmtls_server.errors`
 
 Exceptions raised by ezmtls-server. All derive from `ezmtls.errors.EzmtlsError`.
+
+### `HTTPError`
+
+```python
+class HTTPError(EzmtlsError)
+```
+
+Raise it in an HTTPS handler to answer with `status` and `message` (as JSON
+`{"error": message}`).
 
 ### `IdleTimeoutError`
 

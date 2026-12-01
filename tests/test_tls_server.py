@@ -14,12 +14,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.serialization import Encoding
+from ezserver_harness import Running, running, wait_for
 from helpers import CA_PASS
 
 from ezcerts import CertificateAuthority, IssuedCertificate, _x509
@@ -30,59 +31,6 @@ from ezmtls_server.echo import echo_server
 from ezmtls_server.errors import IdleTimeoutError
 
 LOGGER = "ezmtls_server"
-
-
-def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.02)
-    return False
-
-
-class Running:
-    """A server serving on a random 127.0.0.1 port in a background thread."""
-
-    def __init__(self, server: TLSServer) -> None:
-        self.server = server
-        self.error: BaseException | None = None
-        self.thread = threading.Thread(target=self._run, daemon=True)
-
-    def _run(self) -> None:
-        try:
-            asyncio.run(self.server.serve("127.0.0.1:0"))
-        except BaseException as exc:  # reported by the test
-            self.error = exc
-
-    @property
-    def port(self) -> int:
-        assert self.server.port is not None
-        return self.server.port
-
-    def start(self) -> "Running":
-        self.thread.start()
-        assert _wait_for(lambda: self.server.port is not None or self.error is not None)
-        assert self.error is None, self.error
-        return self
-
-    def stop(self, timeout: float = 20.0) -> float:
-        start = time.monotonic()
-        self.server.stop()
-        self.thread.join(timeout)
-        assert not self.thread.is_alive(), "the server did not stop"
-        return time.monotonic() - start
-
-
-@contextmanager
-def running(server: TLSServer) -> Generator[Running]:
-    run = Running(server).start()
-    try:
-        yield run
-    finally:
-        if run.thread.is_alive():
-            run.stop()
-    assert run.error is None, run.error
 
 
 @pytest.fixture
@@ -420,10 +368,10 @@ def test_a_broken_key_at_reload_keeps_the_previous_one_until_a_good_one_arrives(
     with running(_echo(_server(web, reload_interval=0.1))) as run:
         good = web["key"].read_bytes()
         web["key"].write_text("damaged")
-        assert _wait_for(lambda: any("could not reload" in r.getMessage() for r in caplog.records))
+        assert wait_for(lambda: any("could not reload" in r.getMessage() for r in caplog.records))
         assert _greeting(run.port, _client(ca, alice)) == b"hello alice\n"  # still serving
         web["key"].write_bytes(good)
-        assert _wait_for(lambda: any("reloaded the" in r.getMessage() for r in caplog.records))
+        assert wait_for(lambda: any("reloaded the" in r.getMessage() for r in caplog.records))
 
 
 def test_a_missing_crl_at_reload_keeps_the_previous_one(
@@ -434,7 +382,7 @@ def test_a_missing_crl_at_reload_keeps_the_previous_one(
     shutil.copyfile(ca.crl_bundle_path, web["crl"])
     with running(_echo(_server(web, reload_interval=0.1))) as run:
         web["crl"].unlink()
-        assert _wait_for(lambda: any("could not reload" in r.getMessage() for r in caplog.records))
+        assert wait_for(lambda: any("could not reload" in r.getMessage() for r in caplog.records))
         assert _greeting(run.port, _client(ca, alice)) == b""  # the revocation still applies
 
 
@@ -444,7 +392,7 @@ def test_a_new_crl_applies_to_new_connections(ca: CertificateAuthority, web: dic
         assert _greeting(run.port, _client(ca, alice)) == b"hello alice\n"
         ca.revoke("alice")
         shutil.copyfile(ca.crl_bundle_path, web["crl"])
-        assert _wait_for(lambda: _greeting(run.port, _client(ca, alice)) == b"")
+        assert wait_for(lambda: _greeting(run.port, _client(ca, alice)) == b"")
 
 
 def test_a_crl_near_its_expiry_is_warned_about_and_an_expired_one_is_an_error(
@@ -453,13 +401,13 @@ def test_a_crl_near_its_expiry_is_warned_about_and_an_expired_one_is_an_error(
     ca.crl(days=1)
     shutil.copyfile(ca.crl_bundle_path, web["crl"])
     with running(_echo(_server(web, reload_interval=0.1, crl_warning=dt.timedelta(days=2)))):
-        assert _wait_for(lambda: any("expires at" in r.getMessage() for r in caplog.records))
+        assert wait_for(lambda: any("expires at" in r.getMessage() for r in caplog.records))
     ca_key = _x509.issuer_key(ca.ca_key_path.read_bytes(), CA_PASS, "CA key")
     long_ago = _x509.now() - dt.timedelta(days=10)
     stale = _x509.build_crl(ca.ca_cert, ca_key, [], 999, days=1, at=long_ago)
     web["crl"].write_bytes(stale.public_bytes(Encoding.PEM) + ca.root_crl_path.read_bytes())
     with running(_echo(_server(web, reload_interval=0.1))):
-        assert _wait_for(
+        assert wait_for(
             lambda: any(
                 r.levelno == logging.ERROR and "CRL expired" in r.getMessage()
                 for r in caplog.records
@@ -484,10 +432,10 @@ def test_an_unexpected_reload_error_does_not_stop_the_watcher(
     server.tls.reload = flaky_reload  # type: ignore[method-assign]
     with running(server) as run:
         web["crl"].write_bytes(web["crl"].read_bytes())  # a change: the first reload fails
-        assert _wait_for(lambda: attempts["n"] >= 1)
+        assert wait_for(lambda: attempts["n"] >= 1)
         ca.revoke("alice")
         shutil.copyfile(ca.crl_bundle_path, web["crl"])
-        assert _wait_for(lambda: _greeting(run.port, _client(ca, alice)) == b"")
+        assert wait_for(lambda: _greeting(run.port, _client(ca, alice)) == b"")
     assert any("retrying" in r.getMessage() for r in caplog.records)
 
 
