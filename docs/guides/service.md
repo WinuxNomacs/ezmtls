@@ -83,6 +83,9 @@ keep it private.
 - **CRLs stay fresh:** it republishes the CRL when a third of its lifetime has passed. Revocations made
   through the service reach its own TLS listeners at once, and those made with the CLI on the same host
   within 5 seconds (new connections). A failure to publish shows in `/health`; it keeps retrying.
+- **Its own certificates:** renewing the service's server certificate (for `--tls-cert` or `--admin-cert`)
+  with the CLI takes effect within seconds. A listener that cannot reload keeps its previous certificate and
+  turns `/health` "degraded" (`listener_errors`).
 - **One owner of the CA:** all CA operations run one at a time on a single worker thread; only the
   intermediate key is unlocked.
 - **Every request is answered:** oversized bodies get 413, bodies that do not arrive in time 408, and

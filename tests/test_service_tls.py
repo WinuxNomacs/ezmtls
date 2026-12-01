@@ -328,3 +328,41 @@ def test_the_admin_api_renews_and_publishes_crls(
     assert published.status_code == 200
     crl = x509.load_pem_x509_crl(ca.ca_crl_path.read_bytes())
     assert crl.get_revoked_certificate_by_serial_number(old.serial) is not None
+
+
+def _served_serial(port: int, ctx: ssl.SSLContext) -> int:
+    import socket
+
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+        with ctx.wrap_socket(raw, server_hostname="127.0.0.1") as conn:
+            der = conn.getpeercert(binary_form=True)
+    assert der is not None
+    return x509.load_der_x509_certificate(der).serial_number
+
+
+def test_a_renewed_listener_certificate_is_served_without_waiting_for_a_crl(
+    ca: CertificateAuthority,
+):
+    first = ca.issue_server("ca-service", ["127.0.0.1"])
+    alice = ca.issue_client("alice")
+    with RunningService(make_runner(ca, public_tls_cert="ca-service")) as running:
+        port = running.runner.ports["public"]
+        ctx = _ctx(ca, alice)
+        assert _served_serial(port, ctx) == first.serial
+        renewed = ca.renew("ca-service")  # the CLI on the CA host: no CRL change
+        assert _wait_for(lambda: _served_serial(port, ctx) == renewed.serial)
+
+
+def test_a_listener_that_cannot_reload_shows_in_health(ca: CertificateAuthority):
+    ca.issue_server("ca-service", ["127.0.0.1"])
+    with RunningService(make_runner(ca, public_tls_cert="ca-service")) as running:
+        url = running.public_url
+        plain = ssl.create_default_context(cafile=ca.root_cert_path)
+        key = ca.get("ca-service").key_path
+        key.write_text("damaged")  # the listener's key no longer loads
+
+        def degraded() -> bool:
+            body = httpx.get(f"{url}/health", verify=plain, timeout=5).json()
+            return body["status"] == "degraded" and "public" in body["listener_errors"]
+
+        assert _wait_for(degraded)
