@@ -77,6 +77,7 @@ def client_context(
     key: StrPath | None = None,
     *,
     ca: StrPath,
+    crl: StrPath | None = None,
     key_passphrase: Passphrase | None = None,
     minimum_version: ssl.TLSVersion = ssl.TLSVersion.TLSv1_3,
 ) -> ssl.SSLContext:
@@ -87,10 +88,14 @@ def client_context(
     - a certificate chain (`fullchain.pem`) with its private key in `key`,
     - a PKCS#12 file (`.p12` / `.pfx`), unlocked with `key_passphrase`.
 
-    Server hostnames are checked; only certificates issued under `ca` are accepted.
+    Server hostnames are checked; only certificates issued under `ca` are accepted. With `crl`
+    (the CA's `crl-bundle.pem`; `ezmtls.crl.CRLCache` keeps one fresh), a revoked server is
+    refused; an expired CRL makes every handshake fail.
     """
     ctx = _trusting(ssl.Purpose.SERVER_AUTH, ca)
     ctx.minimum_version = minimum_version
+    if crl is not None:
+        _load_crl(ctx, crl)
     _load_identity(ctx, cert, key, key_passphrase)
     return ctx
 
@@ -127,15 +132,20 @@ def server_context(
     ctx.options |= ssl.OP_NO_TICKET  # TLS 1.2, when the minimum version is lowered
     ctx.verify_mode = ssl.CERT_REQUIRED if require_client_cert else ssl.CERT_OPTIONAL
     if crl is not None:
-        try:
-            ctx.load_verify_locations(cafile=os.fspath(crl))
-        except (ssl.SSLError, OSError) as exc:
-            raise EzmtlsError(
-                f"{crl} holds no usable CRL: {getattr(exc, 'reason', None) or exc}"
-            ) from exc
-        ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
+        _load_crl(ctx, crl)
     _load_identity(ctx, cert, key, key_passphrase)
     return ctx
+
+
+def _load_crl(ctx: ssl.SSLContext, crl: StrPath) -> None:
+    """Check revocation for every certificate of the peer's chain against the CRLs in `crl`."""
+    try:
+        ctx.load_verify_locations(cafile=os.fspath(crl))
+    except (ssl.SSLError, OSError) as exc:
+        raise EzmtlsError(
+            f"{crl} holds no usable CRL: {getattr(exc, 'reason', None) or exc}"
+        ) from exc
+    ctx.verify_flags |= ssl.VERIFY_CRL_CHECK_CHAIN
 
 
 def _trusting(purpose: ssl.Purpose, ca: StrPath) -> ssl.SSLContext:

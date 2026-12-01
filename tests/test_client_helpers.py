@@ -297,3 +297,17 @@ def test_missing_files_given_to_the_tls_helpers_are_named(ca: CertificateAuthori
         tls.peer_identity_from_headers(headers, "127.0.0.1", ca=missing)
     with pytest.raises(EzmtlsError, match="no CA certificate"):
         tls.peer_identity_from_headers(headers, "127.0.0.1", ca=alice.key_path)
+
+
+def test_a_client_with_the_crl_refuses_a_revoked_server(ca: CertificateAuthority):
+    web = ca.issue_server("web", ["localhost"])
+    alice = ca.issue_client("alice")
+    ca.revoke("web", reason="key_compromise")
+    without = handshake(server_context(ca, web), client_context(ca.root_cert_path, alice))
+    assert without.client_error is None  # no CRL: the client cannot know
+    checking = tls.client_context(
+        alice.fullchain_path, alice.key_path, ca=ca.root_cert_path, crl=ca.crl_bundle_path
+    )
+    result = handshake(server_context(ca, web), checking)
+    assert isinstance(result.client_error, ssl.SSLCertVerificationError)
+    assert "revoked" in result.client_error.verify_message

@@ -3,22 +3,30 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Client-side CRL checking in ezmtls.**
+1. **Docs for the three packages, ezmtls-server and EST.**
 
 ### Then
-2. **Docs for the three packages, ezmtls-server and EST.**
-3. **API review for 1.0** (all three packages).
-4. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+2. **API review for 1.0** (all three packages).
+3. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-5. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+4. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-6. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+5. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **Client-side CRL checking (2026-12-01)** - `client_context(crl=...)` in `ezmtls/tls.py`;
+  `packages/ezmtls/src/ezmtls/crl.py` (`CRLCache`, `CRLError`); CLI `ezmtls crl fetch`, `ezmtls connect
+  --crl`. The user's decision: `on_stale="fail" | "allow"`, fail closed by default. Claude's calls: the
+  cache path is the developer's; fetched over TLS trusting the root; accepted only when signed by the
+  root or a root-signed intermediate (from /chain.pem) and not older than the cache (CRL number, else
+  last update); refresh at half-life; `refresh_if_due` logs and keeps the cache on failure. Tests:
+  `tests/test_crl_cache.py` (revoked server refused, due timing, foreign signer, replay, stale fail and
+  allow, unreachable service, CLI), `test_client_helpers.py`; signature and rollback checks fail their
+  tests when removed.
 - **E2: EST client in ezmtls (2026-12-01)** - `packages/ezmtls/src/ezmtls/est.py` (`ESTClient`:
   cacerts, csrattrs, enroll, serverkeygen, reenroll; `Enrollment.save`; `ESTError`), CLI `ezmtls est
   cacerts | enroll | renew`. Claude's calls: stdlib http.client only; a CA file is required (no blind

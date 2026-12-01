@@ -106,6 +106,7 @@ def client_context(
     key: StrPath | None = None,
     *,
     ca: StrPath,
+    crl: StrPath | None = None,
     key_passphrase: Passphrase | None = None,
     minimum_version: ssl.TLSVersion = <TLSVersion.TLSv1_3: 772>,
 ) -> ssl.SSLContext
@@ -118,7 +119,9 @@ An SSL context that presents a client certificate and trusts only `ca`.
 - a certificate chain (`fullchain.pem`) with its private key in `key`,
 - a PKCS#12 file (`.p12` / `.pfx`), unlocked with `key_passphrase`.
 
-Server hostnames are checked; only certificates issued under `ca` are accepted.
+Server hostnames are checked; only certificates issued under `ca` are accepted. With `crl`
+(the CA's `crl-bundle.pem`; `ezmtls.crl.CRLCache` keeps one fresh), a revoked server is
+refused; an expired CRL makes every handshake fail.
 
 ### `peer_identity`
 
@@ -376,6 +379,117 @@ def save(
 Write the key and certificates. Without `key_path`: one file (key, certificate,
 intermediates), replaced in a single step, readable by its owner only on POSIX. With it:
 the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`.
+
+## `ezmtls.crl`
+
+Keep a CA's CRLs fresh on a client, so it can refuse a revoked server.
+
+```python
+from ezmtls.crl import CRLCache
+
+crls = CRLCache("https://ca.internal:8443", ca="ca.crt", path="crl-bundle.pem")
+crls.refresh_if_due()                         # call it now and then (each start, hourly...)
+ctx = crls.context("device.pem")              # client_context(..., crl=...) with the fresh CRLs
+```
+
+What it accepts (each failure keeps the cached copy):
+- only CRLs signed by your CA: the root's by `ca`, the intermediate's by an intermediate that the
+  root signed (fetched from the service's /chain.pem);
+- never an older CRL than the one cached (a replayed old CRL would un-revoke a server).
+
+When the cached CRLs have expired (the CA service unreachable for too long), `context()` follows
+`on_stale`: "fail" (default) refuses to make a context; "allow" logs a warning and makes one
+without the revocation check.
+
+### `CRLCache`
+
+```python
+class CRLCache(
+    url: str,
+    *,
+    ca: _StrPath,
+    path: _StrPath,
+    on_stale: Literal['fail', 'allow'] = 'fail',
+    timeout: float = 30.0,
+)
+```
+
+The CRL bundle of the CA service at `url` (`https://host[:port]`), cached in `path`.
+
+Fetched over TLS trusting only `ca` (the root certificate), and checked before it replaces the
+cache. `refresh_if_due()` fetches once half of the cached CRLs' lifetime has passed (or when
+there is no usable cache).
+
+#### `cached`
+
+```python
+def cached() -> list[x509.CertificateRevocationList]
+```
+
+The CRLs in the cache file (an empty list when there is none or it does not parse).
+
+#### `next_update`
+
+```python
+def next_update() -> dt.datetime | None
+```
+
+When the earliest cached CRL expires (None without a cache).
+
+#### `stale`
+
+```python
+def stale() -> bool
+```
+
+True when there is no cache or a cached CRL has expired.
+
+#### `refresh`
+
+```python
+def refresh() -> None
+```
+
+Fetch the CRLs now and replace the cache if they pass the checks (CRLError if not).
+
+#### `refresh_if_due`
+
+```python
+def refresh_if_due() -> bool
+```
+
+Refresh when half of the cached CRLs' lifetime has passed or there is no usable cache.
+A failure is logged and keeps the cache; returns whether the cache was refreshed.
+
+#### `due`
+
+```python
+def due() -> bool
+```
+
+Whether half of the cached CRLs' lifetime has passed (or there is no usable cache).
+
+#### `context`
+
+```python
+def context(
+    cert: _StrPath,
+    key: _StrPath | None = None,
+    *,
+    key_passphrase: _Passphrase | None = None,
+) -> ssl.SSLContext
+```
+
+A client context (as `ezmtls.tls.client_context`) that refuses revoked servers. With
+stale CRLs: CRLError ("fail"), or a context without the check and a warning ("allow").
+
+### `CRLError`
+
+```python
+class CRLError(EzmtlsError)
+```
+
+The CRLs could not be fetched or are not acceptable, or the cached ones have expired.
 
 ## `ezmtls.errors`
 

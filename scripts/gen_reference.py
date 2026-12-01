@@ -29,6 +29,7 @@ API_MODULES = (
     "ezmtls.requests_adapter",
     "ezmtls.probe",
     "ezmtls.est",
+    "ezmtls.crl",
     "ezmtls.errors",
     "ezcerts.ca",
     "ezcerts.errors",
