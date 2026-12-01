@@ -4,6 +4,7 @@ __all__ = [
     "BadPassphraseError",
     "CABusyError",
     "CAExistsError",
+    "CAStorageError",
     "CANotFoundError",
     "EzmtlsError",
     "InvalidNameError",
@@ -26,6 +27,10 @@ class CABusyError(EzmtlsError):
 
 class CAExistsError(EzmtlsError):
     """`init` was asked to create a CA where one (or other files) already exists."""
+
+
+class CAStorageError(EzmtlsError):
+    """The CA's files or inventory cannot be written right now (read-only, disk full)."""
 
 
 class CANotFoundError(EzmtlsError):

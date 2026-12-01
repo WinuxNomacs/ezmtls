@@ -28,17 +28,18 @@ from cryptography import x509
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ezmtls._files import read_bytes
-from ezmtls.ca import IssuedCertificate, Profile, RevocationReason
+from ezmtls.ca import IssuedCertificate, Profile, RevocationReason, parse_profile
 from ezmtls.errors import (
     BadPassphraseError,
     CABusyError,
     CAExistsError,
+    CAStorageError,
     EzmtlsError,
     InvalidNameError,
     NameInUseError,
@@ -111,6 +112,7 @@ _STATUS: list[tuple[type[Exception], int]] = [
     (UnknownCertificateError, 404),
     (NameInUseError, 409),
     (CAExistsError, 409),
+    (CAStorageError, 500),
     (PassphraseRequiredError, 500),
     (BadPassphraseError, 500),
     (InvalidNameError, 400),
@@ -158,6 +160,9 @@ class CatchAllMiddleware:
 
         try:
             await self.app(scope, receive, tracking_send)
+        except ClientDisconnect:
+            # The client went away mid-request: nobody to answer, nothing unexpected.
+            log.debug("client left during %s %s", scope.get("method"), scope.get("path"))
         except Exception:
             log.exception(
                 "unexpected error answering %s %s", scope.get("method"), scope.get("path")
@@ -335,7 +340,7 @@ def create_admin_app(service: CAService) -> Starlette:
         who = require_admin(request)
         data = await _json(request, service)
         name = _field(data, "name", str)
-        profile = Profile(_field(data, "profile", str))
+        profile = parse_profile(_field(data, "profile", str))
         sans = _field(data, "sans", list, default=[])
         days = _field(data, "days", int, default=None)
         csr = _field(data, "csr", str, default=None)

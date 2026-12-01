@@ -17,7 +17,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, Self
 
-from ezmtls.errors import EzmtlsError
+from ezmtls.errors import CABusyError
 
 #: Seconds an operation waits for another process to finish with the CA before giving up.
 LOCK_TIMEOUT = 30.0
@@ -57,7 +57,7 @@ class CALock:
             deadline = time.monotonic() + LOCK_TIMEOUT
             while not _try_lock(handle):
                 if time.monotonic() >= deadline:
-                    raise EzmtlsError(
+                    raise CABusyError(
                         f"the CA folder is in use by another ezmtls process (the CA service or"
                         f" another command) for over {LOCK_TIMEOUT:g} s; try again"
                     )

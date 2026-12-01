@@ -656,6 +656,14 @@ class CAExistsError(EzmtlsError)
 
 `init` was asked to create a CA where one (or other files) already exists.
 
+### `CAStorageError`
+
+```python
+class CAStorageError(EzmtlsError)
+```
+
+The CA's files or inventory cannot be written right now (read-only, disk full).
+
 ### `CANotFoundError`
 
 ```python
