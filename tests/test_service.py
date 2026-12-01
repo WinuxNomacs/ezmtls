@@ -472,13 +472,13 @@ def test_a_crl_close_to_expiry_is_republished_automatically(
     assert _wait_for(lambda: _crl_next_update(http) > later)
 
 
-def test_a_failing_crl_refresh_shows_in_health_and_the_service_keeps_serving(
-    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+def test_a_failing_crl_refresh_shows_in_health_without_details_and_the_service_keeps_serving(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
     ca.crl(days=1)  # expires within a day: due, and "failing" if it cannot be replaced
 
     def disk_full(self: CA, **kwargs: object) -> None:
-        raise OSError(28, "No space left on device")
+        raise OSError(28, "No space left on device", str(self.home / "intermediate" / "crl.pem"))
 
     monkeypatch.setattr(CA, "crl", disk_full)
     with (
@@ -488,8 +488,11 @@ def test_a_failing_crl_refresh_shows_in_health_and_the_service_keeps_serving(
         assert _wait_for(lambda: http.get("/health").status_code == 503)
         body = http.get("/health").json()
         assert body["status"] == "failing"
-        assert "No space left" in body["crl_last_error"]
+        assert body["crl_last_error"]  # says that it fails, but not where: /health is public
+        assert "crl.pem" not in body["crl_last_error"]
+        assert "No space left" not in body["crl_last_error"]
         assert http.get("/ca.crt").status_code == 200
+    assert any("crl.pem" in r.getMessage() for r in caplog.records)  # the details are logged
 
 
 def test_the_service_starts_with_a_damaged_crl_and_publishes_a_fresh_one(

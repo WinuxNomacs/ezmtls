@@ -137,7 +137,7 @@ class CAService:
             listener.reload()
         except Exception as exc:
             # The listener keeps serving its previous context; say so loudly, and in /health.
-            self.crl.listener_errors[listener.name] = f"{type(exc).__name__}: {exc}"
+            self.crl.listener_errors[listener.name] = _public_error(exc)
             log.exception("could not reload the %s listener's TLS context", listener.name)
         else:
             self.crl.listener_errors.pop(listener.name, None)
@@ -213,7 +213,7 @@ class CAService:
         try:
             next_update = await self._run(self.ca.crl, days=self.config.crl_days)
         except Exception as exc:
-            self.crl.last_error = f"{type(exc).__name__}: {exc}"
+            self.crl.last_error = _public_error(exc)
             self.crl.consecutive_failures += 1
             raise
         self.crl.next_update = next_update
@@ -261,7 +261,7 @@ class CAService:
                         self._reload(listener)
             except (OSError, ValueError, EzmtlsError, sqlite3.OperationalError) as exc:
                 # Temporary (disk, a locked inventory, a damaged file): shown in /health, retried.
-                self.crl.last_error = f"{type(exc).__name__}: {exc}"
+                self.crl.last_error = _public_error(exc)
                 log.error("keeping the CRL fresh failed (%s); will retry", exc)
 
     def health(self) -> tuple[int, dict[str, Any]]:
@@ -302,6 +302,12 @@ class CAService:
         ):
             body["status"] = "degraded"
         return 200, body
+
+
+def _public_error(exc: BaseException) -> str:
+    """What /health says about a failure. It is unauthenticated, so only the kind of error: the
+    message (paths in the CA folder, OS details) goes to the service log."""
+    return f"{type(exc).__name__} (details in the service log)"
 
 
 @dataclass

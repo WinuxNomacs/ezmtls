@@ -30,7 +30,7 @@ ezmtls serve --listen 127.0.0.1:8443 --tls-cert ca-service
 |---|---|---|
 | `GET /ca.crt`, `/chain.pem` | anyone | The root certificate; the intermediate and root. |
 | `GET /crl.pem`, `/root-crl.pem`, `/crl-bundle.pem` | anyone | Each CRL; both, nearest first (nginx `ssl_crl`). |
-| `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezmtls crl --with-root`, where the root key is). |
+| `GET /health` | anyone | CRL freshness. 503 when either CRL expires within a day; "degraded" while publishing fails, or within 30 days of the root CRL's expiry (renew it with `ezmtls crl --with-root`, where the root key is). Errors appear only by kind (such as `OSError`); the details are in the service log. |
 | `POST /enroll` | holder of a token | Body: a PEM CSR; header `Authorization: Bearer <token>`. Returns the certificate and intermediate (PEM). |
 | `POST /renew` | client certificate | Body: a PEM CSR with a **new** key. Allowed within `--renew-window-days` (10) of expiry. Same names and lifetime. |
 | `GET/POST /whoami` | client certificate | JSON describing the client identity that reached the application. |

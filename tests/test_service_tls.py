@@ -405,7 +405,7 @@ def test_a_renewed_listener_certificate_is_served_without_waiting_for_a_crl(
         assert _wait_for(lambda: _served_serial(port, ctx) == renewed.serial)
 
 
-def test_a_listener_that_cannot_reload_shows_in_health(ca: CertificateAuthority):
+def test_a_listener_that_cannot_reload_shows_in_health_without_details(ca: CertificateAuthority):
     ca.issue_server("ca-service", ["127.0.0.1"])
     with RunningService(make_runner(ca, public_tls_cert="ca-service")) as running:
         url = running.public_url
@@ -418,6 +418,8 @@ def test_a_listener_that_cannot_reload_shows_in_health(ca: CertificateAuthority)
             return body["status"] == "degraded" and "public" in body["listener_errors"]
 
         assert _wait_for(degraded)
+        body = httpx.get(f"{url}/health", verify=plain, timeout=5).json()
+        assert "key.pem" not in body["listener_errors"]["public"]  # /health is public
 
 
 @pytest.mark.parametrize("path", ["/admin/certificates", "/admin/tokens"])
