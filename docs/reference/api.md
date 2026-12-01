@@ -466,6 +466,93 @@ def context(
 A client context (as `ezmtls.tls.client_context`) that refuses revoked servers. With
 stale CRLs: CRLError ("fail"), or a context without the check and a warning ("allow").
 
+## `ezmtls.renew`
+
+Renew a client certificate automatically, before it expires, over EST.
+
+```python
+from ezmtls.est import ESTClient
+from ezmtls.renew import Renewer
+
+renewer = Renewer(ESTClient("https://ca.internal:8443", ca="ca.crt"), "device.pem",
+                  on_renewed=lambda enrollment: rebuild_my_contexts())
+renewer.start()        # a background thread; renewer.stop() at shutdown
+```
+
+It renews once less than `renew_within` (a third) of the certificate's lifetime is left, replacing
+the files atomically; a failure is logged and retried every `retry_every` seconds, louder once the
+certificate has expired. Nothing it meets ends the thread: it is never silently dead. Only client
+certificates can renew this way (a server certificate cannot authenticate as a TLS client).
+
+### `Renewer`
+
+```python
+class Renewer(
+    client: ESTClient,
+    cert: _StrPath,
+    key: _StrPath | None = None,
+    *,
+    key_passphrase: _Passphrase | None = None,
+    same_key: bool = False,
+    renew_within: float = 0.3333333333333333,
+    check_every: float = 3600.0,
+    retry_every: float = 300.0,
+    on_renewed: Callable[[Enrollment], None] | None = None,
+)
+```
+
+Keeps the certificate in `cert` (with `key`, or one file holding both) renewed through
+`client`. `on_renewed(enrollment)` runs after each renewal (to reload contexts, for example).
+
+#### `renew_at`
+
+```python
+def renew_at() -> dt.datetime
+```
+
+When the current certificate becomes due for renewal.
+
+#### `due`
+
+```python
+def due() -> bool
+```
+
+Whether less than `renew_within` of the current certificate's lifetime is left.
+
+#### `check`
+
+```python
+def check() -> bool
+```
+
+Renew if due. Returns whether it renewed; failures are logged and kept in `last_error`,
+never raised.
+
+#### `start`
+
+```python
+def start() -> None
+```
+
+Check now and then in a daemon thread until `stop()`.
+
+#### `stop`
+
+```python
+def stop(timeout: float = 30.0) -> None
+```
+
+End the loop; waits up to `timeout` for a renewal in progress to finish.
+
+#### `run`
+
+```python
+def run() -> None
+```
+
+Check, wait, repeat, until `stop()` (blocking: for a program's main loop).
+
 ## `ezmtls.errors`
 
 Exceptions raised by ezmtls. All derive from EzmtlsError, so callers can catch one type.

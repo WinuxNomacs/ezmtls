@@ -22,6 +22,9 @@ The first release of all three packages (dated when tagged).
   name constraints, an optional CRL URL, an inventory rebuilt from the files if lost.
 - ezmtls: an EST client, `ezmtls.est.ESTClient` and `ezmtls est enroll | renew | cacerts`: certificates
   from the CA service with the key made on the device, renewal in place, CA-made keys on request.
+- ezmtls: automatic renewal: `ezmtls.renew.Renewer` (a background thread or a blocking loop; renews at
+  a third of the lifetime, retries failures, `on_renewed` callback), `ezmtls est keep` and
+  `ezmtls est renew --if-due`.
 - ezmtls: client-side CRL checking: `client_context(crl=...)`, `ezmtls.crl.CRLCache` (fetched from the
   CA service, signature and rollback checked, refreshed at half-life, `on_stale="fail" | "allow"`),
   `ezmtls crl fetch` and `ezmtls connect --crl`.

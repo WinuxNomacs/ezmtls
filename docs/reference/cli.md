@@ -470,6 +470,7 @@ Options:
 Commands:
   cacerts  Show the CA certificates the server at URL (https://host[:port])...
   enroll   Get a first certificate for NAME from the server at URL with a...
+  keep     Keep renewing the certificate in --cert with the server at URL,...
   renew    Renew the certificate in --cert with the server at URL,...
 ```
 
@@ -509,6 +510,30 @@ Options:
   --help          Show this message and exit.
 ```
 
+#### `ezmtls est keep`
+
+```text
+Usage: ezmtls est keep [OPTIONS] URL
+
+  Keep renewing the certificate in --cert with the server at URL, until stopped.
+
+  For a service (systemd, a container): it renews once a third of the lifetime
+  is left, logs each step, retries failures, and stops on SIGTERM, Ctrl+C or
+  Ctrl+Break.
+
+Options:
+  --cert FILE             The certificate to keep renewed (with its key, or with
+                          --key).  [required]
+  --key FILE              Its key file.
+  --ca FILE               The CA certificate to trust (with ezcerts:
+                          public/ca.crt).  [required]
+  --same-key              Keep the key (keys in hardware; the server must allow
+                          it).
+  --interval FLOAT RANGE  Seconds between checks (after a failure: 5 minutes, or
+                          this if shorter).  [default: 3600.0; x>=1]
+  --help                  Show this message and exit.
+```
+
 #### `ezmtls est renew`
 
 ```text
@@ -527,6 +552,8 @@ Options:
   --ca FILE    The CA certificate to trust (with ezcerts: public/ca.crt).
                [required]
   --same-key   Keep the key (keys in hardware; the server must allow it).
+  --if-due     Only when less than a third of the certificate's lifetime is left
+               (a daily cron job).
   --help       Show this message and exit.
 ```
 
