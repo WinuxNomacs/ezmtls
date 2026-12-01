@@ -144,3 +144,34 @@ def test_a_damaged_ca_certificate_file_is_named(setup: tuple[CertificateAuthorit
     ca.close()
     (ca.home / "intermediate" / "ca.crt").write_text("junk")
     _clean_failure(_run(ca.home, "list"), "intermediate", "ca.crt")
+
+
+def test_writing_to_a_place_that_cannot_be_created_is_a_message(
+    setup: tuple[CertificateAuthority, Path], tmp_path: Path
+):
+    ca, _ = setup
+    blocker = tmp_path / "a-file"
+    blocker.write_text("x")
+    result = _run(ca.home, "export", "alice", "--out", str(blocker / "sub" / "alice.pem"))
+    _clean_failure(result, "a-file")
+
+
+@pytest.mark.parametrize("damage", ["missing", "damaged"])
+def test_a_missing_or_damaged_root_crl_says_how_to_republish_it(
+    setup: tuple[CertificateAuthority, Path], damage: str
+):
+    ca, _ = setup
+    path = ca.home / "root" / "crl.pem"
+    if damage == "missing":
+        path.unlink()
+    else:
+        path.write_text("junk")
+    _clean_failure(_run(ca.home, "crl"), "crl --with-root")
+
+
+def test_export_with_its_key_file_missing_says_so(setup: tuple[CertificateAuthority, Path]):
+    ca, _ = setup
+    ca.get("alice").key_path.unlink()
+    result = _run(ca.home, "export", "alice", "--out", str(ca.home.parent / "out.pem"))
+    _clean_failure(result, "key file")
+    assert "CSR" not in result.output

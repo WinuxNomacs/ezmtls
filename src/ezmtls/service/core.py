@@ -181,7 +181,7 @@ class CAService:
     async def _read_expiry(self) -> None:
         try:
             self.crl.next_update, self.crl.root_next_update = await self._run(self.ca.crl_expiry)
-        except (OSError, ValueError):
+        except (OSError, ValueError, EzmtlsError):
             pass  # unreadable: the due check republishes it; /health keeps the last known times
 
     def _crl_unreadable(self) -> bool:
@@ -196,7 +196,7 @@ class CAService:
     def _crl_due(self) -> bool:
         try:
             next_update, _ = self.ca.crl_expiry()
-        except (OSError, ValueError):
+        except (OSError, ValueError, EzmtlsError):
             return True  # missing or damaged: the service holds the key, so publish a fresh one
         remaining = next_update - _x509.now()
         # Republish once a third of the lifetime has passed: two thirds stay as a safety margin.

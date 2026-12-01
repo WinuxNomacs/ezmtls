@@ -51,6 +51,7 @@ from ezmtls._x509 import NameConstraints, Profile, Revocation
 from ezmtls.errors import (
     CAExistsError,
     CANotFoundError,
+    CAStorageError,
     EzmtlsError,
     InvalidNameError,
     NameInUseError,
@@ -675,9 +676,12 @@ class CertificateAuthority:
         if old.not_after - at > dt.timedelta(days=window_days):
             opens = old.not_after - dt.timedelta(days=window_days)
             raise RenewalRefusedError(f"renewal opens {opens:%Y-%m-%d %H:%M} UTC")
-        current = x509.load_pem_x509_certificate(
-            self._folder(old.name).joinpath("cert.pem").read_bytes()
-        )
+        try:
+            current = x509.load_pem_x509_certificate(
+                self._folder(old.name).joinpath("cert.pem").read_bytes()
+            )
+        except (OSError, ValueError) as exc:
+            raise CAStorageError(f"the stored certificate of {old.name!r} cannot be read") from exc
         stored = hashlib.sha256(current.public_bytes(Encoding.DER)).hexdigest()
         if not hmac.compare_digest(stored, fingerprint_sha256.lower()):
             raise RenewalRefusedError("the presented certificate is not the current certificate")
@@ -909,7 +913,7 @@ class CertificateAuthority:
 
     def _write_bundle(self) -> None:
         # Nearest CA first, as nginx expects.
-        bundle = self.ca_crl_path.read_bytes() + self.root_crl_path.read_bytes()
+        bundle = self.ca_crl_path.read_bytes() + self._root_crl_bytes()
         atomic_write(self.crl_bundle_path, bundle)
         self._write_public(bundle)
 
@@ -930,10 +934,26 @@ class CertificateAuthority:
 
     def crl_expiry(self) -> tuple[dt.datetime, dt.datetime]:
         """Next-update times of the intermediate and root CRLs."""
-        times: list[dt.datetime] = []
-        for path in (self.ca_crl_path, self.root_crl_path):
-            times.append(_x509.next_update(x509.load_pem_x509_crl(path.read_bytes())))
-        return times[0], times[1]
+        try:
+            ca_next = _x509.next_update(x509.load_pem_x509_crl(read_bytes(self.ca_crl_path)))
+        except (OSError, ValueError) as exc:
+            raise EzmtlsError(
+                f"{self.ca_crl_path} is missing or damaged: run `ezmtls crl` to publish a new one"
+            ) from exc
+        root_next = _x509.next_update(x509.load_pem_x509_crl(self._root_crl_bytes()))
+        return ca_next, root_next
+
+    def _root_crl_bytes(self) -> bytes:
+        """The root CRL file, checked: only the root key can replace it, so say how."""
+        try:
+            data = read_bytes(self.root_crl_path)
+            x509.load_pem_x509_crl(data)
+        except (OSError, ValueError) as exc:
+            raise EzmtlsError(
+                f"{self.root_crl_path} is missing or damaged: republish it where the root key is,"
+                " with `ezmtls crl --with-root`"
+            ) from exc
+        return data
 
     # ----- export ------------------------------------------------------------------------------
 
@@ -953,7 +973,10 @@ class CertificateAuthority:
         """
         issued = self.get(name)
         if not issued.key_path.is_file():
-            raise EzmtlsError(f"{name!r} was issued from a CSR: the CA does not hold its key")
+            record = self._inventory.current(name)
+            if record is not None and record.from_csr:
+                raise EzmtlsError(f"{name!r} was issued from a CSR: the CA does not hold its key")
+            raise CAStorageError(f"the key file of {name!r} is missing: {issued.key_path}")
         key = _x509.load_key(issued.key_path.read_bytes(), key_passphrase, f"key of {name!r}")
         cert = x509.load_pem_x509_certificate(issued.cert_path.read_bytes())
         if fmt == "pem":

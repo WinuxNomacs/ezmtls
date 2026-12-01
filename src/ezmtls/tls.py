@@ -196,6 +196,9 @@ def _load_identity(
     ctx: ssl.SSLContext, cert: StrPath, key: StrPath | None, passphrase: Passphrase | None
 ) -> None:
     cert_path = Path(cert)
+    for path in (cert_path, *([Path(key)] if key is not None else [])):
+        if not path.is_file():
+            raise EzmtlsError(f"{path} does not exist or is not a file")
     if cert_path.suffix.lower() in _PKCS12_SUFFIXES:
         if key is not None:
             raise EzmtlsError("a PKCS#12 file holds its own key: do not pass `key`")
@@ -364,7 +367,12 @@ def peer_identity_from_headers(
 def _verify_chain(cert: x509.Certificate, ca: Path) -> None:
     # nginx forwards only the leaf, so `ca` should hold the intermediate too (the CA's
     # intermediate/chain.pem); every certificate in it is offered as a possible issuer.
-    anchors = x509.load_pem_x509_certificates(ca.read_bytes())
+    try:
+        anchors = x509.load_pem_x509_certificates(ca.read_bytes())
+    except OSError as exc:
+        raise EzmtlsError(f"cannot read {ca}: {exc.strerror or exc}") from exc
+    except ValueError as exc:
+        raise EzmtlsError(f"{ca} holds no CA certificate (PEM)") from exc
     store = verification.Store(anchors)
     verifier = verification.PolicyBuilder().store(store).build_client_verifier()
     try:
