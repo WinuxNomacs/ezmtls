@@ -219,3 +219,68 @@ def test_a_read_only_inventory_is_reported_not_moved_aside(ca: CertificateAuthor
     assert not list(ca.home.glob("inventory.sqlite3.corrupt-*"))
     with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
         assert [c.name for c in reopened.list()] == ["alice"]
+
+
+def _crl_lists(ca: CertificateAuthority, serial: int) -> bool:
+    crl = x509.load_pem_x509_crl(ca.ca_crl_path.read_bytes())
+    return crl.get_revoked_certificate_by_serial_number(serial) is not None
+
+
+def test_an_unreadable_certificate_file_is_skipped_and_the_rest_rebuilt_in_one_go(
+    ca: CertificateAuthority,
+):
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.issue_client("bob")
+    zed = ca.issue_client("zed")
+    ca.revoke("zed")
+    ca.close()
+    (ca.home / "issued" / "bob" / "cert.pem").write_text("damaged")
+    ca.inventory_path.unlink()
+
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert reopened.inventory_rebuilt
+        assert {(c.name, c.revoked) for c in reopened.list()} == {("alice", True), ("zed", True)}
+        reopened.crl()
+        assert _crl_lists(reopened, alice.serial) and _crl_lists(reopened, zed.serial)
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as again:
+        assert not again.inventory_rebuilt  # the rebuild finished: nothing left half done
+
+
+@pytest.mark.parametrize("damage", ["zero-bytes", "no-tables", "rebuild-never-finished"])
+def test_an_inventory_without_its_completion_mark_is_rebuilt(ca: CertificateAuthority, damage: str):
+    import sqlite3
+
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.close()
+    if damage == "zero-bytes":
+        ca.inventory_path.write_bytes(b"")
+    elif damage == "no-tables":
+        ca.inventory_path.unlink()
+        sqlite3.connect(ca.inventory_path).close()  # a valid, empty SQLite file
+    else:
+        with sqlite3.connect(ca.inventory_path) as conn:
+            conn.execute("DELETE FROM certificates")
+            conn.execute("DELETE FROM meta WHERE key = 'complete'")
+        conn.close()
+
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        assert reopened.inventory_rebuilt
+        assert reopened.get("alice").revoked
+        reopened.crl()
+        assert _crl_lists(reopened, alice.serial)
+
+
+def test_a_new_crl_keeps_revocations_the_inventory_has_lost(ca: CertificateAuthority):
+    import sqlite3
+
+    alice = ca.issue_client("alice")
+    ca.revoke("alice")
+    ca.close()
+    with sqlite3.connect(ca.inventory_path) as conn:
+        conn.execute("UPDATE certificates SET revoked_at = NULL, reason = NULL")
+    conn.close()
+    with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
+        reopened.crl()
+        assert _crl_lists(reopened, alice.serial)  # revocation is never undone by a CRL

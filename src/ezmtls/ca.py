@@ -309,6 +309,7 @@ class CertificateAuthority:
         try:
             ca._write_root_crl(root_key, root_crl_days, at)
             ca.crl(days=crl_days)
+            inventory.mark_complete()
         except BaseException:
             ca.close()
             raise
@@ -325,13 +326,25 @@ class CertificateAuthority:
         # A missing inventory is rebuilt too: starting empty would un-revoke certificates.
         missing = not (home / "inventory.sqlite3").exists()
         inventory, set_aside = Inventory.open(home / "inventory.sqlite3")
-        ca = cls._create(home, inventory, ca_passphrase)
-        if missing or set_aside is not None:
-            ca._rebuild_inventory()
-            log.warning(
-                "rebuilt the inventory from the certificates on disk (%s)",
-                f"unreadable file moved to {set_aside}" if set_aside else "it was missing",
+        try:
+            ca = cls._create(home, inventory, ca_passphrase)
+        except BaseException:
+            inventory.close()
+            raise
+        if missing or set_aside is not None or not inventory.is_complete():
+            reason = (
+                f"unreadable file moved to {set_aside}"
+                if set_aside
+                else "it was missing"
+                if missing
+                else "it was empty or never finished"
             )
+            try:
+                ca._rebuild_inventory()
+            except BaseException:
+                ca.close()
+                raise
+            log.warning("rebuilt the inventory from the certificates on disk (%s)", reason)
             ca.inventory_rebuilt = True
         ca.recovered_inventory = set_aside
         return ca
@@ -758,6 +771,18 @@ class CertificateAuthority:
             for r in self._inventory.revoked()
             if r.revoked_at is not None
         ]
+        # Revocation is never undone: entries of the genuine CRLs already published stay, even if
+        # the inventory lost them (damaged, rebuilt without the certificate's file).
+        listed = {r.serial for r in revoked}
+        for old in self._genuine_crls():
+            for entry in old:
+                if entry.serial_number not in listed:
+                    listed.add(entry.serial_number)
+                    revoked.append(
+                        Revocation(
+                            entry.serial_number, entry.revocation_date_utc, _reason_of(entry)
+                        )
+                    )
         crl = _x509.build_crl(
             self.ca_cert, self._signing_key(), revoked, self._inventory.next_crl_number(), days, at
         )
@@ -852,6 +877,10 @@ class CertificateAuthority:
         signed by it. Revocations are merged from every copy of the CRL the CA keeps and the CRL
         number never goes backwards, so restoring one old copy cannot un-revoke a certificate.
         """
+        with self._inventory.rebuilding():
+            self._rebuild_records()
+
+    def _rebuild_records(self) -> None:
         revocations: dict[int, tuple[dt.datetime, str]] = {}
         for crl in self._genuine_crls():
             number = crl.extensions.get_extension_for_class(x509.CRLNumber).value.crl_number
@@ -875,7 +904,12 @@ class CertificateAuthority:
             for path, current in files:
                 if not path.is_file():
                     continue
-                cert = x509.load_pem_x509_certificate(path.read_bytes())
+                try:
+                    cert = x509.load_pem_x509_certificate(path.read_bytes())
+                except (ValueError, OSError) as exc:
+                    # Its revocation, if any, still reaches every new CRL (see `crl`).
+                    log.warning("skipping %s: unreadable (%s)", path, exc)
+                    continue
                 try:
                     cert.verify_directly_issued_by(self.ca_cert)
                 except (ValueError, TypeError, InvalidSignature):

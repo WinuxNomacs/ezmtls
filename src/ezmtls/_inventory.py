@@ -5,7 +5,8 @@ import datetime as dt
 import json
 import logging
 import sqlite3
-from contextlib import closing
+from collections.abc import Generator
+from contextlib import AbstractContextManager, closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -113,6 +114,7 @@ class Inventory:
     def __init__(self, conn: sqlite3.Connection, path: Path) -> None:
         self._conn = conn
         self.path = path
+        self._bulk = False
 
     @classmethod
     def open(cls, path: Path) -> tuple["Inventory", Path | None]:
@@ -164,8 +166,36 @@ class Inventory:
     def close(self) -> None:
         self._conn.close()
 
-    def _tx(self) -> "_Transaction":
-        return _Transaction(self._conn)
+    def _tx(self) -> AbstractContextManager[None]:
+        # Inside `rebuilding()` every write joins the one rebuild transaction.
+        return contextlib.nullcontext() if self._bulk else _Transaction(self._conn)
+
+    def is_complete(self) -> bool:
+        """Whether this inventory was fully written by `init` or a rebuild (see `mark_complete`).
+
+        A zero-byte or schema-less file, or a rebuild that never finished, lacks the mark.
+        """
+        row = self._conn.execute("SELECT value FROM meta WHERE key = 'complete'").fetchone()
+        return row is not None and row[0] == "1"
+
+    def mark_complete(self) -> None:
+        with self._tx():
+            self._conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('complete', '1')"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+
+    @contextlib.contextmanager
+    def rebuilding(self) -> Generator[None]:
+        """One transaction for a whole rebuild, marked complete at the end: a rebuild that fails
+        halfway leaves nothing behind, so the next open starts it again."""
+        with _Transaction(self._conn):
+            self._bulk = True
+            try:
+                yield
+                self.mark_complete()
+            finally:
+                self._bulk = False
 
     def add(
         self,
