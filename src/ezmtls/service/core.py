@@ -110,7 +110,8 @@ class CAService:
                 await asyncio.to_thread(self._executor.shutdown, wait=True)
         except TimeoutError:
             log.critical("a CA operation is still running after %s s; abandoning it", timeout)
-            self._executor.shutdown(wait=False, cancel_futures=True)
+            # Not waiting, but the queued close still runs if the stuck operation ever finishes.
+            self._executor.shutdown(wait=False)
             return False
         return True
 

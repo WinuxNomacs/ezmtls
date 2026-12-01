@@ -559,10 +559,20 @@ def token_create(
 
 
 def _address(value: str, what: str) -> tuple[str, int]:
+    """An IP address and a port (0-65535), checked before anything else happens."""
+    import ipaddress
+
     host, sep, port = value.rpartition(":")
-    host = host.strip("[]")
-    if not sep or not port.isdigit() or not host:
-        raise click.BadParameter(f"use HOST:PORT (an IP address), not {value!r}", param_hint=what)
+    host = host.removeprefix("[").removesuffix("]")
+    valid = sep and port.isascii() and port.isdigit() and 0 <= int(port) <= 65535
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise click.BadParameter(
+            f"use HOST:PORT with an IP address and a port 0-65535, not {value!r}", param_hint=what
+        )
     return host, int(port)
 
 
@@ -662,6 +672,8 @@ def serve(
     )
     if (admin_listen is None) != (admin_cert is None):
         raise click.UsageError("--admin-listen and --admin-cert go together")
+    public = _address(listen, "--listen")  # before asking for the passphrase
+    admin = _address(admin_listen, "--admin-listen") if admin_listen else None
     config = ServiceConfig(
         home=_home(ctx),
         ca_passphrase=_service_passphrase(ca_passphrase_file),
@@ -673,9 +685,9 @@ def serve(
     )
     runner = ServiceRunner(
         config,
-        public=_address(listen, "--listen"),
+        public=public,
         public_tls_cert=tls_cert,
-        admin=_address(admin_listen, "--admin-listen") if admin_listen else None,
+        admin=admin,
         admin_cert=admin_cert,
     )
     code = asyncio.run(runner.run())
@@ -708,16 +720,20 @@ def echo(ctx: click.Context, listen: str, cert_name: str, idle_timeout: float) -
     import asyncio
     import logging
 
+    from ezmtls.service._net import bind
     from ezmtls.service.echo import EchoServer
 
     logging.basicConfig(level="INFO", format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     host, port = _address(listen, "--listen")
     server = EchoServer(_home(ctx), cert_name, idle_timeout=idle_timeout)
-    click.echo(f"echo server on {host}:{port}; Ctrl+C to stop", err=True)
+    sock = bind(host, port)
+    click.echo(f"echo server on {host}:{sock.getsockname()[1]}; Ctrl+C to stop", err=True)
     try:
-        asyncio.run(server.serve(host, port))
+        asyncio.run(server.serve(host, port, sock=sock))
     except KeyboardInterrupt:
         pass
+    finally:
+        sock.close()
 
 
 @main.command(short_help="Generate nginx, compose and systemd files for this CA.")

@@ -9,12 +9,14 @@ import asyncio
 import contextlib
 import json
 import logging
+import socket
 import ssl
 from pathlib import Path
 
 from cryptography import x509
 
 from ezmtls.ca import CertificateAuthority
+from ezmtls.errors import EzmtlsError
 from ezmtls.tls import PeerIdentity, ReloadableServerContext
 
 log = logging.getLogger(__name__)
@@ -41,10 +43,23 @@ class EchoServer:
         self._poll = crl_poll_interval
         self._crl_mtime = self._crl.stat().st_mtime_ns
 
-    async def serve(self, host: str, port: int, started: asyncio.Event | None = None) -> None:
-        server = await asyncio.start_server(
-            self._handle, host, port, ssl=self.tls.context, limit=MAX_LINE
-        )
+    async def serve(
+        self,
+        host: str,
+        port: int,
+        started: asyncio.Event | None = None,
+        *,
+        sock: socket.socket | None = None,
+    ) -> None:
+        """Serve until cancelled; on `sock` (already bound, see `service._net.bind`) if given."""
+        if sock is not None:
+            server = await asyncio.start_server(
+                self._handle, sock=sock, ssl=self.tls.context, limit=MAX_LINE
+            )
+        else:
+            server = await asyncio.start_server(
+                self._handle, host, port, ssl=self.tls.context, limit=MAX_LINE
+            )
         self.port = int(server.sockets[0].getsockname()[1])
         watcher = asyncio.create_task(self._watch_crl())
         try:
@@ -66,7 +81,7 @@ class EchoServer:
                     self.tls.reload()
                     self._crl_mtime = mtime
                     log.info("reloaded the CRL")
-            except (OSError, ssl.SSLError) as exc:
+            except (OSError, ssl.SSLError, EzmtlsError) as exc:
                 log.error("could not reload the CRL, keeping the previous one: %s", exc)
             except Exception:
                 # Never let the watcher die quietly: the server would keep an old CRL for good.
