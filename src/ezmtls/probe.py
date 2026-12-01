@@ -39,6 +39,16 @@ class ProbeResult:
 
 def parse_target(target: str) -> tuple[str, int, str | None]:
     """(host, port, path) where path is None for a raw TCP (host:port) target."""
+    authority = target.split("://", 1)[-1].split("/", 1)[0]
+    if authority.count(":") > 1 and "[" not in authority:
+        raise ProbeError(f"write IPv6 addresses in brackets, such as [::1]:443, not {target!r}")
+    try:
+        return _parse_target(target)
+    except ValueError as exc:
+        raise ProbeError(f"not a valid target: {target!r} ({exc})") from exc
+
+
+def _parse_target(target: str) -> tuple[str, int, str | None]:
     if "://" in target:
         parts = urlsplit(target)
         if parts.scheme != "https":
@@ -51,12 +61,19 @@ def parse_target(target: str) -> tuple[str, int, str | None]:
         default_port: int | None = 443
     else:
         parts = urlsplit("//" + target)
+        if parts.path:
+            raise ProbeError(
+                "a host:port target has no path; for HTTP use https://host:port/path,"
+                f" not {target!r}"
+            )
         path = None
         default_port = None
     try:
-        port = parts.port or default_port
+        port = parts.port if parts.port is not None else default_port
     except ValueError as exc:
         raise ProbeError(f"invalid port in {target!r}") from exc
+    if port == 0:
+        raise ProbeError(f"port 0 cannot be connected to: {target!r}")
     if not parts.hostname or port is None:
         raise ProbeError(f"give a URL (https://host[:port]/path) or host:port, not {target!r}")
     return parts.hostname, port, path
@@ -168,6 +185,8 @@ def _http_get(
         raise ProbeError(f"{_REJECTED_HINT}: it closed the connection without a response")
     head, sep, body = data.partition(b"\r\n\r\n")
     if not sep:
+        if data.startswith(b"HTTP/") and len(data) >= limit:
+            raise ProbeError(f"the response headers are longer than {limit} bytes")
         raise ProbeError("the server did not send an HTTP response")
     status = head.split(b"\r\n", 1)[0].decode("latin-1")
     return status, body, closed

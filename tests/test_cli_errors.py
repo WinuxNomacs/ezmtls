@@ -175,3 +175,16 @@ def test_export_with_its_key_file_missing_says_so(setup: tuple[CertificateAuthor
     result = _run(ca.home, "export", "alice", "--out", str(ca.home.parent / "out.pem"))
     _clean_failure(result, "key file")
     assert "CSR" not in result.output
+
+
+def test_connect_reports_response_headers_too_long_to_read(
+    setup: tuple[CertificateAuthority, Path], quiet_server: tuple[int, list[bytes]]
+):
+    ca, pem = setup
+    port, answer = quiet_server
+    answer.append(b"HTTP/1.1 200 OK\r\nX-Big: " + b"a" * 70_000)  # headers never end in the limit
+    result = _run(
+        ca.home, "connect", f"https://127.0.0.1:{port}/", "--cert", str(pem),
+        "--ca", str(ca.root_cert_path), "--timeout", "1",
+    )  # fmt: skip
+    _clean_failure(result, "headers")
