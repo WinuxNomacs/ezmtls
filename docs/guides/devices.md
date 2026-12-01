@@ -58,7 +58,8 @@ it from a daily scheduled task; until the window opens it fails harmlessly with 
 Devices can check the servers they talk to against the CA's CRLs too:
 
 ```
-ezmtls crl fetch https://ca.internal:8443 --ca ca.crt --out crl-bundle.pem --if-due   # daily
+# daily:
+ezmtls crl fetch https://ca.internal:8443 --ca ca.crt --out crl-bundle.pem --if-due
 ```
 
 In Python, `ezmtls.crl.CRLCache` does the same and builds the context; it decides what happens if the CRLs
@@ -79,8 +80,8 @@ The service speaks standard EST (RFC 7030), so devices with their own EST client
 token go as HTTP Basic credentials. With globalsign/est's `estclient`:
 
 ```
-estclient enroll -server ca.internal:8443 -explicit ca.crt -user sensor-7 -pass ezm_... \
-    -key sensor.key -cn sensor-7 -out sensor.pem
+estclient enroll -server ca.internal:8443 -explicit ca.crt \
+    -user sensor-7 -pass ezm_... -key sensor.key -cn sensor-7 -out sensor.pem
 ```
 
 Devices built on libest cannot do TLS 1.3: generate the nginx config with `--ca-min-tls 1.2`, and turn off
