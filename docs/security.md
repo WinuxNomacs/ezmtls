@@ -40,6 +40,51 @@ old CRL does not work, but replacing *every* CRL copy with an older genuine one 
 from the files alone. Keep the folder writable only by the CA's owner (and the CA service's user), and
 back it up.
 
+## Securing files on Windows
+
+On Linux and macOS, ezcerts and ezmtls create key files readable by their owner only (mode 0600). Windows
+has no such mode: a new file takes the permissions of its folder, which usually let administrators and
+the SYSTEM account read it too, and sometimes other users. The packages do not change Windows
+permissions themselves, so secure the folders yourself.
+
+**The CA folder.** Do this once, before or after `ezcerts init`. The first command makes the folder
+private to you; the second makes everything already inside it follow the folder. Files ezcerts writes
+later (new keys, renewals, CRLs) are created inside the folder and get the same permissions.
+
+```powershell
+$ca = "$HOME\my-ca"
+New-Item -ItemType Directory -Force $ca | Out-Null
+icacls $ca /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)F"
+icacls "$ca\*" /reset /T /Q
+```
+
+Check the result: `icacls $ca` should list only your account, and `icacls "$ca\root\ca.key"` only your
+account, marked `(I)` (inherited).
+
+!!! warning "Do not add `/T` to the first command"
+    Applied recursively, `/inheritance:r` strips every file inside of its inherited permissions, your own
+    included. Reset the contents to inherit from the folder instead, as the second command does.
+
+The same two commands secure any other folder holding secrets, such as the `secrets` folders that
+`ezcerts nginx` writes (set `$ca` to that folder).
+
+**A single file**, such as a file from `ezcerts export` or a client's key:
+
+```powershell
+icacls alice.pem /inheritance:r /grant:r "${env:USERDOMAIN}\${env:USERNAME}:F"
+```
+
+**The CA service under another account** (a Windows service, for example) needs modify access to the CA
+folder:
+
+```powershell
+icacls $ca /grant "DOMAIN\ca-service-account:(OI)(CI)M"
+```
+
+Administrators can still take ownership of any file, and backup software that runs as SYSTEM loses access
+unless you also grant `"NT AUTHORITY\SYSTEM:(OI)(CI)F"`. Keep the CA on a machine whose administrators
+you trust.
+
 ## Revocation
 
 Revocation uses CRLs. A server that checks CRLs rejects **every** client once the CRL is past its expiry,
@@ -55,7 +100,7 @@ limit how long a missed revocation matters.
 | Keys certified from CSRs | EC P-256, P-384, P-521; RSA of 2048 bits or more; Ed25519, Ed448 (others refused) |
 | TLS | 1.3 minimum (contexts accept `minimum_version=` to lower it) |
 | CA keys | Encrypted, each with its own passphrase of at least 16 characters: PKCS#12 with PBKDF2-HMAC-SHA256 at 600,000 rounds (the OWASP figure) and AES-256 |
-| Key files | Owner-only (0600) on Linux and macOS; on Windows they inherit the folder's permissions |
+| Key files | Owner-only (0600) on Linux and macOS; on Windows they inherit the folder's permissions ([secure the folder](#securing-files-on-windows)) |
 | Lifetimes | Root 10 years, intermediate 5 years, servers 90 days, clients 30 days, CRLs 30 days |
 
 Lifetimes are the developer's choice: every one has an option.

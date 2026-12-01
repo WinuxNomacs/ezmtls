@@ -3,29 +3,33 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Windows: document securing private files** (decided 2026-12-01: documentation only, with example
-   PowerShell commands; no ACL code). See "Cross-platform work" below.
+1. **S2: ezmtls-server core and raw TLS handlers** (see "ezmtls-server and EST").
 
 ### Then
-2. **S2: ezmtls-server core and raw TLS handlers** (see "ezmtls-server and EST").
-3. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
-4. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
+2. **S3: ezmtls-server HTTPS handlers (asyncio + h11).**
+3. **E1: EST in the CA service (ezcerts)** (cacerts, simpleenroll, simplereenroll, csrattrs,
    serverkeygen; TLS 1.2 opt-in; estclient interop test).
-5. **E2: EST client in ezmtls.**
-6. **Client-side CRL checking in ezmtls.**
-7. **Docs for the three packages, ezmtls-server and EST.**
-8. **API review for 1.0** (all three packages).
-9. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
+4. **E2: EST client in ezmtls.**
+5. **Client-side CRL checking in ezmtls.**
+6. **Docs for the three packages, ezmtls-server and EST.**
+7. **API review for 1.0** (all three packages).
+8. **Release v1.0.0** of all three - macOS run on the user's Mac first; release machinery built (see
     "Release 0.1.0"); also waits for the remaining review lows the user picks, the user's PyPI/GitHub
     steps and the history decision.
-10. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
+9. **Client-side automatic renewal** on the EST client, if the user counts it in 1.0.
 
 ### Later
-11. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+10. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
     to this one, approached only once the Python release is feature complete. How to manage the repos and
     sessions is to be discussed then.
 
 ### Done
+- **Windows: securing private files, documented (2026-12-01)** - `docs/security.md` "Securing files on
+  Windows" (icacls: make the CA folder private, reset its contents to inherit, single files, a service
+  account, SYSTEM and backups), with pointers from install, getting started, the CA guide and the nginx
+  guide. Every command was run on Windows 11 against a scratch folder and a real `ezcerts init`: keys and
+  inventory written later inherit owner-only permissions. Found while testing: adding `/T` to the
+  `/inheritance:r` command strips the files inside of all permissions, so the docs warn against it.
 - **P1: split into ezcerts, ezmtls and ezmtls-server (2026-12-01)** - uv workspace with the three
   distributions under `packages/` (all 1.0.0, unreleased). ezmtls keeps the client side and the private
   helpers the siblings share (`_x509`, `_files`, `_net`, `_cli`); ezcerts has the CA, inventory, lock,

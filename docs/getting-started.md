@@ -16,7 +16,9 @@ ezcerts init "My Project"
 `init` asks for two passphrases of at least 16 characters: one for the root key and one for the CA (intermediate) key. Use different
 ones. The root key is only needed again to refresh the root CRL, so it can be kept offline.
 
-On Windows PowerShell, set the folder with `$env:EZCERTS_HOME = "$HOME\my-ca"`.
+On Windows PowerShell, set the folder with `$env:EZCERTS_HOME = "$HOME\my-ca"`, and make it private to you
+first ([Securing files on Windows](security.md#securing-files-on-windows)): Windows does not make key files
+owner-only by itself.
 
 ## 2. Issue certificates
 

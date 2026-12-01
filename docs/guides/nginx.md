@@ -23,7 +23,9 @@ It writes:
 
 On a host install, copy `nginx-host/secrets/*` to `/etc/ezcerts/` (mode 0600, owned by root): the server
 blocks include `proxy-secret-*.conf` from there, and the CA service's unit loads `ca_proxy_secret`. Every
-run of `ezcerts nginx` makes new secrets, so install them on both sides together.
+run of `ezcerts nginx` makes new secrets, so install them on both sides together. Generating on Windows?
+The secret files are owner-only on Linux and macOS only: secure the `secrets` folders yourself
+([Securing files on Windows](../security.md#securing-files-on-windows)).
 
 ## What the generated nginx does
 
