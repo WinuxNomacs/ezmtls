@@ -68,6 +68,11 @@ class EchoServer:
                     log.info("reloaded the CRL")
             except (OSError, ssl.SSLError) as exc:
                 log.error("could not reload the CRL, keeping the previous one: %s", exc)
+            except Exception:
+                # Never let the watcher die quietly: the server would keep an old CRL for good.
+                log.exception(
+                    "unexpected error reloading the CRL; keeping the previous one, retrying"
+                )
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -83,14 +88,16 @@ class EchoServer:
                 "serial": f"{who.serial:x}",
             }
             writer.write(json.dumps(hello).encode() + b"\n")
-            await writer.drain()
+            async with asyncio.timeout(self._idle):
+                await writer.drain()
             while True:
                 async with asyncio.timeout(self._idle):
                     line = await reader.readline()
                 if not line:
                     break
                 writer.write(line)
-                await writer.drain()
+                async with asyncio.timeout(self._idle):  # a client that never reads
+                    await writer.drain()
         except (TimeoutError, asyncio.LimitOverrunError, ValueError):
             pass  # idle too long, or a line over the limit: close the connection
         except (ConnectionError, ssl.SSLError) as exc:

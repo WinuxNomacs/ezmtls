@@ -316,6 +316,56 @@ def test_echo_closes_idle_connections(ca: CertificateAuthority, echo: EchoServer
             assert time.monotonic() - start < 4
 
 
+def test_echo_keeps_watching_the_crl_after_an_unexpected_reload_error(
+    ca: CertificateAuthority, echo: EchoServer
+):
+    alice = ca.issue_client("alice")
+    real = echo.tls.reload
+    attempts = {"n": 0}
+
+    def flaky_reload() -> None:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise ValueError("unexpected failure while reloading")
+        real()
+
+    echo.tls.reload = flaky_reload  # type: ignore[method-assign]
+    ca.revoke("alice")
+
+    def rejected() -> bool:
+        try:
+            return _echo_session(ca, echo.port, alice)[0] == b""
+        except (ssl.SSLError, OSError):
+            return True
+
+    assert _wait_for(rejected)  # the second attempt applied the CRL
+    assert attempts["n"] >= 2
+
+
+def test_echo_closes_a_connection_whose_client_never_reads(
+    ca: CertificateAuthority, echo: EchoServer
+):
+    import socket
+
+    alice = ca.issue_client("alice")
+    with socket.create_connection(("127.0.0.1", echo.port), timeout=5) as raw:
+        raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        with _ctx(ca, alice).wrap_socket(raw, server_hostname="127.0.0.1") as conn:
+            conn.settimeout(0.5)
+            line = b"x" * 60_000 + b"\n"
+            start = time.monotonic()
+            closed = False
+            while time.monotonic() - start < 8:  # write without ever reading the echoes
+                try:
+                    conn.sendall(line)
+                except TimeoutError:
+                    continue  # our send buffer is full: the server stopped reading
+                except (ssl.SSLError, OSError):
+                    closed = True
+                    break
+            assert closed, "the server kept a client that never reads"
+
+
 def test_the_admin_api_renews_and_publishes_crls(
     ca: CertificateAuthority, admin_http: httpx.Client
 ):
