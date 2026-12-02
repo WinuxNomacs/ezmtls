@@ -1191,10 +1191,20 @@ class CertificateAuthority:
     def _record_strays(self) -> None:
         """Record current certificates on disk that the inventory lacks: an operation interrupted
         between writing the files and recording them (a crash, a full disk). Otherwise such a
-        certificate could never be revoked. Only files the intermediate signed count."""
+        certificate could never be revoked. Only files the intermediate signed count.
+
+        A first look runs without the lock (the usual case finds nothing); if it finds any, the
+        check runs again holding it, since another process may be recording those very files."""
+        if self._find_strays():
+            with self._lock:
+                for path, cert, name, profile in self._find_strays():
+                    self._record_stray(path, cert, name, profile)
+
+    def _find_strays(self) -> Sequence[tuple[Path, x509.Certificate, str, Profile]]:
         issued = self.home / "issued"
         if not issued.is_dir():
-            return
+            return []
+        found: list[tuple[Path, x509.Certificate, str, Profile]] = []
         for path in sorted(issued.glob("*/cert.pem")):
             try:
                 cert = x509.load_pem_x509_certificate(path.read_bytes())
@@ -1208,24 +1218,28 @@ class CertificateAuthority:
             except (ValueError, TypeError, InvalidSignature, InvalidNameError):
                 continue
             profile = _profile_of(cert)
-            if profile is None:
-                continue
-            with self._lock:
-                self._inventory.add(
-                    serial=cert.serial_number,
-                    name=name,
-                    profile=profile.value,
-                    subject=cert.subject.rfc4514_string(),
-                    sans=[_x509.san_to_str(s) for s in _x509.sans_of(cert)],
-                    not_before=cert.not_valid_before_utc,
-                    not_after=cert.not_valid_after_utc,
-                    from_csr=not (path.parent / "key.pem").is_file(),
-                )
-            log.warning(
-                "recorded certificate %r serial %x, left unrecorded by an interrupted operation",
-                name,
-                cert.serial_number,
-            )
+            if profile is not None:
+                found.append((path, cert, name, profile))
+        return found
+
+    def _record_stray(
+        self, path: Path, cert: x509.Certificate, name: str, profile: Profile
+    ) -> None:
+        self._inventory.add(
+            serial=cert.serial_number,
+            name=name,
+            profile=profile.value,
+            subject=cert.subject.rfc4514_string(),
+            sans=[_x509.san_to_str(s) for s in _x509.sans_of(cert)],
+            not_before=cert.not_valid_before_utc,
+            not_after=cert.not_valid_after_utc,
+            from_csr=not (path.parent / "key.pem").is_file(),
+        )
+        log.warning(
+            "recorded certificate %r serial %x, left unrecorded by an interrupted operation",
+            name,
+            cert.serial_number,
+        )
 
     def _genuine_crls(self) -> Sequence[x509.CertificateRevocationList]:
         """Every intermediate CRL in the CA folder that the intermediate really signed."""

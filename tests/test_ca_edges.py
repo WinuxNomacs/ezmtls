@@ -72,3 +72,37 @@ def test_revoking_keeps_the_crl_lifetime_already_in_use(ca: CertificateAuthority
     assert crl.next_update_utc is not None
     lifetime = crl.next_update_utc - crl.last_update_utc
     assert dt.timedelta(days=6, hours=23) < lifetime < dt.timedelta(days=7, hours=1)
+
+
+def test_opening_while_another_process_records_a_certificate_does_not_record_it_twice(
+    ca: CertificateAuthority,
+):
+    # Final review before 1.0 (C6): open() saw the files of an operation still in progress as a
+    # stray, then recorded it again once the lock was free (an IntegrityError: open failed).
+    import threading
+    import time
+
+    files_written = threading.Event()
+    recorded: list[int] = []
+
+    def other_process_issues() -> None:  # its own CA object: SQLite is bound to its thread
+        with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as other:
+            real_add = other._inventory.add  # pyright: ignore[reportPrivateUsage]
+
+            def slow_add(**fields: object) -> None:
+                files_written.set()  # the certificate is on disk, not yet in the inventory
+                time.sleep(1.0)
+                real_add(**fields)  # pyright: ignore[reportArgumentType]
+
+            other._inventory.add = slow_add  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+            recorded.append(other.issue_client("bob").serial)
+
+    worker = threading.Thread(target=other_process_issues)
+    worker.start()
+    try:
+        assert files_written.wait(10)
+        with CertificateAuthority.open(ca.home) as opened:
+            serial = opened.get("bob").serial
+    finally:
+        worker.join(30)
+    assert recorded == [serial]
