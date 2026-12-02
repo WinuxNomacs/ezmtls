@@ -42,6 +42,14 @@ Reference results from 2026-12-02 (commit on `main` before the Mac run):
 |---|---|---|
 | Windows 11 | 508 passed, 4 skipped | 506 passed, 6 skipped |
 | Linux (pinned python:3.14-slim container) | 512 passed, 0 skipped | not run |
+| macOS 26 (Apple silicon), first run | 512 passed, 0 skipped | 510 passed, 2 skipped |
+
+Counts from before the `macos-fixes` branch, which added 3 tests (and 1 docker test). The two 3.12 skips
+are the docs reference tests, which need 3.14 on every platform.
+
+`pyright` checks the branches of the platform it runs on: code that uses a Windows-only name
+(`signal.SIGBREAK`, `subprocess.CREATE_NEW_PROCESS_GROUP`) must sit behind `sys.platform == "win32"`,
+not `hasattr`, or pyright fails on macOS and Linux while passing on Windows.
 
 On macOS the POSIX-only tests run too (file permissions, systemd unit paths), so expect the Linux count
 (on 3.12 too), not the Windows one. A skip is fine only if its reason names Windows.
@@ -61,14 +69,15 @@ SIGTERM and needs exit code 0.
 uv run pytest -m docker
 ```
 
-Docker Desktop must be running. 12 passed on Windows (2026-12-02). The first run pulls and builds images
+Docker Desktop must be running. 12 passed on Windows, 13 on macOS after the `macos-fixes` branch
+(2026-12-02). The first run pulls and builds images
 (several minutes); see `.claude/skills/check-nginx-e2e/SKILL.md`.
 
 ## 5. systemd (optional)
 
 `uv run python .claude/skills/check-systemd-unit/systemd_check.py` needs a privileged container with
-systemd as PID 1. It ran on Docker Desktop for Windows (WSL 2); whether Docker Desktop for Mac allows it is
-not known yet. If it fails before the unit starts (cgroups, mounts), note it and move on: Linux covers it.
+systemd as PID 1. It runs on Docker Desktop for Windows (WSL 2) and for Mac (passed 2026-12-02). If it
+fails before the unit starts (cgroups, mounts), note it and move on: Linux covers it.
 
 ## What differs on macOS (look here first when something fails)
 
@@ -85,6 +94,10 @@ not known yet. If it fails before the unit starts (cgroups, mounts), note it and
 - **Python and OpenSSL:** uv's Python brings its own OpenSSL, as on Linux; the system's LibreSSL is not
   involved.
 - **Permissions:** `chmod 0600` is enforced (unlike Windows); the permission tests run here.
+- **Docker Desktop's shared folders** can keep showing a container a stale copy of a file it holds open,
+  or one rewritten in place (seen 2026-12-02): the CA service's SQLite connection missed host changes
+  until it reopened the inventory per operation. Files the host changes for containers are replaced by
+  rename, tests included.
 
 ## Fixing what fails
 

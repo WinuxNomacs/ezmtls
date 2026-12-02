@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -5,6 +6,7 @@ from cryptography import x509
 from helpers import CA_PASS
 
 from ezcerts import CertificateAuthority
+from ezcerts._inventory import Inventory
 
 
 def _corrupt(path: Path) -> None:
@@ -284,3 +286,32 @@ def test_a_new_crl_keeps_revocations_the_inventory_has_lost(ca: CertificateAutho
     with CertificateAuthority.open(ca.home, ca_passphrase=CA_PASS) as reopened:
         reopened.crl()
         assert _crl_lists(reopened, alice.serial)  # revocation is never undone by a CRL
+
+
+def test_reopening_a_deleted_inventory_fails_and_keeps_the_current_connection(tmp_path: Path):
+    path = tmp_path / "inventory.sqlite3"
+    inventory, _ = Inventory.open(path)
+    try:
+        inventory.mark_complete()
+        path.rename(tmp_path / "moved.sqlite3")  # on Windows an open file can still be renamed
+        with pytest.raises(sqlite3.OperationalError):
+            inventory.reopen()
+        assert not path.exists()  # never recreated empty
+        assert inventory.is_complete()  # the previous connection still answers
+    finally:
+        inventory.close()
+
+
+def test_reopening_sees_what_another_connection_wrote_in_any_folder_name(tmp_path: Path):
+    folder = tmp_path / "a b#c%d"  # the URI form must escape these
+    folder.mkdir()
+    path = folder / "inventory.sqlite3"
+    inventory, _ = Inventory.open(path)
+    other, _ = Inventory.open(path)
+    try:
+        other.mark_complete()
+        inventory.reopen()
+        assert inventory.is_complete()
+    finally:
+        inventory.close()
+        other.close()

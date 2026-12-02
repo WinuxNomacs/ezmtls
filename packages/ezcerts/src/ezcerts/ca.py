@@ -440,6 +440,11 @@ class CertificateAuthority:
         """Close the inventory database. A `with` block calls this for you."""
         self._inventory.close()
 
+    def _reopen_inventory(self) -> None:
+        """Read the inventory afresh from the next operation on (see `Inventory.reopen`): for a
+        long-running owner such as the CA service, before each operation."""
+        self._inventory.reopen()
+
     def __enter__(self) -> Self:
         return self
 

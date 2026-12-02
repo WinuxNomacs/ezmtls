@@ -508,7 +508,7 @@ def test_the_echo_command_stops_on_a_signal(ca: CertificateAuthority, web: dict[
     args = [exe, "echo", "--listen", "127.0.0.1:0", "--cert", str(web["cert"]),
             "--key", str(web["key"]), "--ca", str(web["ca"]), "--crl", str(web["crl"])]  # fmt: skip
     windows = sys.platform == "win32"
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0  # type: ignore[attr-defined]
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     proc = subprocess.Popen(args, stderr=subprocess.PIPE, text=True, creationflags=flags)  # noqa: S603
     try:
         assert proc.stderr is not None

@@ -90,7 +90,8 @@ The CLI and the CA service can use the same CA folder at once: every operation t
 holds a lock (`.ezcerts.lock` in the folder), so the others wait a moment (up to 30 seconds) instead of
 interleaving. If publishing a CRL fails after a revocation, the revocation is still recorded: run
 `ezcerts crl`, or let the CA service, which republishes by itself. The lock may not work across
-Docker Desktop's shared folders (a VM in between): there, prefer one writer at a time.
+Docker Desktop's shared folders (a VM in between): there, change the CA from inside the container or
+while the service is stopped ([nginx guide](nginx.md)).
 
 ## Windows
 

@@ -74,9 +74,18 @@ docker compose up -d --build
   hide); it trusts identity headers only from the nginx container's fixed address.
 - The CA service image installs the same ezcerts version from PyPI. To test unreleased code, build the
   wheels (`uv build --all-packages`) and pass the ezmtls and ezcerts wheels with `--wheel` (repeat it).
-- On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM. Revoking with the CLI on the
-  host while the service runs worked in testing, but SQLite over shared folders is less proven than on
-  Linux: prefer one writer at a time.
+- On Docker Desktop (Windows, macOS) the CA folder is shared into a Linux VM, and the CA folder lock may
+  not work across it. The service reads the inventory afresh for every operation, so changes made with
+  the CLI on the host do reach it (on macOS the shared folder otherwise kept showing the service the old
+  file), but two writers at once are not protected. Make changes inside the container instead, where
+  the lock works:
+
+    ```
+    docker compose exec ca-service ezcerts --home /var/lib/ezcerts token create device-1 --profile client
+    docker compose exec ca-service ezcerts --home /var/lib/ezcerts revoke device-1
+    ```
+
+    Or stop the service while you use the CLI on the host.
 
 ## Running on a host with systemd
 
