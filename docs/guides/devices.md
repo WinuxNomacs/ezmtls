@@ -53,6 +53,13 @@ A new key is made and `sensor.pem` is replaced in one step, so a crash never lea
 service that cannot be reached is retried every five minutes (louder in the log once the certificate
 has expired).
 
+A lost answer is not lost for good: the new key waits in `sensor.pem.pending` (owner-only, encrypted
+like the key) until the new certificate is saved. If the answer never arrives (a timeout, a network
+drop) or the save fails, the next attempt asks again with the same key, and the CA answers with the
+certificate it already issued. `ezmtls est enroll` does the same: run it again with the same token.
+This does not work with `ezcerts serve --revoke-on-renew` (the old certificate is revoked as soon as
+the new one is issued, so it cannot ask again) or for keys the CA made (`--server-key`).
+
 In Python, run the renewer in a background thread and reload your contexts when it renews:
 
 ```python

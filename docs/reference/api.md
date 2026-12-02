@@ -338,6 +338,11 @@ A new certificate with the same names, authenticated with the current one (`cert
 and `key`, or one file holding both). A new key is made unless `same_key` (keys that
 cannot change; the server must allow it).
 
+The new key waits in `<key file>.pending` (owner-only, encrypted with `key_passphrase`)
+until the result is saved: if the answer is lost or the save fails, the next call asks
+again with the same key and an ezcerts CA answers with the certificate it already issued.
+A refusal (4xx) deletes it: nothing was issued for it.
+
 ### `Enrollment`
 
 ```python
@@ -345,6 +350,7 @@ class Enrollment(
     certificate: x509.Certificate,
     key: CertificateIssuerPrivateKeyTypes,
     chain: tuple[x509.Certificate, ...] = (),
+    pending_key: Path | None = None,
 )
 ```
 
@@ -363,7 +369,8 @@ def save(
 
 Write the key and certificates. Without `key_path`: one file (key, certificate,
 intermediates), replaced in a single step, readable by its owner only on POSIX. With it:
-the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`.
+the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`, both
+written before either is replaced: a failed save leaves the old pair as it was.
 
 ## `ezmtls.crl`
 
@@ -840,6 +847,10 @@ Issue the certificate a token was created for, for the key in the CSR (single us
 With `name` (EST sends it with the token), a token created for another name is rejected
 and stays usable.
 
+Asked again with the same token and a CSR for the same key while the token has not
+expired (the first answer was lost), it returns the certificate already issued; any other
+key is rejected.
+
 #### `enroll_with_server_key`
 
 ```python
@@ -872,6 +883,11 @@ Refused unless the certificate is the current one of its name, unrevoked, unexpi
 `window_days` of expiry, not an admin certificate, and the CSR holds a different key
 (unless `allow_same_key`: for keys in hardware, RFC 7030's "renewal"). Names and lifetime
 are kept; the CSR's names are ignored.
+
+Asked again for a certificate already replaced (the first answer was lost), with the
+replaced certificate's fingerprint and a CSR for the key of the certificate that replaced
+it, it returns that certificate (if still valid): only the device holding that key can sign
+such a CSR. Any other key is refused.
 
 #### `renew_with_server_key`
 

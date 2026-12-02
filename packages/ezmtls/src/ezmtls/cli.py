@@ -1,12 +1,18 @@
 """Command-line interface of ezmtls (the client side). A thin layer over the library API."""
 
+import dataclasses
 from pathlib import Path
 
 import click
 
 from ezmtls import __version__
 from ezmtls._cli import KEY_ENV, Group, SectionedGroup, passphrase, with_key_passphrase
-from ezmtls.est import Enrollment, ESTClient
+from ezmtls.est import (
+    Enrollment,
+    ESTClient,
+    _dropped_on_refusal,  # pyright: ignore[reportPrivateUsage]
+    _pending_key,  # pyright: ignore[reportPrivateUsage]
+)
 
 TOKEN_ENV = "EZMTLS_EST_TOKEN"  # noqa: S105 (a variable name)
 
@@ -196,7 +202,17 @@ def est_enroll(
     )
     token = passphrase(TOKEN_ENV, f"Enrollment token for {name}")
     client = ESTClient(url, ca=ca)
-    enrolled = client.serverkeygen(name, token) if server_key else client.enroll(name, token)
+    if server_key:
+        enrolled = client.serverkeygen(name, token)
+    else:
+        # The key waits in a .pending file until saved: run again after a lost answer, and the
+        # CA answers with the certificate it already issued for it (the token is used up).
+        target = key_out or out
+        pending = target.with_name(target.name + ".pending")
+        key = _pending_key(pending, secret, None)
+        with _dropped_on_refusal(pending):
+            enrolled = client.enroll(name, token, key=key)
+        enrolled = dataclasses.replace(enrolled, pending_key=pending)
     enrolled.save(out, key_out, key_passphrase=secret)
     _report(enrolled, [out, *([key_out] if key_out else [])])
 

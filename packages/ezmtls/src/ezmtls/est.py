@@ -17,12 +17,13 @@ server's reason. Uses the standard library only (http.client).
 
 import base64
 import binascii
+import contextlib
 import dataclasses
 import http.client
 import json
 import os
 import ssl
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
@@ -34,8 +35,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, load_der_priv
 from cryptography.x509.oid import NameOID
 
 from ezmtls import _x509
-from ezmtls._files import atomic_write, atomic_write_all
-from ezmtls.errors import ESTError
+from ezmtls._files import atomic_write, atomic_write_all, read_bytes
+from ezmtls.errors import ESTError, EzmtlsError
 from ezmtls.tls import client_context
 
 __all__ = ["ESTClient", "Enrollment"]
@@ -51,6 +52,9 @@ class Enrollment:
     certificate: x509.Certificate
     key: CertificateIssuerPrivateKeyTypes
     chain: tuple[x509.Certificate, ...] = ()
+    pending_key: Path | None = dataclasses.field(default=None, repr=False, compare=False)
+    """The file holding the new key until it is saved (see `ESTClient.reenroll`); `save()`
+    deletes it."""
 
     def save(
         self,
@@ -67,8 +71,10 @@ class Enrollment:
         certs = b"".join(_x509.cert_pem(c) for c in (self.certificate, *self.chain))
         if key_path is None:
             atomic_write(Path(cert_path), key_pem + certs, private=True)
-            return
-        atomic_write_all([(Path(key_path), key_pem, True), (Path(cert_path), certs, False)])
+        else:
+            atomic_write_all([(Path(key_path), key_pem, True), (Path(cert_path), certs, False)])
+        if self.pending_key is not None:
+            self.pending_key.unlink(missing_ok=True)
 
 
 class ESTClient:
@@ -119,19 +125,21 @@ class ESTClient:
         key (P-256, made here unless given) never leaves this machine."""
         key = key if key is not None else _x509.generate_key()
         csr = _csr(key, _subject(name))
+        intermediates = self._intermediates()
         body = self._request("POST", "simpleenroll", self._anonymous, csr, _basic(name, token))
-        return self._enrollment(_single(_certs(body)), key)
+        return _enrollment(_single(_certs(body)), key, intermediates)
 
     def serverkeygen(self, name: str, token: str) -> Enrollment:
         """Like `enroll`, but the CA makes the key and sends it back (for devices that cannot make
         keys). The key travels over TLS; prefer `enroll` when the device can make its own."""
         throwaway = _x509.generate_key()  # EST needs a CSR; its key is not used
+        intermediates = self._intermediates()
         body, content_type = self._request_typed(
             "POST", "serverkeygen", self._anonymous, _csr(throwaway, _subject(name)),
             _basic(name, token),
         )  # fmt: skip
         key, cert = _server_key_parts(body, content_type)
-        return self._enrollment(cert, key)
+        return _enrollment(cert, key, intermediates)
 
     def reenroll(
         self,
@@ -143,22 +151,35 @@ class ESTClient:
     ) -> Enrollment:
         """A new certificate with the same names, authenticated with the current one (`cert`
         and `key`, or one file holding both). A new key is made unless `same_key` (keys that
-        cannot change; the server must allow it)."""
-        current_key = _load_key(Path(key) if key is not None else Path(cert), key_passphrase)
+        cannot change; the server must allow it).
+
+        The new key waits in `<key file>.pending` (owner-only, encrypted with `key_passphrase`)
+        until the result is saved: if the answer is lost or the save fails, the next call asks
+        again with the same key and an ezcerts CA answers with the certificate it already issued.
+        A refusal (4xx) deletes it: nothing was issued for it.
+        """
+        key_file = Path(key) if key is not None else Path(cert)
+        current_key = _load_key(key_file, key_passphrase)
         current = _first_cert(Path(cert))
-        new_key = current_key if same_key else _x509.generate_key()
+        pending: Path | None = None
+        if same_key:
+            new_key = current_key
+        else:
+            pending = key_file.with_name(key_file.name + ".pending")
+            new_key = _pending_key(pending, key_passphrase, current_key)
         ctx = client_context(cert, key, ca=self.ca, key_passphrase=key_passphrase)
-        body = self._request("POST", "simplereenroll", ctx, _csr(new_key, current.subject))
-        return self._enrollment(_single(_certs(body)), new_key)
+        intermediates = self._intermediates()
+        with _dropped_on_refusal(pending):
+            body = self._request("POST", "simplereenroll", ctx, _csr(new_key, current.subject))
+        enrollment = _enrollment(_single(_certs(body)), new_key, intermediates)
+        return dataclasses.replace(enrollment, pending_key=pending)
 
     # ----- plumbing --------------------------------------------------------------------------
 
-    def _enrollment(
-        self, cert: x509.Certificate, key: CertificateIssuerPrivateKeyTypes
-    ) -> Enrollment:
-        intermediates = [c for c in self.cacerts() if c.subject != c.issuer]  # not the root
-        chain = tuple(c for c in intermediates if c.subject == cert.issuer)
-        return Enrollment(cert, key, chain)
+    def _intermediates(self) -> list[x509.Certificate]:
+        """The CA certificates other than the root, fetched before asking for a certificate: once
+        it is issued, a failure here would lose it."""
+        return [c for c in self.cacerts() if c.subject != c.issuer]
 
     def _request(
         self,
@@ -199,6 +220,46 @@ class ESTClient:
                 f"EST {operation} refused ({response.status}): {_reason(data)}", response.status
             )
         return data, response.getheader("Content-Type", "")
+
+
+def _enrollment(
+    cert: x509.Certificate,
+    key: CertificateIssuerPrivateKeyTypes,
+    intermediates: Sequence[x509.Certificate],
+) -> Enrollment:
+    return Enrollment(cert, key, tuple(c for c in intermediates if c.subject == cert.issuer))
+
+
+@contextlib.contextmanager
+def _dropped_on_refusal(pending: Path | None) -> Generator[None]:
+    """Delete the pending key when the server refuses (4xx): nothing was issued for it. After a
+    timeout or a 5xx the CA may have issued, so it stays for the next attempt."""
+    try:
+        yield
+    except ESTError as exc:
+        if pending is not None and exc.status is not None and 400 <= exc.status < 500:
+            pending.unlink(missing_ok=True)
+        raise
+
+
+def _pending_key(
+    path: Path,
+    passphrase: _Passphrase | None,
+    current: CertificateIssuerPrivateKeyTypes | None,
+) -> CertificateIssuerPrivateKeyTypes:
+    """The key left in `path` by an attempt whose answer never arrived, or a new one written
+    there before it is used. A leftover equal to `current` (already saved) is replaced."""
+    try:
+        key = _x509.load_key(read_bytes(path), passphrase, f"pending key in {path}")
+        if isinstance(key, CertificateIssuerPrivateKeyTypes) and (
+            current is None or key.public_key() != current.public_key()
+        ):
+            return key
+    except (OSError, ValueError, EzmtlsError):
+        pass  # none, unreadable, or for another passphrase: start afresh
+    key = _x509.generate_key()
+    atomic_write(path, _x509.key_to_pem(key, passphrase), private=True)
+    return key
 
 
 def _trusting(ca: Path) -> ssl.SSLContext:
