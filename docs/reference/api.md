@@ -244,7 +244,9 @@ def probe(
 Connect with `ctx` (normally from `client_context`), make one request, report the result.
 
 For https:// targets a GET is sent and the response read. For host:port targets nothing is
-sent; whatever the server sends first within a short wait is returned.
+sent; whatever the server sends first within a short wait is returned. A server that closes
+the connection without sending anything raises ProbeError: that is how many refuse a client
+certificate after the handshake.
 
 ## `ezmtls.est`
 
@@ -1251,7 +1253,8 @@ async def serve(
 ```
 
 Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
-listening), serve on it instead of binding `listen`.
+listening), serve on it instead of binding `listen`. A stop asked for before this starts
+(a signal during start-up) makes it stop as soon as it is listening.
 
 #### `stop`
 
@@ -1362,7 +1365,8 @@ async def serve(
 ```
 
 Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
-listening), serve on it instead of binding `listen`.
+listening), serve on it instead of binding `listen`. A stop asked for before this starts
+(a signal during start-up) makes it stop as soon as it is listening.
 
 #### `stop`
 

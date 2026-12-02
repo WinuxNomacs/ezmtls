@@ -190,3 +190,32 @@ def test_a_wrong_key_passphrase_in_the_environment_still_fails_for_encrypted_key
     )
     assert result.exit_code == 1
     assert "wrong passphrase" in result.output
+
+
+def test_connect_to_host_and_port_reports_a_silent_close_as_a_rejection(
+    ca: CertificateAuthority,
+):
+    # Final review before 1.0 (D1): a server that closes right after the handshake (how many refuse
+    # a revoked client) was reported as "client certificate accepted", exit 0.
+    web = ca.issue_server("web", ["127.0.0.1"])
+    alice = ca.issue_client("alice")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(web.fullchain_path, web.key_path)
+    listener = socket.create_server(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+
+    def close_after_handshake() -> None:
+        conn, _ = listener.accept()
+        with ctx.wrap_socket(conn, server_side=True) as tls_conn:
+            tls_conn.shutdown(socket.SHUT_RDWR)
+
+    thread = threading.Thread(target=close_after_handshake, daemon=True)
+    thread.start()
+    try:
+        result = _connect(ca, alice, f"127.0.0.1:{port}")
+    finally:
+        thread.join(5)
+        listener.close()
+    assert result.exit_code == 1, result.output
+    assert "accepted" not in result.output
+    assert "rejected the connection after the handshake" in result.output

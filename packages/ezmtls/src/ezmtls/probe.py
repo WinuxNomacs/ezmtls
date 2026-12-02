@@ -86,7 +86,9 @@ def probe(
     """Connect with `ctx` (normally from `client_context`), make one request, report the result.
 
     For https:// targets a GET is sent and the response read. For host:port targets nothing is
-    sent; whatever the server sends first within a short wait is returned.
+    sent; whatever the server sends first within a short wait is returned. A server that closes
+    the connection without sending anything raises ProbeError: that is how many refuse a client
+    certificate after the handshake.
     """
     host, port, path = _parse_target(target)
     try:
@@ -198,4 +200,6 @@ def _first_bytes(conn: ssl.SSLSocket, wait: float, limit: int) -> tuple[bytes, b
         raise ProbeError(f"{_REJECTED_HINT}: {exc.reason or exc}") from exc
     except ConnectionError as exc:
         raise ProbeError(f"{_REJECTED_HINT}: {exc}") from exc
-    return chunk, chunk == b""
+    if not chunk:
+        raise ProbeError(f"{_REJECTED_HINT}: it closed the connection without sending anything")
+    return chunk, False
