@@ -167,6 +167,24 @@ class Inventory:
     def close(self) -> None:
         self._conn.close()
 
+    def reopen(self) -> None:
+        """Replace the connection with a fresh one to the same file, between transactions.
+
+        File sharing that caches open files (Docker Desktop for Mac, seen 2026-12-02) can keep
+        showing a long-lived connection the file as it was, hiding what other processes wrote. A
+        fresh open reads it anew. The file must exist (`mode=rw`): a deleted inventory is an error
+        here, never silently recreated empty; on any failure the current connection stays.
+        """
+        conn = sqlite3.connect(
+            self.path.absolute().as_uri() + "?mode=rw",
+            uri=True,
+            timeout=BUSY_TIMEOUT,
+            isolation_level=None,
+        )
+        conn.row_factory = sqlite3.Row
+        old, self._conn = self._conn, conn
+        old.close()
+
     def _tx(self) -> AbstractContextManager[None]:
         # Inside `rebuilding()` every write joins the one rebuild transaction.
         return contextlib.nullcontext() if self._bulk else _Transaction(self._conn)
