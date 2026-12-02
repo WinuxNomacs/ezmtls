@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, load_der_priv
 from cryptography.x509.oid import NameOID
 
 from ezmtls import _x509
-from ezmtls._files import atomic_write
+from ezmtls._files import atomic_write, atomic_write_all
 from ezmtls.errors import ESTError
 from ezmtls.tls import client_context
 
@@ -61,14 +61,14 @@ class Enrollment:
     ) -> None:
         """Write the key and certificates. Without `key_path`: one file (key, certificate,
         intermediates), replaced in a single step, readable by its owner only on POSIX. With it:
-        the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`."""
+        the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`, both
+        written before either is replaced: a failed save leaves the old pair as it was."""
         key_pem = _x509.key_to_pem(self.key, key_passphrase)
         certs = b"".join(_x509.cert_pem(c) for c in (self.certificate, *self.chain))
         if key_path is None:
             atomic_write(Path(cert_path), key_pem + certs, private=True)
             return
-        atomic_write(Path(key_path), key_pem, private=True)
-        atomic_write(Path(cert_path), certs)
+        atomic_write_all([(Path(key_path), key_pem, True), (Path(cert_path), certs, False)])
 
 
 class ESTClient:

@@ -195,3 +195,29 @@ def test_the_cli_shows_the_ca_certificates_and_reports_refusals_plainly(
     )
     assert refused.exit_code == 1
     assert "refused (401)" in refused.output and "Traceback" not in refused.output
+
+
+def test_a_failed_save_to_separate_files_leaves_the_old_key_and_certificate_together(
+    ca: CertificateAuthority, tmp_path: Path
+):
+    # Final review before 1.0 (C2): the key was replaced first; a failed certificate write left a
+    # new key next to the old certificate, and the client could neither connect nor renew.
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from ezmtls.est import Enrollment
+
+    issued = ca.issue_client("device-1")
+    out = tmp_path / "device"
+    out.mkdir()
+    key_path = out / "key.pem"
+    key_path.write_bytes(b"the old key")
+    cert_path = out / "fullchain.pem"
+    cert_path.mkdir()  # the certificate cannot be written: renaming onto a folder fails
+    enrollment = Enrollment(
+        x509.load_pem_x509_certificate(issued.cert_path.read_bytes()),
+        ec.generate_private_key(ec.SECP256R1()),
+    )
+    with pytest.raises(OSError):
+        enrollment.save(cert_path, key_path)
+    assert key_path.read_bytes() == b"the old key"
+    assert sorted(p.name for p in out.iterdir()) == ["fullchain.pem", "key.pem"]  # no temps
