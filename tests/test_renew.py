@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cryptography import x509
@@ -20,6 +21,7 @@ from service_harness import RunningService, make_runner
 
 from ezcerts import CertificateAuthority
 from ezmtls import _x509 as shared_x509
+from ezmtls.errors import ESTError
 from ezmtls.est import Enrollment, ESTClient
 from ezmtls.renew import Renewer
 
@@ -231,3 +233,62 @@ def test_est_keep_runs_until_a_signal_and_exits_cleanly(
             proc.wait(10)
         if proc.stderr is not None:
             proc.stderr.close()
+
+
+# ----- final review before 1.0 (C1): a lost answer is asked for again --------------------------
+
+
+def _lose_first_answer(monkeypatch: pytest.MonkeyPatch, operation: str) -> list[str]:
+    """The first `operation` request reaches the CA (which issues), but its answer is lost."""
+    real = ESTClient._request_typed  # pyright: ignore[reportPrivateUsage]
+    lost: list[str] = []
+
+    def lossy(self: ESTClient, method: str, op: str, *args: object) -> tuple[bytes, str]:
+        answer = real(self, method, op, *args)  # type: ignore[arg-type]
+        if op == operation and not lost:
+            lost.append(op)
+            raise ESTError(f"EST {op} failed: timed out")
+        return answer
+
+    monkeypatch.setattr(ESTClient, "_request_typed", lossy)
+    return lost
+
+
+def test_a_renewal_whose_answer_was_lost_is_completed_by_the_next_check(
+    ca: CertificateAuthority,
+    service: RunningService,
+    device: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    before = _serial(device)
+    lost = _lose_first_answer(monkeypatch, "simplereenroll")
+    renewer = Renewer(ESTClient(service.public_url, ca=ca.root_cert_path), device)
+    _client_clock(monkeypatch, 2.5)
+    assert not renewer.check()
+    assert lost and ca.get("device-1").serial != before  # the CA renewed; the device missed it
+    assert renewer.check(), renewer.last_error
+    assert _serial(device) == ca.get("device-1").serial
+    assert not list(device.parent.glob("*.pending"))  # the waiting key is gone once saved
+
+
+def test_a_renewal_whose_save_failed_is_completed_by_the_next_check(
+    ca: CertificateAuthority,
+    service: RunningService,
+    device: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    real_save = Enrollment.save
+    failures: list[int] = []
+
+    def disk_full_once(self: Enrollment, *args: Any, **kwargs: Any) -> None:
+        if not failures:
+            failures.append(1)
+            raise OSError(28, "No space left on device")
+        real_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(Enrollment, "save", disk_full_once)
+    renewer = Renewer(ESTClient(service.public_url, ca=ca.root_cert_path), device)
+    _client_clock(monkeypatch, 2.5)
+    assert not renewer.check()
+    assert renewer.check(), renewer.last_error
+    assert _serial(device) == ca.get("device-1").serial

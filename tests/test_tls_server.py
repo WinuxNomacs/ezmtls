@@ -526,3 +526,29 @@ def test_the_echo_command_stops_on_a_signal(ca: CertificateAuthority, web: dict[
             proc.wait(10)
         if proc.stderr is not None:
             proc.stderr.close()
+
+
+# ----- final review before 1.0 (C7) ----------------------------------------------------------
+
+
+def test_a_stop_asked_for_before_serving_starts_stops_the_server_once_it_starts(
+    ca: CertificateAuthority, web: dict[str, Path], caplog: pytest.LogCaptureFixture
+):
+    alice = ca.issue_client("alice")
+    server = _echo(_server(web, stop_timeout=1.0))
+    server.stop()  # e.g. a signal or another thread, before serve() is running
+
+    async def serve() -> None:
+        async with asyncio.timeout(10):
+            await server.serve("127.0.0.1:0")
+
+    with caplog.at_level(logging.INFO, "ezmtls_server"):
+        asyncio.run(serve())
+    assert "stopped" in caplog.text
+    assert "cancelling" not in caplog.text
+
+    # The early stop was used up: in a later run, one stop is graceful (open connections get
+    # stop_timeout), not forced (cancelled at once).
+    with running(server) as run, _connect(run.port, _client(ca, alice)) as conn:
+        conn.makefile("rb").readline()
+        assert run.stop() >= 0.9

@@ -12,14 +12,16 @@ def upload(req: Request) -> dict[str, object]:
 server.run("0.0.0.0:8443")
 ```
 
-HTTP/1.1 only, on h11. Every request is answered:
-- 400: malformed, or Content-Length together with Transfer-Encoding;
+HTTP/1.1 only, on h11. HEAD is answered by the GET handler, without the body. The path is
+percent-decoded once; a segment that decodes to `.`, `..` or holds a slash, backslash or NUL is
+refused, so a `{name}` value is always one plain path segment. Every request is answered:
+- 400: malformed, a refused path segment, or Content-Length together with Transfer-Encoding;
 - 404, 405: no such path, or not with this method;
 - 408: the head or body too slow;
 - 413, 431: a body over `max_body`, a head over `max_header_bytes`;
 - 501: a transfer coding other than chunked;
 - 503: a handler over `handler_timeout`;
-- 500: a handler error (logged with its traceback).
+- 500: a handler error, or a result that cannot be sent (logged with its traceback).
 """
 
 import asyncio
@@ -32,7 +34,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import h11
@@ -57,9 +59,9 @@ class Request:
     """Who the client is, from its verified certificate."""
     method: str
     path: str
-    """The path, percent-decoded, without the query string."""
+    """The path, percent-decoded once, without the query string."""
     params: Mapping[str, str]
-    """Values of the route's `{name}` segments."""
+    """Values of the route's `{name}` segments (percent-decoded once)."""
     query: Mapping[str, str]
     """Query string values (the last one when a name repeats)."""
     headers: Mapping[str, str]
@@ -106,6 +108,19 @@ class _Route:
     path: str
     handler: RouteHandler
     pattern: re.Pattern[str] = dataclasses.field(repr=False, compare=False)
+
+
+_REFUSED_IN_SEGMENT = re.compile(r"[/\\\x00]")
+
+
+def _decode_path(raw: str) -> str | None:
+    """The path percent-decoded once, segment by segment; None if a segment decodes to `.`, `..`
+    or holds a slash, backslash or NUL (a path traversal through a `{name}` value)."""
+    segments = [unquote(s) for s in raw.split("/")]
+    for segment in segments[1:]:
+        if segment in (".", "..") or _REFUSED_IN_SEGMENT.search(segment):
+            return None
+    return "/".join(segments)
 
 
 _SEGMENT = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -254,7 +269,7 @@ class HTTPSServer(ServerBase):
                 if head is None:
                     return
                 response = await self._answer(conn, reader, writer, head, peer, remote)
-                await self._send(conn, writer, response)
+                await self._send(conn, writer, response, head=head.method == b"HEAD")
                 if conn.our_state is not h11.DONE or conn.their_state is not h11.DONE:
                     return  # MUST_CLOSE (no keep-alive), or the request body was left unread
                 conn.start_next_cycle()
@@ -341,13 +356,17 @@ class HTTPSServer(ServerBase):
         method = head.method.decode("ascii", "replace")
         target = head.target.decode("ascii", "replace")
         split = urlsplit(target)
-        path = unquote(split.path)
+        path = _decode_path(split.path)
+        if path is None:
+            return _error(400, "a path segment decodes to '.', '..', a slash, backslash or NUL")
         found = [(r, m) for r in self._routes if (m := r.pattern.match(path))]
         if not found:
             return _error(404, f"nothing at {path}")
-        matching = [(r, m) for r, m in found if r.method == method]
+        wanted = "GET" if method == "HEAD" else method
+        matching = [(r, m) for r, m in found if r.method == wanted]
         if not matching:
-            allowed = ", ".join(sorted({r.method for r, _ in found}))
+            methods = {r.method for r, _ in found}
+            allowed = ", ".join(sorted(methods | ({"HEAD"} if "GET" in methods else set())))
             response = _error(405, f"{method} is not allowed here (allowed: {allowed})")
             response.headers = {"allow": allowed}
             return response
@@ -364,7 +383,7 @@ class HTTPSServer(ServerBase):
             peer=peer,
             method=method,
             path=path,
-            params={k: unquote(v) for k, v in match.groupdict().items()},
+            params=match.groupdict(),
             query=dict(parse_qsl(split.query, keep_blank_values=True)),
             headers=headers,
             body=body,
@@ -404,7 +423,7 @@ class HTTPSServer(ServerBase):
                     result = await route.handler(request)
                 else:
                     result = await asyncio.to_thread(route.handler, request)
-            return _to_response(result)
+            return _prepare(_to_response(result))
         except HTTPError as exc:
             return _error(exc.status, exc.message)
         except TimeoutError:
@@ -422,14 +441,26 @@ class HTTPSServer(ServerBase):
             return _error(500, "internal error")
 
     async def _send(
-        self, conn: h11.Connection, writer: asyncio.StreamWriter, response: Response
+        self,
+        conn: h11.Connection,
+        writer: asyncio.StreamWriter,
+        response: Response,
+        *,
+        head: bool = False,
     ) -> None:
-        body, content_type = _encode(response)
+        """Send a prepared response (see `_prepare`). HEAD, 204 and 304 answers carry no body
+        (h11 refuses one); a HEAD answer keeps the Content-Length the GET answer would have."""
+        response = _prepare(response)  # a no-op for prepared ones; error answers are built here
+        body = cast(bytes, response.body)
         headers = {k.lower(): v for k, v in response.headers.items()}
-        if content_type and body and "content-type" not in headers:
-            headers["content-type"] = content_type
-        if response.status not in (204, 304):
+        if response.status in (204, 304):
+            body = b""
+            headers.pop("content-length", None)
+            headers.pop("content-type", None)
+        else:
             headers["content-length"] = str(len(body))
+        if head:
+            body = b""
         if conn.their_state is not h11.DONE:
             headers["connection"] = "close"  # the request body was not read: do not reuse
         out = bytearray()
@@ -492,12 +523,24 @@ def _to_response(result: object) -> Response:
     )
 
 
-def _encode(response: Response) -> tuple[bytes, str | None]:
+def _prepare(response: Response) -> Response:
+    """The response with its body encoded to bytes and its Content-Type set, checked so that h11
+    will send it: raises (and the caller answers 500) for a body that cannot be encoded, a status
+    outside 200-599 or a header h11 refuses, instead of dropping the connection mid-answer."""
     body = response.body
+    content_type = response.content_type
     if body is None:
-        return b"", response.content_type
-    if isinstance(body, bytes):
-        return body, response.content_type or "application/octet-stream"
-    if isinstance(body, str):
-        return body.encode("utf-8"), response.content_type or "text/plain; charset=utf-8"
-    return json.dumps(body).encode("utf-8"), response.content_type or "application/json"
+        data = b""
+    elif isinstance(body, bytes):
+        data, content_type = body, content_type or "application/octet-stream"
+    elif isinstance(body, str):
+        data, content_type = body.encode("utf-8"), content_type or "text/plain; charset=utf-8"
+    else:
+        data, content_type = json.dumps(body).encode("utf-8"), content_type or "application/json"
+    if not 200 <= response.status <= 599:
+        raise ValueError(f"a handler answered status {response.status}; use 200 to 599")
+    headers = {k.lower(): v for k, v in response.headers.items()}
+    if content_type and data and "content-type" not in headers:
+        headers["content-type"] = content_type
+    h11.Response(status_code=response.status, headers=list(headers.items()))  # h11's checks
+    return Response(response.status, data, headers, content_type)

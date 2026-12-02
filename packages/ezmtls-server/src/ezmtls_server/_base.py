@@ -122,13 +122,16 @@ class ServerBase:
         self, listen: str = DEFAULT_LISTEN, *, sock: socket.socket | None = None
     ) -> None:
         """Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
-        listening), serve on it instead of binding `listen`."""
+        listening), serve on it instead of binding `listen`. A stop asked for before this starts
+        (a signal during start-up) makes it stop as soon as it is listening."""
         self._before_serve()
         if sock is None:
             sock = bind(*parse_listen(listen))
         self._loop = asyncio.get_running_loop()
         self._stop_event = asyncio.Event()
         self._force_event = asyncio.Event()
+        if self._stop_requested:  # asked before the loop was known: stop() could not set it
+            self._stop_event.set()
         server = await asyncio.start_server(
             self._accept,
             sock=sock,
@@ -160,16 +163,18 @@ class ServerBase:
             with contextlib.suppress(asyncio.CancelledError):
                 await watcher
             self._port = None
+            self._loop = None
+            self._stop_requested = False  # used up: a later serve() starts afresh
             log.info("stopped")
 
     def stop(self, force: bool = False) -> None:
         """Ask the server to stop (from any thread): open connections get `stop_timeout` seconds,
         or are cancelled at once with `force` (or when stop was already asked for)."""
-        loop = self._loop
         force = force or self._stop_requested
-        self._stop_requested = True
+        self._stop_requested = True  # before reading the loop: serve() checks it after setting it
+        loop = self._loop
         if loop is None:
-            return
+            return  # serve() has not started: it sees _stop_requested
 
         def apply() -> None:
             if self._stop_event is not None:

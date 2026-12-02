@@ -655,7 +655,11 @@ class CertificateAuthority:
     def enroll(self, token: str, csr_pem: bytes, *, name: str | None = None) -> IssuedCertificate:
         """Issue the certificate a token was created for, for the key in the CSR (single use).
         With `name` (EST sends it with the token), a token created for another name is rejected
-        and stays usable."""
+        and stays usable.
+
+        Asked again with the same token and a CSR for the same key while the token has not
+        expired (the first answer was lost), it returns the certificate already issued; any other
+        key is rejected."""
         return self._enroll(token, lambda: _x509.load_csr(csr_pem).public_key(), name)
 
     @_locked
@@ -676,6 +680,9 @@ class CertificateAuthority:
         # The token first: a wrong token gets "rejected" (401), and no CSR work is done for it.
         record = self._inventory.take_token(token_hash, _x509.now())
         if record is None:
+            again = self._enrollment_again(token_hash, public_key, name)
+            if again is not None:
+                return again
             raise TokenRejectedError("the enrollment token is unknown, already used or expired")
         if name is not None and name != record.name:
             self._inventory.release_token(token_hash)
@@ -687,6 +694,44 @@ class CertificateAuthority:
             # the device can retry. Safe: the CA lock is held for the whole enrollment.
             self._inventory.release_token(token_hash)
             raise
+
+    def _enrollment_again(
+        self,
+        token_hash: str,
+        public_key: Callable[[], CertificatePublicKeyTypes] | None,
+        name: str | None,
+    ) -> IssuedCertificate | None:
+        """The certificate a used, unexpired token already produced, if the request is for its
+        key: only the device holding that key can sign such a CSR. Not for CA-made keys."""
+        if public_key is None:
+            return None
+        used = self._inventory.used_token(token_hash, _x509.now())
+        if used is None or (name is not None and name != used.name):
+            return None
+        return self._answer_again(used.name, public_key(), "enrollment")
+
+    def _answer_again(
+        self, name: str, public_key: CertificatePublicKeyTypes, what: str
+    ) -> IssuedCertificate | None:
+        """The current certificate of `name` if it is valid and for `public_key`."""
+        current = self._inventory.current(name)
+        if current is None or current.revoked or _x509.now() >= current.not_after:
+            return None
+        try:
+            cert = x509.load_pem_x509_certificate(
+                self._folder(name).joinpath("cert.pem").read_bytes()
+            )
+        except (OSError, ValueError):
+            return None
+        if cert.serial_number != current.serial or cert.public_key() != public_key:
+            return None
+        log.info(
+            "%s of %r asked again with the same key: answered with serial %x, already issued",
+            what,
+            name,
+            current.serial,
+        )
+        return self._issued(current)
 
     def _issue_for_token(
         self, record: TokenRecord, public_key: Callable[[], CertificatePublicKeyTypes] | None
@@ -735,6 +780,11 @@ class CertificateAuthority:
         `window_days` of expiry, not an admin certificate, and the CSR holds a different key
         (unless `allow_same_key`: for keys in hardware, RFC 7030's "renewal"). Names and lifetime
         are kept; the CSR's names are ignored.
+
+        Asked again for a certificate already replaced (the first answer was lost), with the
+        replaced certificate's fingerprint and a CSR for the key of the certificate that replaced
+        it, it returns that certificate (if still valid): only the device holding that key can sign
+        such a CSR. Any other key is refused.
         """
         csr = _x509.load_csr(csr_pem)
         return self._renew(
@@ -774,6 +824,10 @@ class CertificateAuthority:
         at = _x509.now()
         if old is None:
             raise RenewalRefusedError("this certificate was not issued by this CA")
+        if not old.current:
+            again = self._renewal_again(old, public_key, fingerprint_sha256, at)
+            if again is not None:
+                return again
         if old.revoked:
             raise RenewalRefusedError("this certificate is revoked")
         if not old.current:
@@ -823,6 +877,28 @@ class CertificateAuthority:
         if revoke_old:
             self._revoke_serial(old.serial, "superseded")
         return issued
+
+    def _renewal_again(
+        self,
+        old: Record,
+        public_key: CertificatePublicKeyTypes | None,
+        fingerprint_sha256: str,
+        at: dt.datetime,
+    ) -> IssuedCertificate | None:
+        """The certificate that replaced `old`, for a renewal asked again (see `renew_with_csr`)."""
+        if public_key is None or at >= old.not_after:
+            return None
+        if old.revoked and old.reason != "superseded":
+            return None
+        archived = self._folder(old.name) / "archive" / f"{old.serial:x}.pem"
+        try:
+            presented = x509.load_pem_x509_certificate(archived.read_bytes())
+        except (OSError, ValueError):
+            return None
+        stored = hashlib.sha256(presented.public_bytes(Encoding.DER)).hexdigest()
+        if not hmac.compare_digest(stored, fingerprint_sha256.lower()):
+            return None
+        return self._answer_again(old.name, public_key, "renewal")
 
     def _require_new(self, name: str) -> None:
         if self._inventory.name_exists(validate_name(name)):
@@ -1191,10 +1267,20 @@ class CertificateAuthority:
     def _record_strays(self) -> None:
         """Record current certificates on disk that the inventory lacks: an operation interrupted
         between writing the files and recording them (a crash, a full disk). Otherwise such a
-        certificate could never be revoked. Only files the intermediate signed count."""
+        certificate could never be revoked. Only files the intermediate signed count.
+
+        A first look runs without the lock (the usual case finds nothing); if it finds any, the
+        check runs again holding it, since another process may be recording those very files."""
+        if self._find_strays():
+            with self._lock:
+                for path, cert, name, profile in self._find_strays():
+                    self._record_stray(path, cert, name, profile)
+
+    def _find_strays(self) -> Sequence[tuple[Path, x509.Certificate, str, Profile]]:
         issued = self.home / "issued"
         if not issued.is_dir():
-            return
+            return []
+        found: list[tuple[Path, x509.Certificate, str, Profile]] = []
         for path in sorted(issued.glob("*/cert.pem")):
             try:
                 cert = x509.load_pem_x509_certificate(path.read_bytes())
@@ -1208,24 +1294,28 @@ class CertificateAuthority:
             except (ValueError, TypeError, InvalidSignature, InvalidNameError):
                 continue
             profile = _profile_of(cert)
-            if profile is None:
-                continue
-            with self._lock:
-                self._inventory.add(
-                    serial=cert.serial_number,
-                    name=name,
-                    profile=profile.value,
-                    subject=cert.subject.rfc4514_string(),
-                    sans=[_x509.san_to_str(s) for s in _x509.sans_of(cert)],
-                    not_before=cert.not_valid_before_utc,
-                    not_after=cert.not_valid_after_utc,
-                    from_csr=not (path.parent / "key.pem").is_file(),
-                )
-            log.warning(
-                "recorded certificate %r serial %x, left unrecorded by an interrupted operation",
-                name,
-                cert.serial_number,
-            )
+            if profile is not None:
+                found.append((path, cert, name, profile))
+        return found
+
+    def _record_stray(
+        self, path: Path, cert: x509.Certificate, name: str, profile: Profile
+    ) -> None:
+        self._inventory.add(
+            serial=cert.serial_number,
+            name=name,
+            profile=profile.value,
+            subject=cert.subject.rfc4514_string(),
+            sans=[_x509.san_to_str(s) for s in _x509.sans_of(cert)],
+            not_before=cert.not_valid_before_utc,
+            not_after=cert.not_valid_after_utc,
+            from_csr=not (path.parent / "key.pem").is_file(),
+        )
+        log.warning(
+            "recorded certificate %r serial %x, left unrecorded by an interrupted operation",
+            name,
+            cert.serial_number,
+        )
 
     def _genuine_crls(self) -> Sequence[x509.CertificateRevocationList]:
         """Every intermediate CRL in the CA folder that the intermediate really signed."""

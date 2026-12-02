@@ -244,7 +244,9 @@ def probe(
 Connect with `ctx` (normally from `client_context`), make one request, report the result.
 
 For https:// targets a GET is sent and the response read. For host:port targets nothing is
-sent; whatever the server sends first within a short wait is returned.
+sent; whatever the server sends first within a short wait is returned. A server that closes
+the connection without sending anything raises ProbeError: that is how many refuse a client
+certificate after the handshake.
 
 ## `ezmtls.est`
 
@@ -336,6 +338,11 @@ A new certificate with the same names, authenticated with the current one (`cert
 and `key`, or one file holding both). A new key is made unless `same_key` (keys that
 cannot change; the server must allow it).
 
+The new key waits in `<key file>.pending` (owner-only, encrypted with `key_passphrase`)
+until the result is saved: if the answer is lost or the save fails, the next call asks
+again with the same key and an ezcerts CA answers with the certificate it already issued.
+A refusal (4xx) deletes it: nothing was issued for it.
+
 ### `Enrollment`
 
 ```python
@@ -343,6 +350,7 @@ class Enrollment(
     certificate: x509.Certificate,
     key: CertificateIssuerPrivateKeyTypes,
     chain: tuple[x509.Certificate, ...] = (),
+    pending_key: Path | None = None,
 )
 ```
 
@@ -361,7 +369,8 @@ def save(
 
 Write the key and certificates. Without `key_path`: one file (key, certificate,
 intermediates), replaced in a single step, readable by its owner only on POSIX. With it:
-the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`.
+the certificate and intermediates in `cert_path` (fullchain), the key in `key_path`, both
+written before either is replaced: a failed save leaves the old pair as it was.
 
 ## `ezmtls.crl`
 
@@ -838,6 +847,10 @@ Issue the certificate a token was created for, for the key in the CSR (single us
 With `name` (EST sends it with the token), a token created for another name is rejected
 and stays usable.
 
+Asked again with the same token and a CSR for the same key while the token has not
+expired (the first answer was lost), it returns the certificate already issued; any other
+key is rejected.
+
 #### `enroll_with_server_key`
 
 ```python
@@ -870,6 +883,11 @@ Refused unless the certificate is the current one of its name, unrevoked, unexpi
 `window_days` of expiry, not an admin certificate, and the CSR holds a different key
 (unless `allow_same_key`: for keys in hardware, RFC 7030's "renewal"). Names and lifetime
 are kept; the CSR's names are ignored.
+
+Asked again for a certificate already replaced (the first answer was lost), with the
+replaced certificate's fingerprint and a CSR for the key of the certificate that replaced
+it, it returns that certificate (if still valid): only the device holding that key can sign
+such a CSR. Any other key is refused.
 
 #### `renew_with_server_key`
 
@@ -1251,7 +1269,8 @@ async def serve(
 ```
 
 Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
-listening), serve on it instead of binding `listen`.
+listening), serve on it instead of binding `listen`. A stop asked for before this starts
+(a signal during start-up) makes it stop as soon as it is listening.
 
 #### `stop`
 
@@ -1286,14 +1305,16 @@ def upload(req: Request) -> dict[str, object]:
 server.run("0.0.0.0:8443")
 ```
 
-HTTP/1.1 only, on h11. Every request is answered:
-- 400: malformed, or Content-Length together with Transfer-Encoding;
+HTTP/1.1 only, on h11. HEAD is answered by the GET handler, without the body. The path is
+percent-decoded once; a segment that decodes to `.`, `..` or holds a slash, backslash or NUL is
+refused, so a `{name}` value is always one plain path segment. Every request is answered:
+- 400: malformed, a refused path segment, or Content-Length together with Transfer-Encoding;
 - 404, 405: no such path, or not with this method;
 - 408: the head or body too slow;
 - 413, 431: a body over `max_body`, a head over `max_header_bytes`;
 - 501: a transfer coding other than chunked;
 - 503: a handler over `handler_timeout`;
-- 500: a handler error (logged with its traceback).
+- 500: a handler error, or a result that cannot be sent (logged with its traceback).
 
 ### `DEFAULT_LISTEN`
 
@@ -1360,7 +1381,8 @@ async def serve(
 ```
 
 Serve until `stop()` is called or the task is cancelled. With `sock` (bound and
-listening), serve on it instead of binding `listen`.
+listening), serve on it instead of binding `listen`. A stop asked for before this starts
+(a signal during start-up) makes it stop as soon as it is listening.
 
 #### `stop`
 

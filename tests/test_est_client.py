@@ -173,7 +173,7 @@ def test_the_cli_enrolls_then_renews_in_place_keeping_the_key_encrypted(
 
 
 def test_the_cli_shows_the_ca_certificates_and_reports_refusals_plainly(
-    ca: CertificateAuthority, service: RunningService
+    ca: CertificateAuthority, service: RunningService, tmp_path: Path
 ):
     shown = CliRunner().invoke(
         main, ["est", "cacerts", service.public_url, "--ca", str(ca.root_cert_path)]
@@ -189,9 +189,69 @@ def test_the_cli_shows_the_ca_certificates_and_reports_refusals_plainly(
             "--ca",
             str(ca.root_cert_path),
             "--out",
-            "x.pem",
+            str(tmp_path / "x.pem"),
         ],
         env={"EZMTLS_EST_TOKEN": "ezm_wrong"},
     )
     assert refused.exit_code == 1
     assert "refused (401)" in refused.output and "Traceback" not in refused.output
+    assert not list(tmp_path.glob("x.pem*"))  # a refusal leaves no waiting key behind
+
+
+def test_a_failed_save_to_separate_files_leaves_the_old_key_and_certificate_together(
+    ca: CertificateAuthority, tmp_path: Path
+):
+    # Final review before 1.0 (C2): the key was replaced first; a failed certificate write left a
+    # new key next to the old certificate, and the client could neither connect nor renew.
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from ezmtls.est import Enrollment
+
+    issued = ca.issue_client("device-1")
+    out = tmp_path / "device"
+    out.mkdir()
+    key_path = out / "key.pem"
+    key_path.write_bytes(b"the old key")
+    cert_path = out / "fullchain.pem"
+    cert_path.mkdir()  # the certificate cannot be written: renaming onto a folder fails
+    enrollment = Enrollment(
+        x509.load_pem_x509_certificate(issued.cert_path.read_bytes()),
+        ec.generate_private_key(ec.SECP256R1()),
+    )
+    with pytest.raises(OSError):
+        enrollment.save(cert_path, key_path)
+    assert key_path.read_bytes() == b"the old key"
+    assert sorted(p.name for p in out.iterdir()) == ["fullchain.pem", "key.pem"]  # no temps
+
+
+def test_an_enrollment_whose_answer_was_lost_succeeds_when_the_command_is_run_again(
+    ca: CertificateAuthority,
+    service: RunningService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Final review before 1.0 (C1): the token was used up by the lost attempt.
+    real = ESTClient._request_typed  # pyright: ignore[reportPrivateUsage]
+    lost: list[str] = []
+
+    def lossy(self: ESTClient, method: str, op: str, *args: object) -> tuple[bytes, str]:
+        answer = real(self, method, op, *args)  # type: ignore[arg-type]
+        if op == "simpleenroll" and not lost:
+            lost.append(op)
+            raise ESTError(f"EST {op} failed: timed out")
+        return answer
+
+    monkeypatch.setattr(ESTClient, "_request_typed", lossy)
+    pem = tmp_path / "device.pem"
+    env = {"EZMTLS_EST_TOKEN": ca.create_token("device-1", "client"), "EZMTLS_KEY_PASSPHRASE": ""}
+    args = ["est", "enroll", service.public_url, "device-1", "--ca", str(ca.root_cert_path)]
+    first = CliRunner().invoke(main, [*args, "--out", str(pem)], env=env)
+    assert first.exit_code == 1 and lost, first.output
+    again = CliRunner().invoke(main, [*args, "--out", str(pem)], env=env)
+    assert again.exit_code == 0, again.output
+    assert x509.load_pem_x509_certificates(pem.read_bytes())[0].serial_number == (
+        ca.get("device-1").serial
+    )
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("device")) == [
+        "device.pem"
+    ]

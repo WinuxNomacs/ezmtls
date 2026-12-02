@@ -3,8 +3,9 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Release v1.0.0** of all three - feature complete (2026-12-01). Waits for: the user's choice of the
-   remaining review lows to fix first, the macOS run on the user's Mac, the history decision, and the
+1. **Release v1.0.0** of all three - feature complete (2026-12-01). The final review's highs and
+   mediums are fixed (see "Final review before 1.0"); its lows and notes stay open (the user chose
+   highs and mediums only). Waits for: the macOS run on the user's Mac, the history decision, and the
    user's PyPI/GitHub steps (listed under "Release 0.1.0"). Claude then prepares the release branch.
 
 ### Later
@@ -1256,6 +1257,27 @@ the code and a scope, not Claude's conclusions; findings reproduced with scratch
 | D13 | note | `issue --days 4000` | Silently capped to the intermediate (documented), no CLI warning. | Ran it |
 | D14 | note | Python `init` | Same root and CA passphrase accepted silently (the CLI warns). | Ran it |
 | D15 | note | CLAUDE.md | Tag naming still `v*` in one place. | Read |
+
+Fixed (2026-12-01, the user's choice: all highs and mediums; each with a test seen failing on the old
+code), branch `fix-review-highs-mediums`:
+- C1: the CA answers a renewal asked again by the replaced certificate (fingerprint checked against
+  `issued/<name>/archive/`) with a CSR for the successor's key, and an enrollment asked again with the
+  same unexpired token and key, with the certificate already issued (`ca.py` `_renewal_again`,
+  `_enrollment_again`). The client keeps the new key in `<key file>.pending` until saved (deleted on
+  a 4xx), and fetches cacerts before the request (`est.py`; `ezmtls est enroll` too). Not covered:
+  `--revoke-on-renew` (the old certificate is revoked at once, so it cannot authenticate again) and
+  CA-made keys (serverkeygen); both documented. Tests: `test_ca_edges.py`, `test_renew.py`,
+  `test_est_client.py`.
+- C2: `_files.atomic_write_all` (all temp files first, restore on a failed rename) for
+  `Enrollment.save`. Test: `test_est_client.py`.
+- C3, S1, C5 (`https.py`): HEAD answered by the GET handler without a body; 204/304 sent without a
+  body; the path decoded once, segments decoding to `.`/`..` or holding `/`, `\`, NUL refused (400);
+  results checked before sending (`_prepare`), a 500 otherwise. Tests: `test_https_server.py`.
+- C6: strays found without the lock are checked again under it. Test: `test_ca_edges.py`.
+- C7, C8: an early stop is kept and acted on once listening. Tests: `test_tls_server.py`,
+  `test_service_edges.py`.
+- D1: a silent close on a host:port `connect` is a rejection (exit 1). Test: `test_cli_connect.py`.
+Still open: the lows and notes above (S2-S4, C9-C11, D3-D9; C12, S6-S8, D10-D15).
 
 Checked and sound (all three readers, highlights): EST token handling and name check, renewal
 fingerprint and policy, proxy identity (address, secret, chain), admin API gating, TLS settings (1.3,

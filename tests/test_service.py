@@ -102,7 +102,12 @@ def test_a_device_enrolls_with_a_token_and_keeps_its_key(
     assert certs[0].public_key() == key.public_key()
     assert certs[1].subject == ca.ca_cert.subject
     assert response.headers["x-certificate-name"] == "device-7"
-    replay = http.post("/enroll", content=csr, headers={"Authorization": f"Bearer {token}"})
+    # The token is single use: asked again with the same key (a lost answer) it gets the same
+    # certificate, which is useless without the key; any other key is refused.
+    again = http.post("/enroll", content=csr, headers={"Authorization": f"Bearer {token}"})
+    assert again.status_code == 201
+    assert again.headers["x-certificate-serial"] == response.headers["x-certificate-serial"]
+    replay = http.post("/enroll", content=_csr()[1], headers={"Authorization": f"Bearer {token}"})
     assert replay.status_code == 401
 
 

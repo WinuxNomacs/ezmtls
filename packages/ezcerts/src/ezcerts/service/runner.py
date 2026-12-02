@@ -165,7 +165,9 @@ class ServiceRunner:
     _stop_requested: bool = False
 
     def request_stop(self, force: bool = False) -> None:
-        self._stop_requested = True
+        """Ask the service to stop (from any thread). Asked during start-up, it stops as soon as
+        its listeners exist."""
+        self._stop_requested = True  # before reading _servers: run() checks it after adding one
         for server in self._servers:
             server.should_exit = True
             if force:
@@ -217,6 +219,8 @@ class ServiceRunner:
                     service.add_listener(name, listener.tls.reload, listener.files)
                 config = _uvicorn_config(listener, self.graceful_timeout, self.head_timeout)
                 self._servers.append(_Server(config))
+                if self._stop_requested:  # asked during start-up, before this server existed
+                    self._servers[-1].should_exit = True
             crl_task = asyncio.create_task(service.crl_loop(), name="crl-refresh")
             failure: list[BaseException] = []
 

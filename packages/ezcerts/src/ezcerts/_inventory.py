@@ -340,6 +340,22 @@ class Inventory:
                 expires_at=_from_ts(row["expires_at"]),
             )
 
+    def used_token(self, token_hash: str, at: dt.datetime) -> TokenRecord | None:
+        """A token already used but not yet expired (an enrollment asked for again)."""
+        row = self._conn.execute(
+            "SELECT * FROM tokens WHERE token_hash = ? AND used_at IS NOT NULL AND expires_at > ?",
+            (token_hash, _ts(at)),
+        ).fetchone()
+        if row is None:
+            return None
+        return TokenRecord(
+            name=row["name"],
+            profile=row["profile"],
+            sans=tuple(json.loads(row["sans"])),
+            days=int(row["days"]),
+            expires_at=_from_ts(row["expires_at"]),
+        )
+
     def open_token_for(self, name: str, at: dt.datetime) -> bool:
         row = self._conn.execute(
             "SELECT 1 FROM tokens WHERE name = ? AND used_at IS NULL AND expires_at > ?",

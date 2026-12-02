@@ -116,3 +116,18 @@ def test_serve_asks_for_the_passphrase_of_an_encrypted_tls_key(ca: CertificateAu
         )  # fmt: skip
     assert "Passphrase for the key of ca-service" in result.output
     assert "cannot listen" in result.output
+
+
+def test_a_stop_asked_for_during_start_stops_the_service_once_it_starts(
+    ca: CertificateAuthority,
+):
+    # Final review before 1.0 (C8): request_stop() while the CA was still opening was lost.
+    ca.close()
+    runner = make_runner(ca)
+    runner.request_stop()
+
+    async def run() -> int:
+        async with asyncio.timeout(15):
+            return await runner.run()
+
+    assert asyncio.run(run()) == 0
