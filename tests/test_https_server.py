@@ -156,7 +156,7 @@ def test_unknown_paths_get_404_and_wrong_methods_405_with_allow(
     with running(_server(web)) as run, _http(ca, alice, run.port) as http:
         assert http.get("/nowhere").status_code == 404
         wrong = http.delete("/hello")
-        assert (wrong.status_code, wrong.headers["allow"]) == (405, "GET")
+        assert (wrong.status_code, wrong.headers["allow"]) == (405, "GET, HEAD")
 
 
 def test_a_handler_can_answer_with_an_http_error_and_bad_json_is_a_400(
@@ -392,3 +392,76 @@ def test_the_server_logs_one_line_per_request(
     assert wait_for(
         lambda: any("alice GET /hello -> 200" in r.getMessage() for r in caplog.records)
     )
+
+
+# ----- final review before 1.0 (C3, S1, C5) --------------------------------------------------
+
+
+def test_head_requests_are_answered_with_the_get_headers_and_no_body(
+    ca: CertificateAuthority, web: dict[str, Path], alice: IssuedCertificate
+):
+    with running(_server(web)) as run, _http(ca, alice, run.port) as http:
+        head = http.head("/hello")
+        assert (head.status_code, head.content) == (200, b"")
+        assert head.headers["content-length"] == str(len("hello alice"))
+        assert http.head("/nowhere").status_code == 404
+        assert http.get("/hello").text == "hello alice"  # the connection is still usable
+        wrong = http.delete("/hello")
+        assert wrong.headers["allow"] == "GET, HEAD"
+
+
+def test_a_204_or_304_with_a_body_is_answered_without_the_body(
+    ca: CertificateAuthority, web: dict[str, Path], alice: IssuedCertificate
+):
+    server = _server(web)
+    server.get("/empty")(lambda req: Response(204, "ignored"))
+    server.get("/cached")(lambda req: Response(304, {"ignored": True}))
+    with running(server) as run, _http(ca, alice, run.port) as http:
+        assert (http.get("/empty").status_code, http.get("/empty").content) == (204, b"")
+        assert (http.get("/cached").status_code, http.get("/cached").content) == (304, b"")
+        assert http.get("/hello").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["/files/%252F..%252Fsecret", "/files/%2e%2e", "/files/a%2Fb", "/files/a%5Cb", "/files/a%00"],
+    ids=["double-encoded", "dot-dot", "encoded-slash", "backslash", "nul"],
+)
+def test_path_parameters_are_decoded_once_and_traversal_segments_are_refused(
+    ca: CertificateAuthority, web: dict[str, Path], alice: IssuedCertificate, target: str
+):
+    seen: list[str] = []
+    server = _server(web)
+
+    @server.get("/files/{name}")
+    def files(req: Request) -> str:
+        seen.append(req.params["name"])
+        return "ok"
+
+    with running(server) as run, _raw(ca, alice, run.port) as conn:
+        conn.sendall(f"GET {target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+        answer = _response(conn)
+    assert seen in ([], ["%2F..%2Fsecret"]), seen
+    if not seen:
+        assert _status(answer) == 400
+
+
+def test_a_handler_result_that_cannot_be_sent_is_a_logged_500(
+    ca: CertificateAuthority,
+    web: dict[str, Path],
+    alice: IssuedCertificate,
+    caplog: pytest.LogCaptureFixture,
+):
+    import datetime as dt
+
+    server = _server(web)
+    server.get("/when")(lambda req: {"at": dt.datetime.now()})
+    server.get("/bad-header")(lambda req: Response(200, "x", headers={"X-Bad": "a\r\nb"}))
+    server.get("/bad-status")(lambda req: Response(99, "x"))
+    with caplog.at_level(logging.INFO, "ezmtls_server"):
+        with running(server) as run, _http(ca, alice, run.port) as http:
+            for path in ("/when", "/bad-header", "/bad-status"):
+                answer = http.get(path)
+                assert (answer.status_code, answer.json()) == (500, {"error": "internal error"})
+            assert http.get("/hello").status_code == 200
+    assert "-> 200" not in caplog.text.split("/when")[1].splitlines()[0]

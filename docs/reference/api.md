@@ -1286,14 +1286,16 @@ def upload(req: Request) -> dict[str, object]:
 server.run("0.0.0.0:8443")
 ```
 
-HTTP/1.1 only, on h11. Every request is answered:
-- 400: malformed, or Content-Length together with Transfer-Encoding;
+HTTP/1.1 only, on h11. HEAD is answered by the GET handler, without the body. The path is
+percent-decoded once; a segment that decodes to `.`, `..` or holds a slash, backslash or NUL is
+refused, so a `{name}` value is always one plain path segment. Every request is answered:
+- 400: malformed, a refused path segment, or Content-Length together with Transfer-Encoding;
 - 404, 405: no such path, or not with this method;
 - 408: the head or body too slow;
 - 413, 431: a body over `max_body`, a head over `max_header_bytes`;
 - 501: a transfer coding other than chunked;
 - 503: a handler over `handler_timeout`;
-- 500: a handler error (logged with its traceback).
+- 500: a handler error, or a result that cannot be sent (logged with its traceback).
 
 ### `DEFAULT_LISTEN`
 

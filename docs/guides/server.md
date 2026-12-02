@@ -49,15 +49,18 @@ server.run("127.0.0.1:8443")
 
 - **The request:** `req.method`, `req.path`, `req.params` (the path's `{name}` parts), `req.query`,
   `req.headers` (lower-case names), `req.body`, `req.text()`, `req.json()` (a 400 if it is not JSON),
-  `req.remote`.
+  `req.remote`. The path is percent-decoded once; a segment that decodes to `.` or `..`, or holds a
+  slash, backslash or NUL, gets a 400, so a `{name}` value is always a single plain segment (still
+  check it before using it in a file path, as above).
 - **The answer:** return a `str` (text), `bytes`, a `dict` or `list` (JSON), `None` (204), or a
   `Response(status, body, headers=..., content_type=...)`. Raise `HTTPError(status, message)` to answer
   `{"error": message}` with that status.
-- **Answered for you:** 404 (no such path), 405 with `Allow` (wrong method), 400 (malformed request,
-  or `Content-Length` together with `Transfer-Encoding`), 408 (head or body too slow), 413 (body over
+- **Answered for you:** HEAD (by the GET handler, without the body), 404 (no such path), 405 with
+  `Allow` (wrong method), 400 (malformed request, a refused path segment, or `Content-Length`
+  together with `Transfer-Encoding`), 408 (head or body too slow), 413 (body over
   `max_body`, 1 MiB), 431 (head over `max_header_bytes`, 16 KiB), 501 (a transfer coding other than
-  chunked), 503 (a handler over `handler_timeout`), and 500 for a handler that raises (logged with
-  its traceback).
+  chunked), 503 (a handler over `handler_timeout`), and 500 for a handler that raises or returns
+  something that cannot be sent (logged with its traceback). A 204 or 304 is sent without a body.
 - HTTP/1.1 with keep-alive; a request head must arrive within `head_timeout` (10 s), a body within
   `body_timeout` (30 s). When the server stops, kept-alive connections between requests close at once,
   and requests in progress get `stop_timeout` to finish.
