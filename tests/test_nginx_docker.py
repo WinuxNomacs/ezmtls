@@ -26,6 +26,7 @@ from helpers import CA_PASS, ROOT_PASS
 from ezcerts import CertificateAuthority, IssuedCertificate, _x509
 from ezcerts.deploy import Deployment, write_deployment
 from ezmtls import tls
+from ezmtls._files import atomic_write
 
 pytestmark = pytest.mark.docker
 
@@ -187,7 +188,9 @@ def test_an_expired_crl_makes_nginx_refuse_every_client_until_refreshed(stack: S
         stack.ca.ca_cert, ca_key, [], 99999, days=1, at=_x509.now() - dt.timedelta(days=40)
     ).public_bytes(serialization.Encoding.PEM)
     bundle = stack.ca.public_dir / "crl-bundle.pem"
-    bundle.write_bytes(stale + stack.ca.root_crl_path.read_bytes())
+    # Replaced by rename, as the CA does: an in-place write can stay unseen through Docker
+    # Desktop for Mac's file sharing (seen 2026-12-02).
+    atomic_write(bundle, stale + stack.ca.root_crl_path.read_bytes())
     assert _wait_for(lambda: _get(stack, carol).status_code == 400)
     stack.ca.crl()  # publishing a fresh CRL brings clients back
     assert _wait_for(lambda: _get(stack, carol).status_code == 200)
