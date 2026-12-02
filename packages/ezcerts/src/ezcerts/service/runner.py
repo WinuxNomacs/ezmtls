@@ -18,6 +18,7 @@ import ipaddress
 import logging
 import signal
 import ssl
+import sys
 import threading
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
@@ -315,7 +316,7 @@ class ServiceRunner:
             yield
             return
         handled = [signal.SIGINT, signal.SIGTERM]
-        if hasattr(signal, "SIGBREAK"):
+        if sys.platform == "win32":
             handled.append(signal.SIGBREAK)  # Windows: Ctrl+Break and console close
 
         def handler(sig: int, frame: FrameType | None) -> None:

@@ -209,7 +209,7 @@ def test_est_keep_runs_until_a_signal_and_exits_cleanly(
     exe = shutil.which("ezmtls")
     assert exe, "ezmtls is not installed in this environment"
     windows = sys.platform == "win32"
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0  # type: ignore[attr-defined]
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
     proc = subprocess.Popen(  # noqa: S603
         [exe, "est", "keep", service.public_url, "--cert", str(device),
          "--ca", str(ca.root_cert_path), "--interval", "5"],

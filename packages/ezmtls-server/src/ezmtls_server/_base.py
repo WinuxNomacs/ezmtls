@@ -24,6 +24,7 @@ import os
 import signal
 import socket
 import ssl
+import sys
 import threading
 import time
 from collections.abc import Generator
@@ -214,7 +215,7 @@ class ServerBase:
             yield
             return
         handled = [signal.SIGINT, signal.SIGTERM]
-        if hasattr(signal, "SIGBREAK"):
+        if sys.platform == "win32":
             handled.append(signal.SIGBREAK)  # Windows: Ctrl+Break and console close
 
         def handler(sig: int, frame: FrameType | None) -> None:
