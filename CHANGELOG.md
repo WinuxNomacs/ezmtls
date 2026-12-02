@@ -55,6 +55,11 @@ The first release of all three packages (dated when tagged).
 - Behind nginx, the CA service trusts identity headers only with a shared proxy secret
   (`X-Ezmtls-Proxy-Secret`, `serve --proxy-secret-file`), which the generated deployment sets up.
 - A lock on the CA folder lets the CLI and the CA service work on one CA at once.
+- A renewal or enrollment whose answer was lost can be asked for again: the client keeps the new key
+  until it is saved, and the CA answers a repeat with the same key with the certificate it already
+  issued. A key and certificate saved to separate files are replaced together or not at all.
+- ezmtls-server decodes the request path once and refuses segments that decode to `.`, `..` or hold
+  a slash, backslash or NUL, so a `{name}` value is always one plain path segment.
 - All errors derive from `ezmtls.errors.EzmtlsError` (ezcerts' through `ezcerts.errors.EzcertsError`);
   `CABusyError` (the service answers 503 with `Retry-After`) and `CAStorageError` (CA files cannot be
   written) name conditions worth retrying or fixing.

@@ -326,7 +326,11 @@ def test_an_idle_kept_alive_connection_is_closed_quietly(
 ):
     with running(_server(web, head_timeout=0.5)) as run, _raw(ca, alice, run.port) as conn:
         conn.sendall(b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n")
-        first = conn.recv(65536)
+        first = b""
+        while not first.endswith(b"hello alice"):  # the answer may arrive in several records
+            chunk = conn.recv(65536)
+            assert chunk, first
+            first += chunk
         assert _status(first) == 200
         start = time.monotonic()
         assert _response(conn) == b""  # nothing more: closed after the head deadline
