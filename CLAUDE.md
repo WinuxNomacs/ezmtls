@@ -41,6 +41,8 @@ identities, `connect`) and `ezmtls-server` (receiving mTLS directly). Plans and 
   stops it by PID. Run it after changing the service, runner or `serve` command.
 - `.claude/skills/check-systemd-unit/` - boots systemd in a throwaway container and runs the generated
   `ezcerts-ca.service` (sandboxing, credentials, enrollment). Run it after changing the systemd units.
+- `.claude/skills/check-macos/` - setting up a Mac clone and the full run there (no macOS runner on GitHub).
+  The user runs it on their Mac before each release.
 
 ## Rules specific to this repo
 - **ezmtls's private modules are shared with the siblings** (`_x509`, `_files`, `_net`, `_cli`): ezcerts
@@ -73,6 +75,8 @@ identities, `connect`) and `ezmtls-server` (receiving mTLS directly). Plans and 
   head-deadline tests fail if it breaks.
 
 ## What a push publishes
+- One allowed rewrite of pushed history (user, 2026-12-02): cutting history at the "Clean slate" commit and
+  force-pushing `main` once. Done; no other force-push is allowed.
 - Pushing a branch publishes nothing and starts no workflow.
 - Pushing a package tag (`ezmtls-v*`, `ezcerts-v*`, `ezmtls-server-v*`) starts both workflows:
   `.github/workflows/release.yml` (tests, builds that one package, then publishes it to PyPI through the
