@@ -2,6 +2,7 @@
 
 import datetime as dt
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cryptography import x509
@@ -106,3 +107,106 @@ def test_opening_while_another_process_records_a_certificate_does_not_record_it_
     finally:
         worker.join(30)
     assert recorded == [serial]
+
+
+# ----- final review before 1.0 (C1): a lost answer can be asked for again ----------------------
+
+
+def _csr_for(key: object, name: str = "x") -> bytes:
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509.oid import NameOID
+
+    return (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
+        .sign(key, hashes.SHA256())  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+        .public_bytes(serialization.Encoding.PEM)
+    )
+
+
+def _fingerprint(ca: CertificateAuthority, name: str) -> str:
+    import hashlib
+
+    from cryptography.hazmat.primitives.serialization import Encoding
+
+    cert = x509.load_pem_x509_certificate(ca.get(name).cert_path.read_bytes())
+    return hashlib.sha256(cert.public_bytes(Encoding.DER)).hexdigest()
+
+
+@pytest.mark.parametrize("revoke_old", [False, True])
+def test_a_renewal_asked_again_with_the_same_key_gets_the_certificate_already_issued(
+    ca: CertificateAuthority, revoke_old: bool
+):
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    old = ca.issue_client("device-1", days=3)
+    fingerprint = _fingerprint(ca, "device-1")
+    csr = _csr_for(ec.generate_private_key(ec.SECP256R1()))
+    options: dict[str, Any] = {
+        "fingerprint_sha256": fingerprint,
+        "window_days": 10,
+        "revoke_old": revoke_old,
+    }
+    first = ca.renew_with_csr(old.serial, csr, **options)  # the answer is lost on the way
+    again = ca.renew_with_csr(old.serial, csr, **options)
+    assert again.serial == first.serial
+    assert ca.get("device-1").serial == first.serial  # nothing new was issued
+
+
+def test_a_renewal_asked_again_with_another_key_is_still_refused(ca: CertificateAuthority):
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from ezcerts.errors import RenewalRefusedError
+
+    old = ca.issue_client("device-1", days=3)
+    options: dict[str, Any] = {
+        "fingerprint_sha256": _fingerprint(ca, "device-1"),
+        "window_days": 10,
+    }
+    ca.renew_with_csr(old.serial, _csr_for(ec.generate_private_key(ec.SECP256R1())), **options)
+    with pytest.raises(RenewalRefusedError, match="already been replaced"):
+        ca.renew_with_csr(old.serial, _csr_for(ec.generate_private_key(ec.SECP256R1())), **options)
+    with pytest.raises(RenewalRefusedError, match="not the current certificate|already"):
+        ca.renew_with_csr(
+            old.serial,
+            _csr_for(ec.generate_private_key(ec.SECP256R1())),
+            fingerprint_sha256="00" * 32,
+            window_days=10,
+        )
+
+
+def test_a_renewal_of_a_certificate_revoked_for_another_reason_is_refused_even_with_the_key(
+    ca: CertificateAuthority,
+):
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from ezcerts.errors import RenewalRefusedError
+
+    old = ca.issue_client("device-1", days=3)
+    csr = _csr_for(ec.generate_private_key(ec.SECP256R1()))
+    options: dict[str, Any] = {
+        "fingerprint_sha256": _fingerprint(ca, "device-1"),
+        "window_days": 10,
+    }
+    ca.renew_with_csr(old.serial, csr, **options)
+    ca.revoke("device-1")  # the successor is revoked: the device lost its access
+    with pytest.raises(RenewalRefusedError):
+        ca.renew_with_csr(old.serial, csr, **options)
+
+
+def test_an_enrollment_asked_again_with_the_same_token_and_key_gets_the_same_certificate(
+    ca: CertificateAuthority,
+):
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from ezcerts.errors import TokenRejectedError
+
+    token = ca.create_token("device-1", "client")
+    csr = _csr_for(ec.generate_private_key(ec.SECP256R1()))
+    first = ca.enroll(token, csr)  # the answer is lost on the way
+    assert ca.enroll(token, csr).serial == first.serial
+    assert ca.enroll(token, csr, name="device-1").serial == first.serial
+    with pytest.raises(TokenRejectedError):  # someone else with the token: another key
+        ca.enroll(token, _csr_for(ec.generate_private_key(ec.SECP256R1())))
+    with pytest.raises(TokenRejectedError):
+        ca.enroll(token, csr, name="device-2")
