@@ -5,8 +5,11 @@
 ### Up next
 1. **Release v1.0.0** of all three - feature complete (2026-12-01). The final review's highs and
    mediums are fixed (see "Final review before 1.0"); its lows and notes stay open (the user chose
-   highs and mediums only). Waits for: the macOS run on the user's Mac, the history decision, and the
-   user's PyPI/GitHub steps (listed under "Release 0.1.0"). Claude then prepares the release branch.
+   highs and mediums only). Waits for: the macOS run on the user's Mac (skill `check-macos`; record its
+   results here) and the user's PyPI/GitHub steps (listed under "Release 0.1.0"). Claude then prepares
+   the release branch.
+   - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
+     at the clean slate (see "Open decisions") and `main` force-pushed once.
 
 ### Later
 2. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
@@ -1312,6 +1315,11 @@ Unattended failure list:
 - The first release is v1.0.0 of ezmtls, ezcerts and ezmtls-server, once they are feature complete, EST
   and client CRL checks included (user, 2026-12-01). Open: whether client-side automatic renewal is in 1.0. The
   CHANGELOG entry ("0.1.0 - not yet released") becomes 1.0.0 at the release.
+- **History cut (user, 2026-12-02):** the 27 commits before "Clean slate" (2021-2024: old scripts and the
+  eleven test keys) are removed; "Clean slate" becomes the root commit and the 184 commits since are kept.
+  Done before the Mac clone so no clone holds the old SHAs; `main` force-pushed once with the user's
+  approval. A bundle of the old history was kept outside the repo. Old SHAs may stay fetchable on GitHub
+  until it garbage-collects them (recreating the GitHub repo removes them for sure).
 - Going public and tagging v0.1.0 are deferred (2026-11-30): more work comes first. The user may cut git
   history when going public (a fresh root commit); decided then. If it happens, do it before the v0.1.0
   tag, since PyPI attestations name the tagged commit. A TestPyPI rehearsal can run earlier, from the
