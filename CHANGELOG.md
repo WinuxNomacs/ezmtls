@@ -7,9 +7,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
-## [1.0.0] - not yet released
+## [1.0.0] - 2026-12-03
 
-The first release of all three packages (dated when tagged).
+The first release of all three packages.
 
 - **ezcerts:** the CA, the CA service and deployment generation (the `ezcerts` command).
 - **ezmtls:** the client side and server helpers (the `ezmtls` command).

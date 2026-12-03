@@ -175,8 +175,12 @@ class Inventory:
         fresh open reads it anew. The file must exist (`mode=rw`): a deleted inventory is an error
         here, never silently recreated empty; on any failure the current connection stays.
         """
+        uri = self.path.absolute().as_uri()
+        if not uri.startswith("file:///"):
+            # A Windows network share, file://server/share: SQLite takes the server only as path.
+            uri = "file://" + uri.removeprefix("file:")
         conn = sqlite3.connect(
-            self.path.absolute().as_uri() + "?mode=rw",
+            uri + "?mode=rw",
             uri=True,
             timeout=BUSY_TIMEOUT,
             isolation_level=None,
