@@ -5,9 +5,9 @@
 ### Up next
 1. **Release v1.0.0** of all three - feature complete (2026-12-01). The final review's highs and
    mediums are fixed (see "Final review before 1.0"); its lows and notes stay open (the user chose
-   highs and mediums only). Waits for: the macOS run on the user's Mac (skill `check-macos`; record its
-   results here) and the user's PyPI/GitHub steps (listed under "Release 0.1.0"). Claude then prepares
-   the release branch.
+   highs and mediums only). The steps are under "Release 1.0.0". Branch `release/1.0.0` is prepared; its
+   checks and merge wait for the results of the macOS run (skill `check-macos`), which the user reports
+   as completed (2026-12-03) but which are not recorded here yet.
    - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
      at the clean slate (see "Open decisions") and `main` force-pushed once.
 
@@ -514,19 +514,7 @@ Steps (branch `phase-release-0.1.0`, then `release/0.1.0`):
    wheel and sdist (no notes files, no tests key material, README renders: `uvx twine check` or equivalent).
    Merge into `main`.
 
-What the user does (Claude cannot):
-- On pypi.org and test.pypi.org: add a pending trusted publisher for each of the three projects
-  (`ezmtls`, `ezcerts`, `ezmtls-server`; owner `WinuxNomacs`, repo `ezmtls`, workflow `release.yml`,
-  environments `pypi` / `testpypi`). Updated for the split, 2026-12-01.
-- On GitHub: create the `pypi` environment with yourself as required reviewer (a gate before anything
-  publishes) and "Deployment branches and tags" limited to the tags `ezmtls-v*`, `ezcerts-v*` and
-  `ezmtls-server-v*`; the `testpypi` environment; limit the `github-pages` environment to `main` and those
-  tags; a tag ruleset so only you can create them;
-  set Pages to "GitHub Actions"; make the repo public.
-- Before going public: Claude scans the whole history for key material and secret-like strings and reports
-  what it finds (the dev keys removed in phase 1 are still in history: that was decided while private).
-- Run the TestPyPI rehearsal by hand, then push the tag `v0.1.0`. Before the tag, Claude dates the
-  CHANGELOG's 0.1.0 entry (now "not yet released") on a release branch.
+What the user does, and what happens after the release: replaced by "Release 1.0.0" (2026-12-03).
 
 Status (2026-11-30): steps 1-6 built and merged into `main` (version 0.1.0). Checked: suite on 3.14
 (230 passed) and 3.12 (228 passed), and on Linux in the pinned python container (235 passed, reference
@@ -544,13 +532,6 @@ unencrypted private keys in old commits: `cfssl/test_certs/*` (3, 2024-02-24), `
 (2024-02-11; CA "CN=fof_root_ca", expired 2024-12-23), `privkey.pem` (2023-12-24, certificate unknown).
 Decided 2026-11-30: all of them were test keys, used only by tests in the old code and never for
 anything else; they stay in history and may be disclosed when the repo goes public. No purge.
-
-Also for the user: enable private vulnerability reporting (Settings > Security), which
-`docs/security.md` points to; allow tags `v*` to deploy to the `github-pages` environment (by default
-it may accept only the default branch).
-
-After the release: install from PyPI in a throwaway venv (`uv run --with ezmtls==0.1.0 --isolated`) and run
-the quick start; run the docker test with the PyPI-installing Dockerfile (no `--wheel`).
 
 Failure points: PyPI refusing the name at first upload (the TestPyPI rehearsal finds most publisher problems,
 not this one; a refusal means choosing a new name before tagging again); tag and version disagreeing
@@ -1311,17 +1292,46 @@ Unattended failure list:
 | Clock skew | Due-ness uses the local clock against the certificate's own dates |
 | Stop requested | The wait ends at once; a renewal in progress finishes (bounded by the request timeout) |
 
+## Release 1.0.0 (planned 2026-12-03)
+Decisions (user, 2026-12-03): this repository is made public as it is (not recreated); PyPI shows
+"4 - Beta".
+
+1. **macOS results (user):** push them from the Mac, or hand over the test output; Claude reviews and
+   records them.
+2. **Release branch `release/1.0.0` (Claude):** classifiers, changelog date, this plan. Checks once any Mac
+   fixes are merged: the suite on Windows (3.14, 3.12) and Linux, ruff, pyright, strict docs build,
+   `-m docker`, check-ca-service, check-systemd-unit, locked dependencies against the advisory databases, a
+   secret scan of the history, the built packages (contents, `twine check --strict`, quick start from the
+   wheels). Then the merge. No upgrade rehearsal: nothing was published before.
+3. **GitHub (user):** push `main` and make the repository public first (GitHub Free offers environments and
+   tag rulesets only on public repositories). Then:
+   - Pages: source "GitHub Actions";
+   - environment `pypi`: the owner as required reviewer, "Prevent self-review" off, only the tags
+     `ezmtls-v*`, `ezcerts-v*` and `ezmtls-server-v*`;
+   - environment `testpypi`: no rules;
+   - environment `github-pages`: `main` and the same tags;
+   - a tag ruleset so only the owner creates those tags;
+   - private vulnerability reporting on (`docs/security.md` points to it);
+   - run the Docs workflow by hand from `main`, so the links on the PyPI pages work from the start.
+4. **TestPyPI rehearsal (user),** one package at a time, in the order ezmtls, ezcerts, ezmtls-server: add the
+   pending trusted publisher on test.pypi.org (owner `WinuxNomacs`, repository `ezmtls`, workflow
+   `release.yml`, environment `testpypi`), run the Release workflow for that package, then the next. Claude
+   installs the results and checks them. A version can be uploaded there only once.
+5. **Publish (user),** same order, all on one day (a pending publisher does not reserve the name): add the
+   pending publisher on pypi.org (environment `pypi`), push the package's tag, approve the deployment, wait
+   until the package is live, then the next.
+6. **After (Claude):** install from PyPI in a scratch environment and run the quick start; the docker test
+   with the PyPI-installing Dockerfile (no `--wheel`); the docs site; move the release to "Done".
+
+One pending publisher at a time, because PyPI allows only one per repository, workflow and environment
+(unique constraint on `PendingGitHubPublisher` in pypi/warehouse `warehouse/oidc/models/github.py`, read
+2026-12-03). Publishing turns it into a normal publisher, which frees the place for the next.
+
 ## Open decisions
-- The first release is v1.0.0 of ezmtls, ezcerts and ezmtls-server, once they are feature complete, EST
-  and client CRL checks included (user, 2026-12-01). Open: whether client-side automatic renewal is in 1.0. The
-  CHANGELOG entry ("0.1.0 - not yet released") becomes 1.0.0 at the release.
 - **History cut (user, 2026-12-02):** the 27 commits before "Clean slate" (2021-2024: old scripts and the
   eleven test keys) are removed; "Clean slate" becomes the root commit and the 184 commits since are kept.
   Done before the Mac clone so no clone holds the old SHAs; `main` force-pushed once with the user's
-  approval. A bundle of the old history was kept outside the repo. Old SHAs may stay fetchable on GitHub
-  until it garbage-collects them (recreating the GitHub repo removes them for sure).
-- Going public and tagging v0.1.0 are deferred (2026-11-30): more work comes first. The user may cut git
-  history when going public (a fresh root commit); decided then. If it happens, do it before the v0.1.0
-  tag, since PyPI attestations name the tagged commit. A TestPyPI rehearsal can run earlier, from the
-  private repo.
+  approval. A bundle of the old history was kept outside the repo. Old SHAs are still
+  fetchable on GitHub by commit ID (checked 2026-12-03) and may stay so once the repository is public; the
+  user chose to make it public anyway rather than recreate it.
 - CA key protection beyond a passphrase (OS keyring, PKCS#11/HSM) - later, if wanted.
