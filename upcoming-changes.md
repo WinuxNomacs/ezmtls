@@ -3,10 +3,13 @@
 ## Phases (current and upcoming)
 
 ### Up next
-Nothing planned.
+1. **One-command setup** (requested 2026-12-03): a script in "Getting started" that sets up a CA behind
+   nginx, and a client that registers and renews itself and exchanges "ping" and "pong" with an
+   ezmtls-server, in about 30 seconds. Built on branch `oneshot`; design and decisions under "One-command
+   setup". Left: release ezcerts 1.1.0, which the script needs.
 
 ### Later
-1. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+2. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
@@ -1350,6 +1353,27 @@ which refuse tags.
 One pending publisher at a time, because PyPI allows only one per repository, workflow and environment
 (unique constraint on `PendingGitHubPublisher` in pypi/warehouse `warehouse/oidc/models/github.py`, read
 2026-12-03). Publishing turns it into a normal publisher, which frees the place for the next.
+
+## One-command setup (2026-12-03)
+`docs/oneshot.py`, run with `uv run <docs site>/oneshot.py`. One file, so that it is one command; the docs site
+serves it, so it changes only with a release.
+
+Decisions (user, 2026-12-03):
+- Without Docker it stops and says what to install; the docs list Docker as a requirement up front.
+- The root passphrase is typed, or read from `--root-passphrase-file` when that file exists, for unattended
+  runs. The CA passphrase is generated and kept in the compose project's secrets, where the CA service reads it.
+
+Claude's calls: the CA keeps running and a later run reuses it; each folder gets its own compose project; the
+client's certificate lasts 10 days, because the CA service renews only in the last 10 and the script renews
+once at the start to show it; every change to the CA is made while the CA service is stopped (the CA lock may
+not cross Docker Desktop's VM).
+
+What can fail: Docker missing or stopped (said, nothing is created); port 8443 taken (another is used); a setup
+cut short (run it again: each step checks what exists, except a CA folder half made by `init`: delete it); the
+client's certificate lost or expired (it registers under a new name); the server unreachable (printed, retried).
+
+Measured on Windows with the base images present: first "pong" after about 20 s. Tests:
+`tests/test_oneshot.py`, on Windows and on Linux (WSL).
 
 ## Open decisions
 - **History cut (user, 2026-12-02):** the 27 commits before "Clean slate" (2021-2024: old scripts and the

@@ -1,12 +1,80 @@
 # Getting started
 
+Start with one command and see it all working, or go [step by step](#step-by-step) to learn each part.
+
+## In one command
+
+!!! warning "Before you start"
+    Install these two, and start Docker:
+
+    - **[Docker](https://docs.docker.com/get-started/get-docker/)**, which runs the CA and nginx.
+      Docker Desktop on Windows and macOS; Docker Engine with the Compose plugin on Linux.
+    - **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which runs the script and
+      installs Python and the ezmtls packages for it.
+
+```
+uv run https://winuxnomacs.github.io/ezmtls/oneshot.py
+```
+
+It asks you to choose a passphrase for the CA's root key, then sets everything up in about 30 seconds.
+The very first time, Docker also downloads about 75 MB.
+
+```
+The CA is running at https://127.0.0.1:8443
+client | registered itself as ping-client
+client | renewed its certificate
+server | ping   (from ping-client)
+client | pong
+```
+
+You now have:
+
+- **A CA of your own**, behind nginx. It keeps running after you press Ctrl+C.
+- **A client** that registered itself with a one-time token and renews its own certificate.
+- **A server** that only accepts clients from your CA. It prints each "ping" and answers "pong".
+
+Everything is in the new folder `ezmtls-oneshot`, and nothing can be reached from other computers. Run
+the command again in the same place to use the same CA. Do that about once a month if you keep the CA,
+because it also renews the servers' certificates.
+
+**To run it without typing a passphrase,** put one of 16 characters or more in a file:
+
+```
+uv run https://winuxnomacs.github.io/ezmtls/oneshot.py --root-passphrase-file root-passphrase.txt
+```
+
+**To see a client being refused,** leave the script running and revoke it from a second terminal. The
+server refuses it within seconds:
+
+```
+cd ezmtls-oneshot/deploy/compose
+docker compose exec -e EZCERTS_CA_PASSPHRASE="$(cat secrets/ca_passphrase)" ca-service ezcerts --home /var/lib/ezcerts revoke ping-client
+```
+
+To let it back in, stop the script, delete `ezmtls-oneshot/ping-client.pem` and run the command again: the
+client registers under a new name.
+
+**To remove it all,** run `docker compose down` in `ezmtls-oneshot/deploy/compose`, then delete `ezmtls-oneshot`.
+
+The server and the client are short, and meant to be copied into your own programs:
+
+??? example "The script"
+    ```python
+    --8<-- "docs/oneshot.py"
+    ```
+
+Before you rely on this CA, read what to protect in the [security notes](security.md), and refresh the
+root CRL once a year ([The CA](guides/ca.md)).
+
+## Step by step
+
 In ten minutes: create a CA, issue a server and a client certificate, run a server that requires client
-certificates, and connect to it. Everything runs on your machine, on 127.0.0.1.
+certificates, and connect to it. Everything runs on your machine, on 127.0.0.1. This needs no Docker.
 
 You need `pip install "ezcerts[server]"`, which also installs ezmtls and its `ezmtls connect` (see
 [Install](install.md)).
 
-## 1. Create the CA
+### 1. Create the CA
 
 ```
 export EZCERTS_HOME=~/my-ca          # the CA folder (or pass --home to every command)
@@ -20,7 +88,7 @@ On Windows PowerShell, set the folder with `$env:EZCERTS_HOME = "$HOME\my-ca"`, 
 first ([Securing files on Windows](security.md#securing-files-on-windows)): Windows does not make key files
 owner-only by itself.
 
-## 2. Issue certificates
+### 2. Issue certificates
 
 ```
 ezcerts issue server demo-server --san 127.0.0.1 --san localhost
@@ -30,7 +98,7 @@ ezcerts issue client alice
 Each command asks for the CA passphrase (or reads `EZCERTS_CA_PASSPHRASE`) and prints where the files are.
 A server certificate can only be used by a server, and a client certificate only by a client.
 
-## 3. Run a server that requires client certificates
+### 3. Run a server that requires client certificates
 
 The CA service has a `/whoami` endpoint that shows which client identity reached the application. In
 development it can do mTLS itself:
@@ -41,7 +109,7 @@ ezcerts serve --listen 127.0.0.1:8443 --tls-cert demo-server
 
 Leave it running and open a second terminal (set `EZCERTS_HOME` there too).
 
-## 4. Connect as the client
+### 4. Connect as the client
 
 Give the client its certificate bundle and the CA certificate it should trust:
 
@@ -66,7 +134,7 @@ with httpx.Client(verify=ctx) as client:
     print(client.get("https://127.0.0.1:8443/whoami").json())
 ```
 
-## 5. Revoke the client
+### 5. Revoke the client
 
 ```
 ezcerts revoke alice

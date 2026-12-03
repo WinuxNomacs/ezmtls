@@ -7,6 +7,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+### Added
+
+- ezcerts: `ezcerts nginx` can put only the CA service behind nginx: the `--app` options are now optional
+  (in Python, `Deployment`'s app fields). `--no-host` leaves out the files for nginx on the host.
+- A one-command setup, [oneshot.py](https://winuxnomacs.github.io/ezmtls/getting-started/): a CA behind
+  nginx, a server, and a client that registers itself and renews its own certificate.
+
+### Fixed
+
+- ezcerts: the generated compose project works when the CA folder's path contains spaces.
+
 ## [1.0.0] - 2026-12-03
 
 The first release of all three packages.

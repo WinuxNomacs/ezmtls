@@ -24,6 +24,18 @@ Python 3.12 or later, on Linux, macOS and Windows.
 
 ## Quick start
 
+With [Docker](https://docs.docker.com/get-started/get-docker/) and
+[uv](https://docs.astral.sh/uv/getting-started/installation/) installed, and Docker running, one command gives
+you a CA behind nginx, a server, and a client that registers itself and renews its own certificate:
+
+```
+uv run https://winuxnomacs.github.io/ezmtls/oneshot.py
+```
+
+It takes about 30 seconds. [What it sets up](https://winuxnomacs.github.io/ezmtls/getting-started/).
+
+Without Docker, create a CA and certificates yourself:
+
 ```
 pip install ezcerts ezmtls
 export EZCERTS_HOME=~/my-ca
