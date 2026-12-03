@@ -1,6 +1,6 @@
 [project]
 name = "ezcerts"
-version = "1.0.0"
+version = "1.1.0"
 description = "A small certificate authority for mutual TLS: certificates, CRLs, a CA service for enrollment and renewal, and nginx/compose/systemd generation."
 readme = "README.md"
 license = "MIT"

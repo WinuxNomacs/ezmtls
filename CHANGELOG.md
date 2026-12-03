@@ -1,11 +1,13 @@
 # Changelog
 
-All notable changes to the ezmtls packages: ezmtls, ezcerts and ezmtls-server, released together from this
-repository with their own tags (`ezmtls-v1.0.0`, `ezcerts-v1.0.0`, `ezmtls-server-v1.0.0`). The format
+All notable changes to the ezmtls packages: ezmtls, ezcerts and ezmtls-server, released from this
+repository with their own versions and tags (`ezmtls-v1.0.0`, `ezcerts-v1.0.0`, `ezmtls-server-v1.0.0`). The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [ezcerts 1.1.0] - 2026-12-03
 
 ### Added
 
@@ -78,5 +80,6 @@ The first release of all three packages.
   certificates and CRLs from disk, republishes missing or damaged CRLs, and reports the root CRL's expiry,
   listener errors and a busy CA in `/health`.
 
-[Unreleased]: https://github.com/WinuxNomacs/ezmtls/compare/ezmtls-v1.0.0...HEAD
+[Unreleased]: https://github.com/WinuxNomacs/ezmtls/compare/ezcerts-v1.1.0...HEAD
+[ezcerts 1.1.0]: https://github.com/WinuxNomacs/ezmtls/compare/ezcerts-v1.0.0...ezcerts-v1.1.0
 [1.0.0]: https://github.com/WinuxNomacs/ezmtls/releases/tag/ezmtls-v1.0.0

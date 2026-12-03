@@ -631,7 +631,7 @@ wheels = [
 
 [[package]]
 name = "ezcerts"
-version = "1.0.0"
+version = "1.1.0"
 source = { editable = "packages/ezcerts" }
 dependencies = [
     { name = "click" },
