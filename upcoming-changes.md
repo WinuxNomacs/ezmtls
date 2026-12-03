@@ -6,8 +6,8 @@
 1. **One-command setup** (requested 2026-12-03): a script in "Getting started" that sets up a CA behind
    nginx, and a client that registers and renews itself and exchanges "ping" and "pong" with an
    ezmtls-server, in about 30 seconds. Design and decisions under "One-command setup". It needs ezcerts
-   1.1.0, ready on branch `release/ezcerts-1.1.0` (which includes it), not merged: the README's command only
-   works once 1.1.0 is published. Left: the merge, the tag.
+   1.1.0, merged from `release/ezcerts-1.1.0` (which includes it): the README's command only works once 1.1.0
+   is published. Left: the tag `ezcerts-v1.1.0`.
    - Checked 2026-12-03: Windows 3.14 519 passed (4 skipped), 3.12 517 passed (6 skipped); Linux (WSL) 522
      passed (1 skipped), pyright clean; `-m docker` 14 passed on both; check-ca-service, check-systemd-unit;
      upgrade from 1.0.0 rehearsed with its containers running, a client renewing and an unused token.
