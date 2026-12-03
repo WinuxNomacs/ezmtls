@@ -5,8 +5,8 @@
 ### Up next
 1. **Release v1.0.0** of all three - feature complete (2026-12-01). The final review's highs and
    mediums are fixed (see "Final review before 1.0"); its lows and notes stay open (the user chose
-   highs and mediums only). The steps are under "Release 1.0.0". Branch `release/1.0.0` holds
-   the macOS fixes; its checks come next, then the merge.
+   highs and mediums only). The steps are under "Release 1.0.0". Branch `release/1.0.0` is
+   checked and merged (2026-12-03). Next: the user's steps 3 to 5 there.
    - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
      at the clean slate (see "Open decisions") and `main` force-pushed once.
    - macOS run (2026-12-02, macOS 26 on Apple silicon, uv 0.12.10, Docker Desktop 29.5.3; branch
@@ -1320,11 +1320,12 @@ Decisions (user, 2026-12-03): this repository is made public as it is (not recre
 1. **macOS results:** done (2026-12-03), reviewed on Windows. Two problems found in the Mac fixes, both fixed
    on this branch: the CA service could not reopen an inventory on a Windows network share (`\\server\share`),
    and one new test failed on Windows (it renamed an open file).
-2. **Release branch `release/1.0.0` (Claude):** classifiers, changelog date, this plan. Checks once any Mac
-   fixes are merged: the suite on Windows (3.14, 3.12) and Linux, ruff, pyright, strict docs build,
-   `-m docker`, check-ca-service, check-systemd-unit, locked dependencies against the advisory databases, a
-   secret scan of the history, the built packages (contents, `twine check --strict`, quick start from the
-   wheels). Then the merge. No upgrade rehearsal: nothing was published before.
+2. **Release branch `release/1.0.0`:** done (2026-12-03). Checked with the macOS fixes merged: Windows 3.14
+   512 passed (4 skipped) and 3.12 510 passed (6 skipped); Linux (pinned python container) 515 passed (1
+   skipped, Windows only) and pyright clean; `-m docker` 13 passed; check-ca-service and check-systemd-unit
+   passed; ruff; strict docs build; 47 locked packages without known advisories (OSV); no keys, tokens or
+   personal addresses in the history; all six packages pass `twine check --strict`; the getting-started
+   steps run from the built wheels. No upgrade rehearsal: nothing was published before.
 3. **GitHub (user):** push `main` and make the repository public first (GitHub Free offers environments and
    tag rulesets only on public repositories). Then:
    - Pages: source "GitHub Actions";
