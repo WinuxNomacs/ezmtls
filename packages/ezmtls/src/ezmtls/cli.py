@@ -298,6 +298,7 @@ def est_keep(
     """
     import logging
     import signal
+    import sys
 
     from ezmtls.est import _load_key  # pyright: ignore[reportPrivateUsage]
     from ezmtls.renew import Renewer
@@ -319,7 +320,7 @@ def est_keep(
         renewer.stop()
 
     handled = [signal.SIGINT, signal.SIGTERM]
-    if hasattr(signal, "SIGBREAK"):
+    if sys.platform == "win32":
         handled.append(signal.SIGBREAK)  # Windows: Ctrl+Break
     for sig in handled:
         signal.signal(sig, stop)

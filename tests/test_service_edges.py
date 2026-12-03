@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+import sqlite3
 import ssl
 import threading
 import time
@@ -131,3 +132,32 @@ def test_a_stop_asked_for_during_start_stops_the_service_once_it_starts(
             return await runner.run()
 
     assert asyncio.run(run()) == 0
+
+
+def test_the_service_sees_a_token_created_by_another_process_even_if_its_open_file_is_stale(
+    ca: CertificateAuthority, monkeypatch: pytest.MonkeyPatch
+):
+    # Docker Desktop for Mac's file sharing can keep serving a container's open database file from
+    # a stale cache (seen 2026-12-02): the service must read the inventory afresh per operation.
+    real_open = CertificateAuthority.open.__func__
+
+    def open_with_a_frozen_inventory(cls: type[CertificateAuthority], *args: Any, **kwargs: Any):
+        opened = real_open(cls, *args, **kwargs)
+        inventory = opened._inventory  # pyright: ignore[reportPrivateUsage]
+        frozen = sqlite3.connect(":memory:", isolation_level=None)
+        inventory._conn.backup(frozen)  # pyright: ignore[reportPrivateUsage]
+        frozen.row_factory = sqlite3.Row
+        inventory._conn.close()  # pyright: ignore[reportPrivateUsage]
+        inventory._conn = frozen  # pyright: ignore[reportPrivateUsage]
+        return opened
+
+    monkeypatch.setattr(CertificateAuthority, "open", classmethod(open_with_a_frozen_inventory))
+    with RunningService(make_runner(ca)) as service:
+        token = ca.create_token("device-1", "client")  # the CLI, after the service started
+        response = httpx.post(
+            f"{service.public_url}/enroll",
+            content=_csr(),
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20,
+        )
+    assert response.status_code == 201, response.text

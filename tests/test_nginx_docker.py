@@ -26,6 +26,7 @@ from helpers import CA_PASS, ROOT_PASS
 from ezcerts import CertificateAuthority, IssuedCertificate, _x509
 from ezcerts.deploy import Deployment, write_deployment
 from ezmtls import tls
+from ezmtls._files import atomic_write
 
 pytestmark = pytest.mark.docker
 
@@ -187,14 +188,15 @@ def test_an_expired_crl_makes_nginx_refuse_every_client_until_refreshed(stack: S
         stack.ca.ca_cert, ca_key, [], 99999, days=1, at=_x509.now() - dt.timedelta(days=40)
     ).public_bytes(serialization.Encoding.PEM)
     bundle = stack.ca.public_dir / "crl-bundle.pem"
-    bundle.write_bytes(stale + stack.ca.root_crl_path.read_bytes())
+    # Replaced by rename, as the CA does: an in-place write can stay unseen through Docker
+    # Desktop for Mac's file sharing (seen 2026-12-02).
+    atomic_write(bundle, stale + stack.ca.root_crl_path.read_bytes())
     assert _wait_for(lambda: _get(stack, carol).status_code == 400)
     stack.ca.crl()  # publishing a fresh CRL brings clients back
     assert _wait_for(lambda: _get(stack, carol).status_code == 200)
 
 
-def test_a_device_enrolls_through_the_ca_service_block_without_a_certificate(stack: Stack):
-    token = stack.ca.create_token("device-1", "client")
+def _enrolls(stack: Stack, token: str) -> None:
     key = ec.generate_private_key(ec.SECP256R1())
     csr = (
         x509.CertificateSigningRequestBuilder()
@@ -208,6 +210,19 @@ def test_a_device_enrolls_through_the_ca_service_block_without_a_certificate(sta
         )
         assert enrolled.status_code == 201, enrolled.text
         assert client.get(stack.ca_url + "/crl-bundle.pem").status_code == 200
+
+
+def test_a_device_enrolls_through_the_ca_service_block_without_a_certificate(stack: Stack):
+    _enrolls(stack, stack.ca.create_token("device-1", "client"))
+
+
+def test_a_token_created_inside_the_ca_service_container_enrolls_a_device(stack: Stack):
+    # The way the docs give for changing the CA on Docker Desktop, where locks may not cross the VM.
+    created = stack.compose(
+        "exec", "-T", "ca-service", "ezcerts", "--home", "/var/lib/ezcerts",
+        "token", "create", "device-2", "--profile", "client",
+    )  # fmt: skip
+    _enrolls(stack, created.stdout.split()[0])
 
 
 def test_forged_identity_headers_are_overwritten_by_nginx(stack: Stack):

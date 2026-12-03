@@ -10,6 +10,28 @@
    as completed (2026-12-03) but which are not recorded here yet.
    - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
      at the clean slate (see "Open decisions") and `main` force-pushed once.
+   - macOS run (2026-12-02, macOS 26 on Apple silicon, uv 0.12.10, Docker Desktop 29.5.3; branch
+     `macos-fixes`, merged). First run: pytest 3.14 512 passed, 3.12 510 passed and 2 skipped (the
+     docs reference tests, 3.14 only), ruff and the strict docs build clean, check-ca-service passed
+     (exit 0 on SIGTERM), check-systemd-unit passed (first time on Docker Desktop for Mac). Found and fixed:
+     - pyright strict: 11 errors off Windows (`hasattr(signal, "SIGBREAK")` doesn't narrow; now
+       `sys.platform == "win32"`). pyright had only been run on Windows.
+     - Docker Desktop for Mac's shared folder kept showing the containerised CA service's open SQLite
+       connection a stale inventory: a token created with the CLI on the host was refused (docker test
+       failed every run; a held connection saw nothing for 12 s, a new process saw it at once). User's
+       decision: the service reopens the inventory before each operation (`Inventory.reopen`, `mode=rw`,
+       called from `CAService._timed`), and the docs (nginx guide, CA guide) say to change the CA from
+       inside the container (`docker compose exec ca-service ezcerts ...`) or with the service stopped,
+       since the CA lock may not cross the VM. Tests: `test_service_edges.py` (stale view simulated with
+       a frozen connection, seen failing first), `test_inventory_recovery.py` (reopen of a deleted file
+       fails and keeps the connection; odd folder names), docker test for the in-container command.
+     - The expired-CRL docker test wrote the bundle in place, which the nginx container sometimes did not
+       see (2 of 4 runs); it now replaces it by rename, as the CA does.
+     After the fixes: 3.14 515 passed, 3.12 513 passed and 2 skipped, pyright clean, `-m docker` 13 passed
+     three runs in a row. One earlier docker run (before the inventory fix) had 5 failures whose output
+     was lost; not seen again in the 9 later runs.
+     Next: on Windows, pull and run the Windows and Linux suites (and `-m docker`) again before the
+     release branch.
 
 ### Later
 2. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related

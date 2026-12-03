@@ -152,9 +152,13 @@ class CAService:
         )
 
     def _timed(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-        """Runs on the CA thread: remembers since when it is busy, for /health."""
+        """Runs on the CA thread: remembers since when it is busy, for /health. Each operation
+        reads the inventory afresh, so changes by other processes (the CLI) are seen even where
+        file sharing caches open files (Docker Desktop for Mac)."""
         self._busy_since = time.monotonic()
         try:
+            if self._ca is not None:
+                self._ca._reopen_inventory()  # pyright: ignore[reportPrivateUsage]
             return fn(*args, **kwargs)
         finally:
             self._busy_since = None
