@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
-from helpers import CA_PASS
+from helpers import CA_PASS, ROOT_PASS
 
 from ezcerts import CertificateAuthority
 from ezcerts.cli import main
@@ -375,3 +375,65 @@ def test_tls_1_2_can_be_allowed_for_the_ca_service_block_only(
         assert "ssl_protocols       TLSv1.2 TLSv1.3;" in ca_block
         assert "ssl_ciphers         ECDHE-ECDSA-" in ca_block
         assert "ssl_session_cache   off;" in ca_block  # resumption off matters most for 1.2
+
+
+def test_nginx_can_front_only_the_ca_service(ca: CertificateAuthority, tmp_path: Path):
+    ca.issue_server("ca-service", ["localhost"])
+    d = Deployment(ca_service_cert="ca-service", ca_server_name="localhost")
+    write_deployment(ca, d, tmp_path / "out")
+    compose = (tmp_path / "out/compose/compose.yaml").read_text()
+    assert '- "127.0.0.1:8443:8443"' in compose
+    assert ":443:443" not in compose and "proxy-secret-app" not in compose
+    for conf in ("compose/nginx/conf.d/ezcerts.conf", "nginx-host/ezcerts.conf"):
+        assert (tmp_path / "out" / conf).read_text().count("server {") == 1
+    assert not (tmp_path / "out/compose/secrets/app_proxy_secret").exists()
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ({}, "nothing to put nginx in front of"),
+        ({"app_cert": "web", "app_server_name": "api.internal"}, "an app needs"),
+        (
+            {"app_upstream": "http://app:8000", "ca_service_cert": "web", "ca_server_name": "x"},
+            "an app needs",
+        ),
+    ],
+)
+def test_a_missing_or_half_described_app_is_refused(
+    ca: CertificateAuthority, tmp_path: Path, given: dict[str, str], message: str
+):
+    ca.issue_server("web", ["api.internal"])
+    with pytest.raises(EzmtlsError, match=message):
+        write_deployment(ca, Deployment(**given), tmp_path / "out")  # type: ignore[arg-type]
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_compose_project_accepts_a_ca_folder_with_spaces_and_dollar_signs(tmp_path: Path):
+    home = tmp_path / "Jane Doe $HOME" / "ca"
+    home.parent.mkdir()
+    with CertificateAuthority.init(
+        home, "Spaces", root_passphrase=ROOT_PASS, ca_passphrase=CA_PASS
+    ) as ca:
+        ca.issue_server("ca-service", ["localhost"])
+        d = Deployment(ca_service_cert="ca-service", ca_server_name="localhost")
+        write_deployment(ca, d, tmp_path / "out", host=False, systemd=False)
+        compose = (tmp_path / "out/compose/compose.yaml").read_text()
+        assert "/Jane Doe $$HOME/ca/public" in compose  # compose reads $$ as one $
+        assert not (tmp_path / "out/nginx-host").exists()
+        with pytest.raises(EzmtlsError, match="simpler path"):  # nginx's own files cannot
+            write_deployment(ca, d, tmp_path / "host")
+
+
+def test_the_cli_fronts_only_the_ca_service_when_no_app_is_given(
+    ca: CertificateAuthority, tmp_path: Path
+):
+    ca.issue_server("ca-service", ["localhost"])
+    args = [
+        "--home", str(ca.home), "nginx", "--out", str(tmp_path / "deploy"),
+        "--ca-service-cert", "ca-service", "--ca-name", "localhost", "--no-host", "--no-systemd",
+    ]  # fmt: skip
+    result = CliRunner().invoke(main, args, env={"EZCERTS_CA_PASSPHRASE": CA_PASS})
+    assert result.exit_code == 0, result.output
+    assert "your app" not in result.output and "/etc/ezcerts" not in result.output
+    assert sorted(p.name for p in (tmp_path / "deploy").iterdir()) == ["compose"]
