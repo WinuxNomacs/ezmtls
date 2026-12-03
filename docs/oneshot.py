@@ -6,11 +6,18 @@
 
     uv run oneshot.py
 
-Needs Docker (nginx and the CA run in it). Everything goes in the folder ezmtls-oneshot, and nothing
-is reachable from other computers. The client sends "ping", the server answers "pong", until Ctrl+C.
-The CA keeps running; run this again to use it again.
+What it does, in the order it prints it:
 
-The parts to copy into your own programs are `server` and `client`, below.
+1. Checks that Docker is running: nginx and the CA service run in it.
+2. Creates your CA, and certificates for the two servers (the CA service and the "pong" server).
+3. Starts the CA service behind nginx.
+4. Registers the client: it trades a one-time token for a certificate, and renews it from then on.
+5. Starts the server and the client, which exchange "ping" and "pong" until Ctrl+C.
+
+Everything goes in the folder ezmtls-oneshot, and nothing is reachable from other computers. The CA
+keeps running after Ctrl+C; run this again to use it again.
+
+The parts to copy into your own programs are the server and the client, below.
 """
 
 import argparse
@@ -45,10 +52,19 @@ COMPOSE = FOLDER / "deploy" / "compose"
 CA_PASSPHRASE = COMPOSE / "secrets" / "ca_passphrase"
 
 
+def step(number: int, text: str) -> None:
+    print(f"\n[{number}/5] {text}", flush=True)
+
+
+def done(text: str) -> None:
+    print(f"      {text}", flush=True)
+
+
 # ----- the server: prints what clients send, answers "pong" --------------------------------------
 
 
 def make_server() -> TLSServer:
+    """A server that only accepts clients with a certificate from this CA."""
     cert = CA / "issued" / "pong-server"
     made = TLSServer(
         cert / "fullchain.pem",
@@ -72,12 +88,13 @@ def make_server() -> TLSServer:
 def register(est: ESTClient, name: str, token: str) -> None:
     """Get a first certificate with a one-time token. The key is made here and never leaves."""
     est.enroll(name, token).save(CLIENT_PEM)
-    print(f"client | registered itself as {name}")
+    done(f"registered itself as {name}, with a one-time token")
     est.reenroll(CLIENT_PEM).save(CLIENT_PEM)  # not due yet: only to show that renewing works
-    print("client | renewed its certificate")
+    done("renewed its certificate")
 
 
 def ping_forever(port: int) -> None:
+    """Connect with the client's certificate, send "ping" and print the answer, every 5 seconds."""
     while True:
         try:
             # A new context each time, so the certificate in use is always the current one.
@@ -159,7 +176,11 @@ def client_is_registered() -> bool:
 def prepare_ca(root_file: Path | None) -> tuple[str, str] | None:
     """Create the CA, or bring it up to date. Returns a name and a one-time token when the client
     has to register."""
-    if not CA.exists():
+    if CA.exists():
+        done(f"using the CA in {CA}")
+    else:
+        # Two keys, each with its own passphrase: the root key (you choose it) and the CA key,
+        # which signs the certificates (generated here, for the CA service to read).
         root = root_passphrase(root_file)
         CA_PASSPHRASE.parent.mkdir(parents=True, exist_ok=True)
         with open(os.open(CA_PASSPHRASE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
@@ -167,6 +188,8 @@ def prepare_ca(root_file: Path | None) -> tuple[str, str] | None:
         CertificateAuthority.init(
             CA, "ezmtls one-shot", root_passphrase=root, ca_passphrase=CA_PASSPHRASE.read_text()
         ).close()
+        done(f"created the CA in {CA}")
+    # Certificates for the two servers, renewed when they have less than 45 days left.
     soon = dt.datetime.now(dt.UTC) + dt.timedelta(days=45)
     with CertificateAuthority.open(CA, ca_passphrase=CA_PASSPHRASE.read_text()) as ca:
         have = {cert.name: cert for cert in ca.list()}
@@ -177,12 +200,16 @@ def prepare_ca(root_file: Path | None) -> tuple[str, str] | None:
         for name in due:
             if name in have:
                 ca.renew(name)
+                done(f"renewed the server certificate {name}")
             else:
                 ca.issue_server(name, ["127.0.0.1", "localhost"])
+                done(f"issued the server certificate {name}")
         if not (COMPOSE / "compose.yaml").exists():
             write_compose(ca)
+            done(f"wrote the Docker setup in {COMPOSE}")
         if registered:
             return None
+        # The token lets one client register, once, under this name.
         name = "ping-client"
         try:
             return name, ca.create_token(name, "client", days=10)
@@ -192,6 +219,7 @@ def prepare_ca(root_file: Path | None) -> tuple[str, str] | None:
 
 
 def write_compose(ca: CertificateAuthority) -> None:
+    """Write the Docker Compose project that runs nginx and the CA service."""
     deployment = Deployment(
         ca_service_cert="ca-service",
         ca_server_name="127.0.0.1",
@@ -206,6 +234,7 @@ def write_compose(ca: CertificateAuthority) -> None:
 
 
 def connect_to_ca() -> ESTClient:
+    """Wait until the CA answers. EST is the standard protocol clients register and renew with."""
     port = docker_compose("port", "nginx", "8443", quiet=True).strip().rsplit(":", 1)[1]
     est = ESTClient(f"https://127.0.0.1:{port}", ca=ROOT_CERT)
     deadline = time.monotonic() + 60
@@ -230,17 +259,27 @@ def main() -> None:
         help="read the root key's passphrase from this file instead of asking",
     )
     args = parser.parse_args()
+
+    step(1, "Checking that Docker is running")
     require_docker()
+
+    step(2, "Preparing your CA")
     to_register = prepare_ca(args.root_passphrase_file)
-    print("Starting the CA behind nginx (the first time, Docker downloads about 75 MB)...")
+
+    step(3, "Starting the CA behind nginx (the first time, Docker downloads about 75 MB)")
     docker_compose("up", "--detach", "--build")
     est = connect_to_ca()
-    print(f"The CA is running at https://127.0.0.1:{est.port}")
-    if to_register is not None:
+    done(f"the CA is running at https://127.0.0.1:{est.port}")
+
+    step(4, "Preparing the client")
+    if to_register is None:
+        done("it already has a certificate")
+    else:
         register(est, *to_register)
-    renewer = Renewer(est, CLIENT_PEM)  # renews in the background, long before it expires
+    renewer = Renewer(est, CLIENT_PEM)  # renews in the background, before the certificate expires
     renewer.start()
 
+    step(5, "Starting the server and the client (Ctrl+C stops them)")
     pong = make_server()
 
     def ping_when_listening() -> None:

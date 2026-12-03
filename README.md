@@ -32,7 +32,8 @@ you a CA behind nginx, a server, and a client that registers itself and renews i
 uv run https://winuxnomacs.github.io/ezmtls/oneshot.py
 ```
 
-It takes about 30 seconds. [What it sets up](https://winuxnomacs.github.io/ezmtls/getting-started/).
+It takes about 30 seconds and prints each step as it goes. Read [the script](docs/oneshot.py) first, or see
+[what it sets up](https://winuxnomacs.github.io/ezmtls/getting-started/#in-one-command).
 
 Without Docker, create a CA and certificates yourself:
 

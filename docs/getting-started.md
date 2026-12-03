@@ -1,6 +1,9 @@
 # Getting started
 
-Start with one command and see it all working, or go [step by step](#step-by-step) to learn each part.
+**Want it all running now?** [One command](#in-one-command) runs a script, [oneshot.py][script], that sets up
+everything end to end. To learn each part instead, go [step by step](#step-by-step).
+
+[script]: https://github.com/WinuxNomacs/ezmtls/blob/main/docs/oneshot.py
 
 ## In one command
 
@@ -16,16 +19,24 @@ Start with one command and see it all working, or go [step by step](#step-by-ste
 uv run https://winuxnomacs.github.io/ezmtls/oneshot.py
 ```
 
-It asks you to choose a passphrase for the CA's root key, then sets everything up in about 30 seconds.
-The very first time, Docker also downloads about 75 MB.
+It takes about 30 seconds, and prints each step as it goes:
+
+1. **Checks that Docker is running.**
+2. **Creates your CA**, after asking you to choose a passphrase for its root key. It also issues certificates
+   for the two servers: the CA service and the example server.
+3. **Starts the CA behind nginx**, in Docker. The very first time, Docker also downloads about 75 MB.
+4. **Registers the client**, which trades a one-time token for its own certificate and renews it from then on.
+5. **Starts the server and the client.** The client sends "ping" and the server answers "pong":
 
 ```
-The CA is running at https://127.0.0.1:8443
-client | registered itself as ping-client
-client | renewed its certificate
 server | ping   (from ping-client)
 client | pong
 ```
+
+??? example "Read the script"
+    ``` { .python }
+    --8<-- "docs/oneshot.py"
+    ```
 
 You now have:
 
@@ -56,12 +67,7 @@ client registers under a new name.
 
 **To remove it all,** run `docker compose down` in `ezmtls-oneshot/deploy/compose`, then delete `ezmtls-oneshot`.
 
-The server and the client are short, and meant to be copied into your own programs:
-
-??? example "The script"
-    ```python
-    --8<-- "docs/oneshot.py"
-    ```
+The server and the client in [the script][script] are short, and meant to be copied into your own programs.
 
 Before you rely on this CA, read what to protect in the [security notes](security.md), and refresh the
 root CRL once a year ([The CA](guides/ca.md)).
