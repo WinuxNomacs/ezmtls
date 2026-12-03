@@ -1,5 +1,7 @@
 # ezmtls
 
+![ezmtls: mutual TLS, without the PKI homework. Your CA gives a client and a server a certificate each, and they connect directly over an encrypted connection.](.github/banner.png)
+
 Said "easy mTLS". Mutual TLS for your Python application, without the PKI homework.
 
 **Documentation: https://winuxnomacs.github.io/ezmtls/**
