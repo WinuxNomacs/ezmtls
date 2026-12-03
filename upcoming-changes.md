@@ -1318,7 +1318,7 @@ Decisions (user, 2026-12-03): this repository is made public as it is (not recre
 "4 - Beta".
 
 1. **macOS results:** done (2026-12-03), reviewed on Windows. Two problems found in the Mac fixes, both fixed
-   on this branch: the CA service could not reopen an inventory on a Windows network share (`\server\share`),
+   on this branch: the CA service could not reopen an inventory on a Windows network share (`\\server\share`),
    and one new test failed on Windows (it renamed an open file).
 2. **Release branch `release/1.0.0` (Claude):** classifiers, changelog date, this plan. Checks once any Mac
    fixes are merged: the suite on Windows (3.14, 3.12) and Linux, ruff, pyright, strict docs build,
