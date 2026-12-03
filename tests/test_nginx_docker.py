@@ -10,6 +10,7 @@ import random
 import shutil
 import ssl
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -296,9 +297,14 @@ def estclient(
     work = tmp_path_factory.mktemp("estclient-work")
     shutil.copyfile(stack.ca.root_cert_path, work / "ca.crt")
 
+    # On Linux the files it writes belong to whoever it runs as, and the tests read them.
+    user: list[str] = []
+    if sys.platform != "win32":
+        user = ["--user", f"{os.getuid()}:{os.getgid()}"]
+
     def run(*args: str) -> str:
         """Run estclient on the compose network against nginx; /work is a host folder."""
-        cmd = ["docker", "run", "--rm", "--network", f"{stack.project}_ezcerts",
+        cmd = ["docker", "run", "--rm", *user, "--network", f"{stack.project}_ezcerts",
                "-v", f"{work}:/work", ESTCLIENT_IMAGE, args[0],
                "-server", "nginx:8443", "-explicit", "/work/ca.crt", *args[1:]]  # fmt: skip
         done = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
