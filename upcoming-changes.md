@@ -3,41 +3,39 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **Release v1.0.0** of all three - feature complete (2026-12-01). The final review's highs and
-   mediums are fixed (see "Final review before 1.0"); its lows and notes stay open (the user chose
-   highs and mediums only). The steps are under "Release 1.0.0". Branch `release/1.0.0` is
-   checked and merged (2026-12-03). Next: the user's steps 3 to 5 there.
-   - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
-     at the clean slate (see "Open decisions") and `main` force-pushed once.
-   - macOS run (2026-12-02, macOS 26 on Apple silicon, uv 0.12.10, Docker Desktop 29.5.3; branch
-     `macos-fixes`, merged). First run: pytest 3.14 512 passed, 3.12 510 passed and 2 skipped (the
-     docs reference tests, 3.14 only), ruff and the strict docs build clean, check-ca-service passed
-     (exit 0 on SIGTERM), check-systemd-unit passed (first time on Docker Desktop for Mac). Found and fixed:
-     - pyright strict: 11 errors off Windows (`hasattr(signal, "SIGBREAK")` doesn't narrow; now
-       `sys.platform == "win32"`). pyright had only been run on Windows.
-     - Docker Desktop for Mac's shared folder kept showing the containerised CA service's open SQLite
-       connection a stale inventory: a token created with the CLI on the host was refused (docker test
-       failed every run; a held connection saw nothing for 12 s, a new process saw it at once). User's
-       decision: the service reopens the inventory before each operation (`Inventory.reopen`, `mode=rw`,
-       called from `CAService._timed`), and the docs (nginx guide, CA guide) say to change the CA from
-       inside the container (`docker compose exec ca-service ezcerts ...`) or with the service stopped,
-       since the CA lock may not cross the VM. Tests: `test_service_edges.py` (stale view simulated with
-       a frozen connection, seen failing first), `test_inventory_recovery.py` (reopen of a deleted file
-       fails and keeps the connection; odd folder names), docker test for the in-container command.
-     - The expired-CRL docker test wrote the bundle in place, which the nginx container sometimes did not
-       see (2 of 4 runs); it now replaces it by rename, as the CA does.
-     After the fixes: 3.14 515 passed, 3.12 513 passed and 2 skipped, pyright clean, `-m docker` 13 passed
-     three runs in a row. One earlier docker run (before the inventory fix) had 5 failures whose output
-     was lost; not seen again in the 9 later runs.
-     Next: on Windows, pull and run the Windows and Linux suites (and `-m docker`) again before the
-     release branch.
+Nothing planned.
 
 ### Later
-2. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+1. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **Release 1.0.0 (2026-12-03)** - ezmtls, ezcerts and ezmtls-server on PyPI, tags `ezmtls-v1.0.0`,
+  `ezcerts-v1.0.0` and `ezmtls-server-v1.0.0`; the repository is public and the docs site is live. Steps and
+  checks under "Release 1.0.0". The final review's lows and notes stay open (see "Final review before 1.0").
+  - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
+    at the clean slate (see "Open decisions") and `main` force-pushed once.
+  - macOS run (2026-12-02, macOS 26 on Apple silicon, uv 0.12.10, Docker Desktop 29.5.3; branch
+    `macos-fixes`, merged). First run: pytest 3.14 512 passed, 3.12 510 passed and 2 skipped (the
+    docs reference tests, 3.14 only), ruff and the strict docs build clean, check-ca-service passed
+    (exit 0 on SIGTERM), check-systemd-unit passed (first time on Docker Desktop for Mac). Found and fixed:
+    - pyright strict: 11 errors off Windows (`hasattr(signal, "SIGBREAK")` doesn't narrow; now
+      `sys.platform == "win32"`). pyright had only been run on Windows.
+    - Docker Desktop for Mac's shared folder kept showing the containerised CA service's open SQLite
+      connection a stale inventory: a token created with the CLI on the host was refused (docker test
+      failed every run; a held connection saw nothing for 12 s, a new process saw it at once). User's
+      decision: the service reopens the inventory before each operation (`Inventory.reopen`, `mode=rw`,
+      called from `CAService._timed`), and the docs (nginx guide, CA guide) say to change the CA from
+      inside the container (`docker compose exec ca-service ezcerts ...`) or with the service stopped,
+      since the CA lock may not cross the VM. Tests: `test_service_edges.py` (stale view simulated with
+      a frozen connection, seen failing first), `test_inventory_recovery.py` (reopen of a deleted file
+      fails and keeps the connection; odd folder names), docker test for the in-container command.
+    - The expired-CRL docker test wrote the bundle in place, which the nginx container sometimes did not
+      see (2 of 4 runs); it now replaces it by rename, as the CA does.
+    After the fixes: 3.14 515 passed, 3.12 513 passed and 2 skipped, pyright clean, `-m docker` 13 passed
+    three runs in a row. One earlier docker run (before the inventory fix) had 5 failures whose output
+    was lost; not seen again in the 9 later runs.
 - **API review for 1.0 (2026-12-01)** - report and decisions under "API review for 1.0"; A1-A3 applied
   (errors in `ezmtls.errors`, internals private, root shortcuts in `ezmtls`).
 - **Client-side automatic renewal (2026-12-01)** - `packages/ezmtls/src/ezmtls/renew.py` (`Renewer`),
@@ -1324,9 +1322,9 @@ Decisions (user, 2026-12-03): this repository is made public as it is (not recre
    512 passed (4 skipped) and 3.12 510 passed (6 skipped); Linux (pinned python container) 515 passed (1
    skipped, Windows only) and pyright clean; `-m docker` 13 passed; check-ca-service and check-systemd-unit
    passed; ruff; strict docs build; 47 locked packages without known advisories (OSV); no keys, tokens or
-   personal addresses in the history; all six packages pass `twine check --strict`; the getting-started
+   personal addresses in the history; all six built files pass `twine check --strict`; the getting-started
    steps run from the built wheels. No upgrade rehearsal: nothing was published before.
-3. **GitHub (user):** push `main` and make the repository public first (GitHub Free offers environments and
+3. **GitHub (user), done 2026-12-03:** push `main` and make the repository public first (GitHub Free offers environments and
    tag rulesets only on public repositories). Then:
    - Pages: source "GitHub Actions";
    - environment `pypi`: the owner as required reviewer, "Prevent self-review" off, only the tags
@@ -1336,15 +1334,18 @@ Decisions (user, 2026-12-03): this repository is made public as it is (not recre
    - a tag ruleset so only the owner creates those tags;
    - private vulnerability reporting on (`docs/security.md` points to it);
    - run the Docs workflow by hand from `main`, so the links on the PyPI pages work from the start.
-4. **TestPyPI rehearsal (user),** one package at a time, in the order ezmtls, ezcerts, ezmtls-server: add the
+4. **TestPyPI rehearsal (user), done 2026-12-03,** one package at a time, in the order ezmtls, ezcerts, ezmtls-server: add the
    pending trusted publisher on test.pypi.org (owner `WinuxNomacs`, repository `ezmtls`, workflow
    `release.yml`, environment `testpypi`), run the Release workflow for that package, then the next. Claude
    installs the results and checks them. A version can be uploaded there only once.
-5. **Publish (user),** same order, all on one day (a pending publisher does not reserve the name): add the
+5. **Publish (user), done 2026-12-03,** same order, all on one day (a pending publisher does not reserve the name): add the
    pending publisher on pypi.org (environment `pypi`), push the package's tag, approve the deployment, wait
    until the package is live, then the next.
-6. **After (Claude):** install from PyPI in a scratch environment and run the quick start; the docker test
-   with the PyPI-installing Dockerfile (no `--wheel`); the docs site; move the release to "Done".
+6. **After, done 2026-12-03:** installed from PyPI in a scratch environment, the getting-started steps run;
+   `-m docker` with the PyPI-installing Dockerfile (no `--wheel`) 13 passed; the docs site and its links work.
+
+GitHub environments: tag rules must be added with "Ref type: Tag". They were first added as branch rules,
+which refuse tags.
 
 One pending publisher at a time, because PyPI allows only one per repository, workflow and environment
 (unique constraint on `PendingGitHubPublisher` in pypi/warehouse `warehouse/oidc/models/github.py`, read
