@@ -8,10 +8,7 @@ Said "easy mTLS". Mutual TLS for your Python application, without the PKI homewo
 
 ## Accessibility is the Foundation of Adoption
 
-The most powerful API is useless to the masses if bootstrapping it means building a bomb to blow open the
-bunker it was left in. Certificates and TLS are hard for admins and engineers alike. ezmtls makes a
-trusted, encrypted, mutually authenticated connection as simple to pick up and wield as a dinner fork. And
-people will flock to it: just look at the prevalence of dinner forks!
+The most powerful API is useless to the masses if bootstrapping it means the equivalent of learning to defuse a bomb in order to get it up and running. Certificates and TLS are hard for admins and engineers alike. ezmtls makes a trusted, encrypted, mutually authenticated connection as simple to pick up and wield as a steak knife. Just as with steak knives, ezmtls should only be wielded by responsible individuals.
 
 ## Three packages
 
