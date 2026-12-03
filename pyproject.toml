@@ -45,6 +45,8 @@ known-first-party = ["ezmtls", "ezcerts", "ezmtls_server"]
 "tests/**" = ["S101", "S105", "S106"]
 # Dev check scripts: asserts report failed steps; they run the CLI and use scratch passphrases.
 ".claude/skills/**" = ["S101", "S105", "S603", "S607"]
+# The example runs the `docker` command found on the path, with fixed arguments.
+"docs/oneshot.py" = ["S603", "S607"]
 # Templates of generated files: wrapping their lines would change the output.
 "packages/ezcerts/src/ezcerts/deploy.py" = ["E501"]
 
@@ -57,7 +59,7 @@ markers = ["docker: needs Docker; builds images and runs containers"]
 addopts = "-m 'not docker'"
 
 [tool.pyright]
-include = ["packages", "tests", "scripts"]
+include = ["packages", "tests", "scripts", "docs/oneshot.py"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 venvPath = "."

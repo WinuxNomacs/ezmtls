@@ -12,6 +12,8 @@ ezcerts nginx --out deploy \
     --ca-service-cert ca-service --ca-name ca.internal
 ```
 
+To put only the CA service behind nginx, leave out the three `--app` options.
+
 It writes:
 
 | Folder | For | What |
@@ -64,6 +66,8 @@ printf '%s' "$EZCERTS_CA_PASSPHRASE" > secrets/ca_passphrase && chmod 600 secret
 docker compose up -d --build
 ```
 
+- The CA folder's path may contain spaces for the compose project, but not for the files that nginx on the
+  host and systemd read: leave those out with `--no-host --no-systemd`.
 - Ports are published on 127.0.0.1 only unless you pass `--publish-all`. An app running on the host is
   `http://host.docker.internal:8000` from inside compose.
 - Both containers run with `no-new-privileges` and a read-only filesystem; the CA service has no Linux

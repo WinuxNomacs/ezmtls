@@ -30,6 +30,8 @@ identities, `connect`) and `ezmtls-server` (receiving mTLS directly). Plans and 
     errors), `deploy.py`, `service/` (CA service: Starlette + uvicorn, optional extra `server`; the dev
     group installs it).
   - `packages/ezmtls-server/src/ezmtls_server/`: `echo.py`, `cli.py`.
+- `docs/oneshot.py` - the one-command setup in "Getting started", served by the docs site, so it must work
+  with the released packages. `tests/test_oneshot.py` runs it (the full run is a docker test).
 - `tests/` - pytest, one suite for all three packages. Tests name behaviours as sentences. Service tests run the real service on 127.0.0.1
   random ports (`tests/service_harness.py`); never bind other interfaces in tests.
 

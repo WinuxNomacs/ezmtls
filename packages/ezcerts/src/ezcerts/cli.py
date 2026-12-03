@@ -627,11 +627,10 @@ def serve(
     type=click.Path(file_okay=False, path_type=Path),
     help="Folder to write into (created if missing).",
 )
-@click.option("--app-cert", required=True, help="Server certificate nginx presents for your app.")
-@click.option("--app-name", required=True, help="Host name of your app (nginx server_name).")
+@click.option("--app-cert", help="Server certificate nginx presents for your app.")
+@click.option("--app-name", help="Host name of your app (nginx server_name).")
 @click.option(
     "--app-upstream",
-    required=True,
     help="Where nginx forwards requests, e.g. http://127.0.0.1:8000 (in compose, an app on the"
     " host is http://host.docker.internal:8000).",
 )
@@ -690,6 +689,9 @@ def serve(
     help="systemd: absolute path of the ezcerts command; it and its environment must be writable"
     " only by root.",
 )
+@click.option(
+    "--no-host", is_flag=True, help="Do not write the files for nginx installed on the host."
+)
 @click.option("--no-compose", is_flag=True, help="Do not write the compose project.")
 @click.option("--no-systemd", is_flag=True, help="Do not write the systemd units.")
 @click.option("--force", is_flag=True, help="Overwrite existing files in --out.")
@@ -697,9 +699,9 @@ def serve(
 def nginx(
     ctx: click.Context,
     out: Path,
-    app_cert: str,
-    app_name: str,
-    app_upstream: str,
+    app_cert: str | None,
+    app_name: str | None,
+    app_upstream: str | None,
     app_port: int,
     ca_service_cert: str | None,
     ca_name: str | None,
@@ -713,6 +715,7 @@ def nginx(
     watch_interval: int,
     wheels: tuple[Path, ...],
     executable: str,
+    no_host: bool,
     no_compose: bool,
     no_systemd: bool,
     force: bool,
@@ -720,7 +723,8 @@ def nginx(
     """Generate nginx server blocks, a compose project and systemd units for this CA.
 
     nginx requires a valid, unrevoked client certificate for your app and forwards the verified
-    identity to it; an optional second server block fronts the CA service.
+    identity to it; a second server block fronts the CA service. Give the --app options, the --ca
+    ones (--ca-service-cert and --ca-name), or both.
     """
     import shutil
 
@@ -756,7 +760,13 @@ def nginx(
     )
     ca = _open(ctx, unlock=False)
     written = write_deployment(
-        ca, deployment, out, compose=not no_compose, systemd=not no_systemd, force=force
+        ca,
+        deployment,
+        out,
+        host=not no_host,
+        compose=not no_compose,
+        systemd=not no_systemd,
+        force=force,
     )
     for wheel, target in zip(wheels, wheel_targets, strict=True):
         shutil.copyfile(wheel, target)
@@ -769,12 +779,15 @@ def nginx(
             " with the CA key: install ezcerts where only root can write (see --executable)",
             err=True,
         )
+    secrets = out / ("compose" if no_host else "nginx-host") / "secrets"
     click.echo(
         "proxy secrets (new on every run): nginx sends them so the upstreams know a request came"
-        f" through nginx. Your app checks {out / 'nginx-host' / 'secrets' / 'app_proxy_secret'}"
-        " (the compose copy is in compose/secrets/); on a host install copy nginx-host/secrets/*"
-        " to /etc/ezcerts/ (mode 0600, root)."
+        " through nginx."
     )
+    if app_cert:
+        click.echo(f"your app checks {secrets / 'app_proxy_secret'}")
+    if not no_host:
+        click.echo("on a host install copy nginx-host/secrets/* to /etc/ezcerts/ (mode 0600, root)")
     if not no_compose and ca_service_cert:
         click.echo(
             f"next: put the CA passphrase in {out / 'compose' / 'secrets' / 'ca_passphrase'}"

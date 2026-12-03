@@ -313,20 +313,18 @@ Usage: ezcerts nginx [OPTIONS]
   Generate nginx server blocks, a compose project and systemd units for this CA.
 
   nginx requires a valid, unrevoked client certificate for your app and forwards
-  the verified identity to it; an optional second server block fronts the CA
-  service.
+  the verified identity to it; a second server block fronts the CA service. Give
+  the --app options, the --ca ones (--ca-service-cert and --ca-name), or both.
 
 Options:
   --out DIRECTORY                 Folder to write into (created if missing).
                                   [required]
   --app-cert TEXT                 Server certificate nginx presents for your
-                                  app.  [required]
+                                  app.
   --app-name TEXT                 Host name of your app (nginx server_name).
-                                  [required]
   --app-upstream TEXT             Where nginx forwards requests, e.g.
                                   http://127.0.0.1:8000 (in compose, an app on
                                   the host is http://host.docker.internal:8000).
-                                  [required]
   --app-port INTEGER RANGE        [default: 443; 1<=x<=65535]
   --ca-service-cert TEXT          Server certificate for the CA service's own
                                   server block.
@@ -354,6 +352,8 @@ Options:
   --executable TEXT               systemd: absolute path of the ezcerts command;
                                   it and its environment must be writable only
                                   by root.  [default: /usr/local/bin/ezcerts]
+  --no-host                       Do not write the files for nginx installed on
+                                  the host.
   --no-compose                    Do not write the compose project.
   --no-systemd                    Do not write the systemd units.
   --force                         Overwrite existing files in --out.

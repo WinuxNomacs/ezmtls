@@ -70,6 +70,14 @@ def _check_path(value: str, what: str) -> str:
     return value
 
 
+def _mount_path(value: str, what: str) -> str:
+    """A host path in compose.yaml: it is written quoted, so spaces are fine. Compose expands `$`."""
+    value = value.replace("\\", "/")
+    if '"' in value or not value.isprintable():
+        raise EzcertsError(f"{what} {value!r} contains quotes or control characters")
+    return value.replace("$", "$$")
+
+
 def _check_port(value: int, what: str) -> int:
     if not 0 <= value <= 65535:
         raise EzcertsError(f"{what} must be a port number, not {value}")
@@ -221,11 +229,14 @@ touch "$ALIVE"
 
 @dataclass
 class Deployment:
-    """What to put in front of what. Certificate names refer to server certificates in the CA."""
+    """What to put in front of what. Certificate names refer to server certificates in the CA.
 
-    app_cert: str
-    app_server_name: str
-    app_upstream: str
+    Give an app (`app_cert`, `app_server_name` and `app_upstream`), the CA service
+    (`ca_service_cert` and `ca_server_name`), or both."""
+
+    app_cert: str | None = None
+    app_server_name: str | None = None
+    app_upstream: str | None = None
     app_port: int = 443
     ca_service_cert: str | None = None
     ca_server_name: str | None = None
@@ -246,6 +257,18 @@ class Deployment:
     executable: str = "/usr/local/bin/ezcerts"
     """systemd: absolute path of the ezcerts command."""
     extra: dict[str, str] = field(default_factory=lambda: {})
+
+
+def _app(d: Deployment) -> tuple[str, str, str] | None:
+    """The app's certificate, server name and upstream; None when nginx only fronts the CA service."""
+    cert, name, upstream = d.app_cert, d.app_server_name, d.app_upstream
+    if cert is not None and name is not None and upstream is not None:
+        return cert, name, upstream
+    if (cert, name, upstream) != (None, None, None):
+        raise EzcertsError("an app needs its certificate, its server name and its upstream")
+    if d.ca_service_cert is None:
+        raise EzcertsError("nothing to put nginx in front of: give an app, the CA service, or both")
+    return None
 
 
 def _subnet_hosts(subnet: str) -> tuple[str, str]:
@@ -291,7 +314,7 @@ def _service_upstream(listen: str) -> str:
 
 def _q(value: str) -> str:
     """A YAML scalar: JSON strings are valid YAML."""
-    return json.dumps(value)
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _bind(source: str, target: str, read_only: bool = True) -> str:
@@ -304,29 +327,36 @@ def _bind(source: str, target: str, read_only: bool = True) -> str:
 def compose_files(ca: CertificateAuthority, d: Deployment) -> dict[str, str]:
     """compose.yaml and the files it uses, keyed by path relative to the compose folder."""
     nginx_ip, service_ip = _subnet_hosts(d.subnet)
-    home = _check_path(str(ca.home.resolve()), "CA folder")
+    home = _mount_path(str(ca.home.resolve()), "CA folder")
     bind_ip = "" if d.publish_all else "127.0.0.1:"
 
     def port(host: int | None, container: int) -> str:
         host = container if host is None else host
         return _q(f"{bind_ip}{'' if host == 0 else host}:{container}")
 
-    sites = [
-        Site(
-            d.app_server_name,
-            d.app_port,
-            C_APP,
-            C_PUBLIC,
-            d.app_upstream,
-            "on",
-            comment="Your application: a valid, unrevoked client certificate is required.",
-            proxy_secret_include=APP_SECRET_INCLUDE,
+    sites: list[Site] = []
+    ports: list[str] = []
+    nginx_mounts = _bind(f"{home}/public", C_PUBLIC)
+    watched = [f"{C_PUBLIC}/crl-bundle.pem"]
+    app = _app(d)
+    if app is not None:
+        app_cert, app_name, app_upstream = app
+        sites.append(
+            Site(
+                app_name,
+                d.app_port,
+                C_APP,
+                C_PUBLIC,
+                app_upstream,
+                "on",
+                comment="Your application: a valid, unrevoked client certificate is required.",
+                proxy_secret_include=APP_SECRET_INCLUDE,
+            )
         )
-    ]
-    ports = [port(d.host_app_port, d.app_port)]
-    nginx_mounts = _bind(f"{home}/public", C_PUBLIC) + _bind(f"{home}/issued/{d.app_cert}", C_APP)
-    nginx_mounts += _bind("./secrets/proxy-secret-app.conf", APP_SECRET_INCLUDE)
-    watched = [f"{C_PUBLIC}/crl-bundle.pem", f"{C_APP}/fullchain.pem"]
+        ports.append(port(d.host_app_port, d.app_port))
+        nginx_mounts += _bind(f"{home}/issued/{app_cert}", C_APP)
+        nginx_mounts += _bind("./secrets/proxy-secret-app.conf", APP_SECRET_INCLUDE)
+        watched.append(f"{C_APP}/fullchain.pem")
     with_ca = d.ca_service_cert is not None
     if d.ca_service_cert is not None:
         sites.append(
@@ -605,18 +635,22 @@ def host_nginx_conf(ca: CertificateAuthority, d: Deployment) -> str:
     """Server blocks for nginx installed on the host, reading the CA folder directly."""
     home = _check_path(str(ca.home.resolve()), "CA folder")
     _check_listen(d.service_listen)
-    sites = [
-        Site(
-            d.app_server_name,
-            d.app_port,
-            f"{home}/issued/{d.app_cert}",
-            f"{home}/public",
-            d.app_upstream,
-            "on",
-            comment="Your application: a valid, unrevoked client certificate is required.",
-            proxy_secret_include=APP_SECRET_INCLUDE,
+    sites: list[Site] = []
+    app = _app(d)
+    if app is not None:
+        app_cert, app_name, app_upstream = app
+        sites.append(
+            Site(
+                app_name,
+                d.app_port,
+                f"{home}/issued/{app_cert}",
+                f"{home}/public",
+                app_upstream,
+                "on",
+                comment="Your application: a valid, unrevoked client certificate is required.",
+                proxy_secret_include=APP_SECRET_INCLUDE,
+            )
         )
-    ]
     if d.ca_service_cert is not None:
         sites.append(
             Site(
@@ -643,11 +677,15 @@ def write_deployment(
     d: Deployment,
     out: Path,
     *,
+    host: bool = True,
     compose: bool = True,
     systemd: bool = True,
     force: bool = False,
 ) -> list[Path]:
-    """Write the deployment folder; returns the files written. Refuses to overwrite unless `force`."""
+    """Write the deployment folder; returns the files written. Refuses to overwrite unless `force`.
+
+    `host` writes the server blocks for nginx installed on the host, `compose` the compose project,
+    `systemd` the units. Only the compose project allows spaces in the CA folder's path."""
     for name in (d.app_cert, d.ca_service_cert):
         if name is not None:
             cert = ca.get(name)
@@ -659,18 +697,23 @@ def write_deployment(
                 raise EzcertsError(f"the CA does not hold the key of {name!r} (issued from a CSR)")
     if d.ca_service_cert is not None and not d.ca_server_name:
         raise EzcertsError("give the CA service's host name (ca_server_name) with its certificate")
-    files: dict[str, str] = {
-        "nginx-host/ezcerts.conf": host_nginx_conf(ca, d),
-        "nginx-host/.gitignore": "# The proxy secrets live here: never commit them.\nsecrets/\n",
-    }
+    with_app = _app(d) is not None
+    files: dict[str, str] = {}
+    if host:
+        files["nginx-host/ezcerts.conf"] = host_nginx_conf(ca, d)
+        files["nginx-host/.gitignore"] = (
+            "# The proxy secrets live here: never commit them.\nsecrets/\n"
+        )
     if compose:
         files.update({f"compose/{k}": v for k, v in compose_files(ca, d).items()})
     if systemd:
         files.update({f"systemd/{k}": v for k, v in systemd_files(ca, d).items()})
     private = {
         f"{folder}/secrets/{name}": content
-        for folder in ["nginx-host", *(["compose"] if compose else [])]
-        for name, content in proxy_secret_files(with_ca=d.ca_service_cert is not None).items()
+        for folder in [*(["nginx-host"] if host else []), *(["compose"] if compose else [])]
+        for name, content in proxy_secret_files(
+            with_app=with_app, with_ca=d.ca_service_cert is not None
+        ).items()
     }
     targets = [out / name for name in [*files, *private]]
     existing = [t for t in targets if t.exists()]
@@ -686,7 +729,7 @@ def write_deployment(
     return targets
 
 
-def proxy_secret_files(*, with_ca: bool) -> dict[str, str]:
+def proxy_secret_files(*, with_app: bool = True, with_ca: bool) -> dict[str, str]:
     """Fresh proxy secrets: nginx includes that send them, and the raw values for the upstreams.
 
     `app_proxy_secret` is for your application (`peer_identity_from_headers(proxy_secret=...)`);
@@ -695,7 +738,8 @@ def proxy_secret_files(*, with_ca: bool) -> dict[str, str]:
     """
     header = f"# {HEADER.format(version=__version__)}"
     result: dict[str, str] = {}
-    kinds = [("app", APP_SECRET_INCLUDE)] + ([("ca", CA_SECRET_INCLUDE)] if with_ca else [])
+    kinds = [("app", APP_SECRET_INCLUDE)] if with_app else []
+    kinds += [("ca", CA_SECRET_INCLUDE)] if with_ca else []
     for kind, include in kinds:
         value = secrets.token_urlsafe(32)  # URL-safe characters: nothing nginx would interpret
         result[Path(include).name] = (
