@@ -5,9 +5,8 @@
 ### Up next
 1. **Release v1.0.0** of all three - feature complete (2026-12-01). The final review's highs and
    mediums are fixed (see "Final review before 1.0"); its lows and notes stay open (the user chose
-   highs and mediums only). The steps are under "Release 1.0.0". Branch `release/1.0.0` is prepared; its
-   checks and merge wait for the results of the macOS run (skill `check-macos`), which the user reports
-   as completed (2026-12-03) but which are not recorded here yet.
+   highs and mediums only). The steps are under "Release 1.0.0". Branch `release/1.0.0` holds
+   the macOS fixes; its checks come next, then the merge.
    - Before the Mac clone (2026-12-02): Windows 3.14 and 3.12, Linux 3.14 (512 passed) pass; history cut
      at the clean slate (see "Open decisions") and `main` force-pushed once.
    - macOS run (2026-12-02, macOS 26 on Apple silicon, uv 0.12.10, Docker Desktop 29.5.3; branch
@@ -1318,8 +1317,9 @@ Unattended failure list:
 Decisions (user, 2026-12-03): this repository is made public as it is (not recreated); PyPI shows
 "4 - Beta".
 
-1. **macOS results (user):** push them from the Mac, or hand over the test output; Claude reviews and
-   records them.
+1. **macOS results:** done (2026-12-03), reviewed on Windows. Two problems found in the Mac fixes, both fixed
+   on this branch: the CA service could not reopen an inventory on a Windows network share (`\server\share`),
+   and one new test failed on Windows (it renamed an open file).
 2. **Release branch `release/1.0.0` (Claude):** classifiers, changelog date, this plan. Checks once any Mac
    fixes are merged: the suite on Windows (3.14, 3.12) and Linux, ruff, pyright, strict docs build,
    `-m docker`, check-ca-service, check-systemd-unit, locked dependencies against the advisory databases, a

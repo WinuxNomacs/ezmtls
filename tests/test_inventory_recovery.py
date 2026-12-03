@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -293,10 +294,11 @@ def test_reopening_a_deleted_inventory_fails_and_keeps_the_current_connection(tm
     inventory, _ = Inventory.open(path)
     try:
         inventory.mark_complete()
-        path.rename(tmp_path / "moved.sqlite3")  # on Windows an open file can still be renamed
+        # Windows refuses to delete or rename the open file, so look for it where it is not.
+        inventory.path = missing = tmp_path / "missing.sqlite3"
         with pytest.raises(sqlite3.OperationalError):
             inventory.reopen()
-        assert not path.exists()  # never recreated empty
+        assert not missing.exists()  # never recreated empty
         assert inventory.is_complete()  # the previous connection still answers
     finally:
         inventory.close()
@@ -315,3 +317,18 @@ def test_reopening_sees_what_another_connection_wrote_in_any_folder_name(tmp_pat
     finally:
         inventory.close()
         other.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows network shares")
+def test_reopening_works_when_the_ca_folder_is_on_a_network_share(tmp_path: Path):
+    # This machine's administrative share (C$). SQLite refuses a server name in a URI.
+    share = Path("//127.0.0.1/" + tmp_path.as_posix().replace(":", "$", 1))
+    if not share.exists():
+        pytest.skip("Windows: this account cannot use the administrative share")
+    inventory, _ = Inventory.open(share / "inventory.sqlite3")
+    try:
+        inventory.mark_complete()
+        inventory.reopen()
+        assert inventory.is_complete()
+    finally:
+        inventory.close()
