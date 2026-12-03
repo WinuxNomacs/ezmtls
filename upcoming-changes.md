@@ -3,24 +3,26 @@
 ## Phases (current and upcoming)
 
 ### Up next
-1. **One-command setup** (requested 2026-12-03): a script in "Getting started" that sets up a CA behind
-   nginx, and a client that registers and renews itself and exchanges "ping" and "pong" with an
-   ezmtls-server, in about 30 seconds. Design and decisions under "One-command setup". It needs ezcerts
-   1.1.0, merged from `release/ezcerts-1.1.0` (which includes it): the README's command only works once 1.1.0
-   is published. Left: the tag `ezcerts-v1.1.0`.
-   - Checked 2026-12-03: Windows 3.14 519 passed (4 skipped), 3.12 517 passed (6 skipped); Linux (WSL) 522
-     passed (1 skipped), pyright clean; `-m docker` 14 passed on both; check-ca-service, check-systemd-unit;
-     upgrade from 1.0.0 rehearsed with its containers running, a client renewing and an unused token.
-   - macOS run (2026-12-03, macOS 26 on Apple silicon, commit e1896f7): passed unchanged. 3.14 522 passed
-     (1 skipped, Windows only), 3.12 520 passed (3 skipped), ruff, pyright and the strict docs build clean,
-     `-m docker` 14 passed (the one-command setup included), check-ca-service, check-systemd-unit.
+Nothing planned.
 
 ### Later
-2. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
+1. **Go and Rust versions of the packages** (requested 2026-11-30): separate projects related
    to this one, approached only once the Python release is feature complete. How to manage the repos and
    sessions is to be discussed then.
 
 ### Done
+- **One-command setup, ezcerts 1.1.0 (2026-12-03)** - `docs/oneshot.py`, first in "Getting started": a CA
+  behind nginx, and a client that registers and renews itself and exchanges "ping" and "pong" with an
+  ezmtls-server. Tag `ezcerts-v1.1.0`. Design and decisions under "One-command setup". Tests:
+  `tests/test_oneshot.py`, `tests/test_deploy.py`.
+  - Checked 2026-12-03: Windows 3.14 519 passed (4 skipped), 3.12 517 passed (6 skipped); Linux (WSL) 522
+    passed (1 skipped), pyright clean; `-m docker` 14 passed on both; check-ca-service, check-systemd-unit;
+    upgrade from 1.0.0 rehearsed with its containers running, a client renewing and an unused token.
+  - macOS run (2026-12-03, macOS 26 on Apple silicon, commit e1896f7): passed unchanged. 3.14 522 passed
+    (1 skipped, Windows only), 3.12 520 passed (3 skipped), ruff, pyright and the strict docs build clean,
+    `-m docker` 14 passed (the one-command setup included), check-ca-service, check-systemd-unit.
+  - After publishing (Windows): the README's command, with everything from PyPI, gave its first "pong" after
+    15 s (base images present).
 - **Release 1.0.0 (2026-12-03)** - ezmtls, ezcerts and ezmtls-server on PyPI, tags `ezmtls-v1.0.0`,
   `ezcerts-v1.0.0` and `ezmtls-server-v1.0.0`; the repository is public and the docs site is live. Steps and
   checks under "Release 1.0.0". The final review's lows and notes stay open (see "Final review before 1.0").
